@@ -88,6 +88,11 @@ pub const SOURCE_COLUMN: &str = concatcp!(GGSQL_PREFIX, "source", GGSQL_SUFFIX);
 /// Alias for schema extraction queries
 pub const SCHEMA_ALIAS: &str = concatcp!(GGSQL_SUFFIX, "schema", GGSQL_SUFFIX);
 
+/// Column name for densification group ID.
+/// Used by geoms that expand geometry (tile, segment, ribbon, rule) to group
+/// densified vertices back into their original feature.
+pub const DENSIFY_ID_COLUMN: &str = concatcp!(GGSQL_PREFIX, "densify_id", GGSQL_SUFFIX);
+
 // ============================================================================
 // Constructor Functions
 // ============================================================================
@@ -238,6 +243,23 @@ pub fn aesthetic_column(aesthetic: &str) -> String {
 /// ```
 pub fn quote_ident(name: &str) -> String {
     format!("\"{}\"", name.replace('"', "\"\""))
+}
+
+/// Strip surrounding double-quotes from a SQL quoted identifier and unescape
+/// doubled quotes (`""` → `"`). Returns the input unchanged if it isn't quoted.
+///
+/// # Example
+/// ```
+/// use ggsql::naming;
+/// assert_eq!(naming::unquote_ident("\"variable.dotted\""), "variable.dotted");
+/// assert_eq!(naming::unquote_ident("\"has\"\"quote\""), "has\"quote");
+/// assert_eq!(naming::unquote_ident("plain"), "plain");
+/// ```
+pub fn unquote_ident(name: &str) -> String {
+    match name.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
+        Some(inner) => inner.replace("\"\"", "\""),
+        None => name.to_string(),
+    }
 }
 
 /// Quote a SQL string literal: wraps in single quotes and escapes embedded
@@ -496,6 +518,22 @@ mod tests {
             builtin_data_table("airquality"),
             "__ggsql_data_airquality__"
         );
+    }
+
+    #[test]
+    fn test_unquote_ident() {
+        assert_eq!(unquote_ident("\"variable.dotted\""), "variable.dotted");
+        assert_eq!(unquote_ident("\"has\"\"quote\""), "has\"quote");
+        assert_eq!(unquote_ident("plain"), "plain");
+        assert_eq!(unquote_ident("\"simple\""), "simple");
+    }
+
+    #[test]
+    fn test_quote_unquote_roundtrip() {
+        let names = vec!["hello", "has.dot", "has\"quote", "__ggsql_aes_x__"];
+        for name in names {
+            assert_eq!(unquote_ident(&quote_ident(name)), name);
+        }
     }
 
     #[test]

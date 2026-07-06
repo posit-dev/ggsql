@@ -6,12 +6,10 @@ use crate::{
     naming,
     plot::{
         geom::types::get_column_name, DefaultAestheticValue, DefaultParamValue, ParamConstraint,
-        ParamDefinition, ParameterValue,
+        ParamDefinition, ParameterValue, Parameters,
     },
     DataFrame, GgsqlError, Mappings, Result,
 };
-use std::collections::HashMap;
-
 /// Valid kernel types for violin density estimation
 const KERNEL_VALUES: &[&str] = &[
     "gaussian",
@@ -118,12 +116,19 @@ impl GeomTrait for Violin {
         _schema: &crate::plot::Schema,
         aesthetics: &Mappings,
         group_by: &[String],
-        parameters: &HashMap<String, ParameterValue>,
+        parameters: &Parameters,
         _execute_query: &dyn Fn(&str) -> crate::Result<crate::DataFrame>,
         dialect: &dyn crate::reader::SqlDialect,
-        _aesthetic_ctx: &crate::plot::aesthetic::AestheticContext,
+        aesthetic_ctx: &crate::plot::aesthetic::AestheticContext,
     ) -> Result<StatResult> {
-        stat_violin(query, aesthetics, group_by, parameters, dialect)
+        stat_violin(
+            query,
+            aesthetics,
+            group_by,
+            parameters,
+            dialect,
+            aesthetic_ctx,
+        )
     }
 
     /// Post-process the violin DataFrame to scale offset to [0, 0.5 * width].
@@ -131,11 +136,7 @@ impl GeomTrait for Violin {
     /// Uses global max normalization so relative differences across groups are preserved:
     /// - Narrow distributions will have higher peaks (normalized density)
     /// - Groups with more data will be wider when using intensity remapping
-    fn post_process(
-        &self,
-        df: DataFrame,
-        parameters: &HashMap<String, ParameterValue>,
-    ) -> Result<DataFrame> {
+    fn post_process(&self, df: DataFrame, parameters: &Parameters) -> Result<DataFrame> {
         let offset_col = naming::aesthetic_column("offset");
 
         // Get width parameter (default 0.9)
@@ -200,14 +201,17 @@ fn stat_violin(
     query: &str,
     aesthetics: &Mappings,
     group_by: &[String],
-    parameters: &HashMap<String, ParameterValue>,
+    parameters: &Parameters,
     dialect: &dyn crate::reader::SqlDialect,
+    aesthetic_ctx: &crate::plot::aesthetic::AestheticContext,
 ) -> Result<StatResult> {
     // Verify y exists
     if get_column_name(aesthetics, "pos2").is_none() {
-        return Err(GgsqlError::ValidationError(
-            "Violin requires 'y' aesthetic mapping (continuous)".to_string(),
-        ));
+        let name = aesthetic_ctx.map_internal_to_user("pos2");
+        return Err(GgsqlError::ValidationError(format!(
+            "Violin requires '{}' aesthetic mapping (continuous)",
+            name
+        )));
     }
 
     // pos1 is optional. When the user omits it, wrap the source with a
@@ -237,6 +241,7 @@ fn stat_violin(
         group_by.as_slice(),
         parameters,
         dialect,
+        aesthetic_ctx,
     )?;
 
     if !use_dummy {
@@ -274,6 +279,7 @@ fn stat_violin(
 mod tests {
     use super::*;
     use crate::plot::AestheticValue;
+    use crate::plot::Parameters;
     use crate::reader::duckdb::DuckDBReader;
     use crate::reader::AnsiDialect;
     use crate::reader::Reader;
@@ -323,7 +329,7 @@ mod tests {
         let query = "SELECT species, flipper_length FROM penguins";
         let aesthetics = create_basic_aesthetics();
         let groups: Vec<String> = vec![];
-        let mut parameters = HashMap::new();
+        let mut parameters = Parameters::new();
         parameters.insert("bandwidth".to_string(), ParameterValue::Number(5.0));
         parameters.insert(
             "kernel".to_string(),
@@ -342,7 +348,8 @@ mod tests {
 
         let execute = |sql: &str| reader.execute_sql(sql);
 
-        let result = stat_violin(query, &aesthetics, &groups, &parameters, &AnsiDialect)
+        let ctx = crate::plot::aesthetic::AestheticContext::from_static(&["x", "y"], &[]);
+        let result = stat_violin(query, &aesthetics, &groups, &parameters, &AnsiDialect, &ctx)
             .expect("stat_violin should succeed");
 
         // Verify the result is a transformed stat result
@@ -386,7 +393,7 @@ mod tests {
         let query = "SELECT species, flipper_length, island FROM penguins";
         let aesthetics = create_aesthetics_with_color();
         let groups = vec!["island".to_string()]; // Additional grouping via color aesthetic
-        let mut parameters = HashMap::new();
+        let mut parameters = Parameters::new();
         parameters.insert("bandwidth".to_string(), ParameterValue::Number(5.0));
         parameters.insert(
             "kernel".to_string(),
@@ -406,7 +413,8 @@ mod tests {
 
         let execute = |sql: &str| reader.execute_sql(sql);
 
-        let result = stat_violin(query, &aesthetics, &groups, &parameters, &AnsiDialect)
+        let ctx = crate::plot::aesthetic::AestheticContext::from_static(&["x", "y"], &[]);
+        let result = stat_violin(query, &aesthetics, &groups, &parameters, &AnsiDialect, &ctx)
             .expect("stat_violin should succeed");
 
         // Verify the result is a transformed stat result
@@ -505,7 +513,7 @@ mod tests {
         let query = "SELECT species, flipper_length FROM penguins";
         let aesthetics = create_basic_aesthetics();
         let groups: Vec<String> = vec![];
-        let mut parameters = HashMap::new();
+        let mut parameters = Parameters::new();
         parameters.insert("bandwidth".to_string(), ParameterValue::Number(5.0));
         parameters.insert(
             "kernel".to_string(),
@@ -524,7 +532,8 @@ mod tests {
 
         let execute = |sql: &str| reader.execute_sql(sql);
 
-        let result = stat_violin(query, &aesthetics, &groups, &parameters, &AnsiDialect)
+        let ctx = crate::plot::aesthetic::AestheticContext::from_static(&["x", "y"], &[]);
+        let result = stat_violin(query, &aesthetics, &groups, &parameters, &AnsiDialect, &ctx)
             .expect("stat_violin with custom tails should succeed");
 
         // Verify the SQL includes the tails constraint
@@ -564,7 +573,7 @@ mod tests {
 
         // With default width 0.9, half_width = 0.45
         // Offset should be scaled to [0, 0.45]
-        let parameters = HashMap::new();
+        let parameters = Parameters::new();
         let result = violin.post_process(df, &parameters).unwrap();
 
         let scaled_arr = crate::array_util::as_f64(result.column(&offset_col).unwrap()).unwrap();
@@ -598,7 +607,7 @@ mod tests {
         .unwrap();
 
         // With width 0.6, half_width = 0.3
-        let mut parameters = HashMap::new();
+        let mut parameters = Parameters::new();
         parameters.insert("width".to_string(), ParameterValue::Number(0.6));
 
         let result = violin.post_process(df, &parameters).unwrap();
@@ -625,7 +634,7 @@ mod tests {
             AestheticValue::standard_column("flipper_length".to_string()),
         );
         let groups: Vec<String> = vec![];
-        let mut parameters = HashMap::new();
+        let mut parameters = Parameters::new();
         parameters.insert("bandwidth".to_string(), ParameterValue::Number(5.0));
         parameters.insert(
             "kernel".to_string(),
@@ -639,7 +648,8 @@ mod tests {
         reader.execute_sql(setup_sql).unwrap();
         let execute = |sql: &str| reader.execute_sql(sql);
 
-        let result = stat_violin(query, &aesthetics, &groups, &parameters, &AnsiDialect)
+        let ctx = crate::plot::aesthetic::AestheticContext::from_static(&["x", "y"], &[]);
+        let result = stat_violin(query, &aesthetics, &groups, &parameters, &AnsiDialect, &ctx)
             .expect("stat_violin should succeed without pos1");
 
         match result {
@@ -675,7 +685,7 @@ mod tests {
         }
         .unwrap();
 
-        let parameters = HashMap::new();
+        let parameters = Parameters::new();
         let result = violin.post_process(df.clone(), &parameters).unwrap();
 
         // Should return unchanged DataFrame

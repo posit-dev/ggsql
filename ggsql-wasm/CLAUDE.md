@@ -22,6 +22,7 @@ ggsql-wasm/
 │   └── src/              UI code (editor + Vega-Lite preview)
 └── pkg/                  wasm-pack output (committed; consumed by library/ and demo/)
     ├── ggsql_wasm_bg.wasm
+    ├── mod_spatialite.wasm
     ├── ggsql_wasm.js, .d.ts
     └── package.json
 ```
@@ -30,6 +31,7 @@ ggsql-wasm/
 
 ## Toolchain
 
+- **Rust stable, not the workspace 1.86 MSRV.** The rest of the workspace targets the 1.86 MSRV for the R/CRAN bindings (see [`/CLAUDE.md`](../CLAUDE.md)), but R doesn't use wasm and some wasm-only deps need a newer rustc. A nested [`rust-toolchain.toml`](rust-toolchain.toml) selects stable for any build run from this directory; this crate has no `rust-version`. In CI, the multi-purpose jobs (`build.yaml`, `publish.yaml`) default to 1.86, so their wasm tool installs (`cargo install wasm-pack`/`wasm-opt`, run at the repo root) use `cargo +stable`; the wasm-only release job runs entirely on stable.
 - Rust target `wasm32-unknown-unknown` and [`wasm-pack`](https://rustwasm.github.io/wasm-pack/) for compilation.
 - A clang/llvm with wasm backend support (the build script verifies this with a one-line probe).
 - `wasm-opt` (from binaryen) for the `-Oz` optimization step.
@@ -49,8 +51,9 @@ This sequentially:
 1. `npm install && npm run build` in `library/` — produces the typed JS wrapper.
 2. `wasm-pack build --target web --profile wasm --no-opt` — compiles `src/lib.rs` to `pkg/`. The `wasm` profile is defined in the workspace `Cargo.toml` (release-style, `opt-level = "z"`, LTO, `panic = "abort"`).
 3. `wasm-opt pkg/ggsql_wasm_bg.wasm -o pkg/ggsql_wasm_bg.wasm -Oz` — shrinks the binary further.
-4. `npm install && npm run build` in `demo/` — bundles the playground UI.
-5. Copies `demo/dist/` to `/doc/wasm/` so Quarto can serve it under the docs site.
+4. Downloads the prebuilt `mod_spatialite.wasm` from the [ggsql-dev/sqlite-wasm-rs releases](https://github.com/ggsql-dev/sqlite-wasm-rs/releases) into `pkg/`, caching it under `/target/wasm-extensions/`.
+5. `npm install && npm run build` in `demo/` — bundles the playground UI (copies extension wasm from `pkg/` into `dist/`).
+6. Copies `demo/dist/` to `/doc/wasm/` so Quarto can serve it under the docs site.
 
 Flags:
 

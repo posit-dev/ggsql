@@ -96,6 +96,22 @@ impl Mappings {
         self.aesthetics.insert(aesthetic.into(), value);
     }
 
+    /// Insert a standard column mapping using the internal naming convention.
+    pub fn insert_column(&mut self, aesthetic: &str, column: &str) {
+        self.insert(
+            aesthetic,
+            AestheticValue::standard_column(crate::naming::aesthetic_column(column)),
+        );
+    }
+
+    /// Return the internal column names for all mapped aesthetics.
+    pub fn column_names(&self) -> Vec<String> {
+        self.aesthetics
+            .keys()
+            .map(|k| crate::naming::aesthetic_column(k))
+            .collect()
+    }
+
     /// Get an aesthetic value by name
     pub fn get(&self, aesthetic: &str) -> Option<&AestheticValue> {
         self.aesthetics.get(aesthetic)
@@ -351,6 +367,9 @@ pub enum ParameterValue {
     /// Null value to explicitly opt out of a setting
     Null,
 }
+
+/// A collection of named parameter values, typically from `SET` clauses.
+pub type Parameters = HashMap<String, ParameterValue>;
 
 impl std::fmt::Display for ParameterValue {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

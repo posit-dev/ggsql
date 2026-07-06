@@ -26,7 +26,7 @@ mod layer;
 mod projection;
 
 use crate::plot::ArrayElement;
-use crate::plot::{ParameterValue, Scale, ScaleTypeKind};
+use crate::plot::{ParameterValue, Parameters, Scale, ScaleTypeKind};
 use crate::writer::Writer;
 use crate::{naming, AestheticValue, DataFrame, GgsqlError, Plot, Result};
 use serde_json::{json, Value};
@@ -296,9 +296,9 @@ fn build_layer_encoding(
             continue;
         }
 
-        // Skip geometry aesthetic - it is structural (consumed by SpatialRenderer
-        // to build GeoJSON Features), not a visual encoding channel.
-        if aesthetic == "geometry" {
+        // Skip structural aesthetics that are consumed by renderers during data
+        // preparation but are not visual encoding channels in Vega-Lite.
+        if aesthetic == "geometry" || aesthetic == "type" {
             continue;
         }
 
@@ -308,9 +308,19 @@ fn build_layer_encoding(
             channel_name = "fillOpacity".to_string();
         }
 
-        // Secondary position channels (x2, y2, theta2, radius2) only support
-        // field/datum/value in Vega-Lite — not type, scale, axis, or title
-        if matches!(channel_name.as_str(), "x2" | "y2" | "theta2" | "radius2") {
+        // Secondary position channels (x2, y2, theta2, radius2) and geographic
+        // channels (longitude, latitude) only support field/datum/value in
+        // Vega-Lite — not type, scale, axis, or title.
+        if matches!(
+            channel_name.as_str(),
+            "x2" | "y2"
+                | "theta2"
+                | "radius2"
+                | "longitude"
+                | "latitude"
+                | "longitude2"
+                | "latitude2"
+        ) {
             let secondary_encoding = match value {
                 AestheticValue::Column { name: col, .. } => json!({"field": col}),
                 AestheticValue::Literal(lit) => json!({"value": lit.to_json()}),
@@ -383,9 +393,12 @@ fn build_layer_encoding(
     // This prevents Vega-Lite from applying its own stack/dodge logic on top of ours.
     // Only set stack: null on primary position channels (y/radius) — Vega-Lite does
     // not support 'stack' on secondary channels (y2/radius2) and Altair rejects it.
-    if let Some(y_enc) = encoding.get_mut(pos2.as_str()) {
-        if let Some(obj) = y_enc.as_object_mut() {
-            obj.insert("stack".to_string(), Value::Null);
+    // Geographic channels (latitude) don't support stack either.
+    if !matches!(pos2.as_str(), "latitude") {
+        if let Some(y_enc) = encoding.get_mut(pos2.as_str()) {
+            if let Some(obj) = y_enc.as_object_mut() {
+                obj.insert("stack".to_string(), Value::Null);
+            }
         }
     }
 
@@ -651,7 +664,7 @@ fn apply_facet_ordering(vl_spec: &mut Value, facet_col: &str, index_map: &[(Valu
 /// - Polar: pos1 -> "radius", pos2 -> "theta"
 fn apply_facet_scale_resolution(
     vl_spec: &mut Value,
-    properties: &HashMap<String, ParameterValue>,
+    properties: &Parameters,
     projection: &dyn ProjectionRenderer,
 ) {
     let Some(ParameterValue::Array(arr)) = properties.get("free") else {
@@ -1005,11 +1018,7 @@ pub(super) fn escape_vega_string(s: &str) -> String {
 /// - ncol: Number of columns for wrap facets (maps to Vega-Lite's "columns")
 ///
 /// Note: free is handled separately by apply_facet_scale_resolution
-fn apply_facet_properties(
-    vl_spec: &mut Value,
-    properties: &HashMap<String, ParameterValue>,
-    is_wrap: bool,
-) {
+fn apply_facet_properties(vl_spec: &mut Value, properties: &Parameters, is_wrap: bool) {
     for (name, value) in properties {
         match name.as_str() {
             "ncol" if is_wrap => {
@@ -2644,7 +2653,7 @@ mod tests {
 
         // Add facet with free => [true, true] (both x and y free)
         // This is the normalized format after facet resolution
-        let mut facet_properties = HashMap::new();
+        let mut facet_properties = Parameters::new();
         facet_properties.insert(
             "free".to_string(),
             ParameterValue::Array(vec![
@@ -2724,7 +2733,7 @@ mod tests {
 
         // Add facet with free => [false, true] (only y is free)
         // This is the normalized format after facet resolution
-        let mut facet_properties = HashMap::new();
+        let mut facet_properties = Parameters::new();
         facet_properties.insert(
             "free".to_string(),
             ParameterValue::Array(vec![
@@ -2821,7 +2830,7 @@ mod tests {
             layout: FacetLayout::Wrap {
                 variables: vec!["category".to_string()],
             },
-            properties: HashMap::new(), // No free property
+            properties: Parameters::new(), // No free property
             resolved: true,
         });
 
@@ -3017,7 +3026,8 @@ mod tests {
             spec.project = Some(Projection {
                 aesthetics: vec!["angle".to_string(), "radius".to_string()],
                 coord: Coord::polar(),
-                properties: HashMap::new(),
+                properties: Parameters::new(),
+                computed: Parameters::new(),
             });
             let layer = Layer::new(Geom::point())
                 .with_aesthetic(
@@ -3104,5 +3114,29 @@ mod tests {
                 msg
             );
         }
+    }
+
+    #[test]
+    #[cfg(feature = "duckdb")]
+    fn test_boxplot_schema_validation() {
+        use crate::reader::{DuckDBReader, Reader};
+
+        let reader = DuckDBReader::from_connection_string("duckdb://memory").unwrap();
+        reader
+            .execute_sql(
+                "CREATE TABLE box_data AS
+                SELECT 'A' AS grp, generate_series * 1.0 AS value FROM GENERATE_SERIES(1, 10)
+                UNION ALL
+                SELECT 'B' AS grp, generate_series * 1.0 + 4.0 AS value FROM GENERATE_SERIES(1, 10)",
+            )
+            .unwrap();
+
+        let spec = reader
+            .execute("SELECT * FROM box_data VISUALISE grp AS x, value AS y DRAW boxplot")
+            .unwrap();
+
+        let writer = VegaLiteWriter::new();
+        let json_str = writer.render(&spec).unwrap();
+        assert_valid_vegalite(&json_str);
     }
 }

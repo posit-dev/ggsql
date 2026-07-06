@@ -70,6 +70,53 @@ impl super::SqlDialect for SqliteDialect {
         }
     }
 
+    fn sql_spatial_setup(&self) -> Vec<String> {
+        vec![
+            "SELECT load_extension('mod_spatialite')".into(),
+            "SELECT CASE WHEN NOT EXISTS(SELECT 1 FROM sqlite_master WHERE name='spatial_ref_sys') \
+             THEN InitSpatialMetaData(1) END"
+                .into(),
+        ]
+    }
+
+    fn sql_st_transform(&self, column: &str, source_crs: &str, target_crs: &str) -> String {
+        let source_srid = super::extract_epsg_srid(source_crs);
+        let target_srid = super::extract_epsg_srid(target_crs);
+        match (source_srid, target_srid) {
+            (Some(src), Some(tgt)) => {
+                format!("ST_Transform(SetSRID({}, {}), {})", column, src, tgt)
+            }
+            _ => {
+                let source_proj = source_crs.replace('\'', "''");
+                let target_proj = target_crs.replace('\'', "''");
+                let input = match source_srid {
+                    Some(srid) => format!("SetSRID({}, {})", column, srid),
+                    None => column.to_string(),
+                };
+                format!(
+                    "ST_Transform({}, 0, NULL, '{}', '{}')",
+                    input, source_proj, target_proj
+                )
+            }
+        }
+    }
+
+    fn sql_make_envelope(&self, xmin: f64, ymin: f64, xmax: f64, ymax: f64) -> String {
+        format!("BuildMbr({xmin}, {ymin}, {xmax}, {ymax})")
+    }
+
+    fn sql_ensure_geometry(&self, column: &str) -> String {
+        format!("COALESCE(GeomFromWKB({column}, 4326), {column})")
+    }
+
+    fn sql_geometry_bbox(&self, column: &str, from: &str) -> String {
+        format!(
+            "SELECT MIN(MbrMinX({column})) AS xmin, MIN(MbrMinY({column})) AS ymin, \
+                    MAX(MbrMaxX({column})) AS xmax, MAX(MbrMaxY({column})) AS ymax \
+             FROM {from}"
+        )
+    }
+
     /// Stock SQLite has no `STDDEV_POP` / `VAR_POP`, so express variance,
     /// standard deviation, and standard error in portable arithmetic. Every
     /// other aggregate falls through to the shared default.
@@ -85,22 +132,6 @@ impl super::SqlDialect for SqliteDialect {
             _ => return super::default_sql_aggregate(name, qcol),
         };
         Some(s)
-    }
-
-    /// SQLite does not support `CREATE OR REPLACE`, so emit a drop-then-create
-    /// pair. Column aliases are preserved portably via the default CTE wrapper.
-    fn create_or_replace_temp_table_sql(
-        &self,
-        name: &str,
-        column_aliases: &[String],
-        body_sql: &str,
-    ) -> Vec<String> {
-        let qname = naming::quote_ident(name);
-        let body = super::wrap_with_column_aliases(body_sql, column_aliases);
-        vec![
-            format!("DROP TABLE IF EXISTS {}", qname),
-            format!("CREATE TEMP TABLE {} AS {}", qname, body),
-        ]
     }
 }
 
@@ -119,6 +150,10 @@ impl SqliteReader {
         let conn = Connection::open_in_memory().map_err(|e| {
             GgsqlError::ReaderError(format!("Failed to open in-memory SQLite: {}", e))
         })?;
+        #[cfg(feature = "spatial")]
+        unsafe {
+            let _ = conn.load_extension_enable();
+        }
         Ok(Self {
             conn,
             registered_tables: RefCell::new(HashSet::new()),
@@ -143,6 +178,10 @@ impl SqliteReader {
             }
         };
 
+        #[cfg(feature = "spatial")]
+        unsafe {
+            let _ = conn.load_extension_enable();
+        }
         Ok(Self {
             conn,
             registered_tables: RefCell::new(HashSet::new()),
@@ -182,26 +221,6 @@ impl Default for SqliteReader {
     }
 }
 
-/// Validate a table name
-fn validate_table_name(name: &str) -> Result<()> {
-    if name.is_empty() {
-        return Err(GgsqlError::ReaderError("Table name cannot be empty".into()));
-    }
-
-    let forbidden = ['\0', '\n', '\r'];
-    for ch in forbidden {
-        if name.contains(ch) {
-            return Err(GgsqlError::ReaderError(format!(
-                "Table name '{}' contains invalid character '{}'",
-                name,
-                ch.escape_default()
-            )));
-        }
-    }
-
-    Ok(())
-}
-
 /// Map an Arrow DataType to a SQLite column type string
 fn arrow_type_to_sqlite(dtype: &DataType) -> &'static str {
     match dtype {
@@ -218,6 +237,7 @@ fn arrow_type_to_sqlite(dtype: &DataType) -> &'static str {
         DataType::Date32 => "TEXT",
         DataType::Timestamp(_, _) => "TEXT",
         DataType::Time64(_) => "TEXT",
+        DataType::Binary | DataType::LargeBinary => "BLOB",
         _ => "TEXT",
     }
 }
@@ -321,6 +341,14 @@ fn array_value_to_sqlite(array: &ArrayRef, row_idx: usize) -> rusqlite::types::V
                 .and_then(|t| to_sql_value(&t))
                 .unwrap_or(Value::Null)
         }
+        DataType::Binary => {
+            let arr = array.as_any().downcast_ref::<BinaryArray>().unwrap();
+            Value::Blob(arr.value(row_idx).to_vec())
+        }
+        DataType::LargeBinary => {
+            let arr = array.as_any().downcast_ref::<LargeBinaryArray>().unwrap();
+            Value::Blob(arr.value(row_idx).to_vec())
+        }
         _ => {
             // Fallback: use array_util::value_to_string
             Value::Text(crate::array_util::value_to_string(array, row_idx))
@@ -414,7 +442,7 @@ impl Reader for SqliteReader {
     }
 
     fn register(&self, name: &str, df: DataFrame, replace: bool) -> Result<()> {
-        validate_table_name(name)?;
+        super::validate_table_name(name)?;
 
         if self.table_exists(name) {
             if replace {
@@ -677,6 +705,19 @@ fn sqlite_values_to_array(name: &str, values: Vec<rusqlite::types::Value>) -> Re
         if let Some(array) = try_parse_as_datetime(&values) {
             return Ok(array);
         }
+    }
+
+    // A pure BLOB column (e.g. WKB geometry) maps to Arrow Binary so geometry
+    // auto-detection and spatial layers receive raw bytes, not a debug string.
+    if has_blob && !has_text && !has_int && !has_real {
+        let vals: Vec<Option<Vec<u8>>> = values
+            .into_iter()
+            .map(|v| match v {
+                Value::Blob(b) => Some(b),
+                _ => None,
+            })
+            .collect();
+        return Ok(Arc::new(BinaryArray::from_iter(vals.iter().map(|o| o.as_deref()))) as ArrayRef);
     }
 
     if has_text || has_blob {
@@ -1062,6 +1103,43 @@ mod tests {
     }
 
     #[test]
+    fn test_binary_column_stored_as_blob() {
+        let reader = SqliteReader::new().unwrap();
+
+        // Arrow Binary must reach SQLite as a BLOB (not stringified), so spatial
+        // functions like GeomFromWKB receive raw bytes.
+        let blobs: ArrayRef = Arc::new(BinaryArray::from(vec![
+            Some([0x01u8, 0x02, 0x03].as_slice()),
+            Some([0xDE, 0xAD, 0xBE, 0xEF].as_slice()),
+            None,
+        ]));
+        let df = DataFrame::new(vec![("b", blobs)]).unwrap();
+        reader.register("blob_data", df, false).unwrap();
+
+        let result = reader
+            .execute_sql("SELECT typeof(b) AS t, hex(b) AS h FROM blob_data ORDER BY rowid")
+            .unwrap();
+        assert_eq!(result.height(), 3);
+        let t = result.column("t").unwrap();
+        let h = result.column("h").unwrap();
+        assert_eq!(crate::array_util::value_to_string(t, 0), "blob");
+        assert_eq!(crate::array_util::value_to_string(h, 0), "010203");
+        assert_eq!(crate::array_util::value_to_string(h, 1), "DEADBEEF");
+        assert_eq!(crate::array_util::value_to_string(t, 2), "null");
+
+        // Reading a BLOB column back yields Arrow Binary.
+        let back = reader
+            .execute_sql("SELECT b FROM blob_data ORDER BY rowid")
+            .unwrap();
+        assert_eq!(back.column_dtype("b").unwrap(), DataType::Binary);
+        let col = back.column("b").unwrap();
+        let arr = col.as_any().downcast_ref::<BinaryArray>().unwrap();
+        assert_eq!(arr.value(0), &[0x01u8, 0x02, 0x03]);
+        assert_eq!(arr.value(1), &[0xDE, 0xAD, 0xBE, 0xEF]);
+        assert!(arr.is_null(2));
+    }
+
+    #[test]
     fn test_date_column_roundtrip() {
         let reader = SqliteReader::new().unwrap();
 
@@ -1323,5 +1401,268 @@ mod builtin_data_tests {
             DataType::Date32,
             "airquality Date column should be detected as Date32, not String"
         );
+    }
+}
+
+// =============================================================================
+// SpatiaLite extension tests (require mod_spatialite on PATH)
+// =============================================================================
+
+#[cfg(feature = "spatial")]
+#[cfg(test)]
+mod spatialite_tests {
+    use super::super::SqlDialect;
+    use super::*;
+
+    fn spatialite_reader() -> Option<SqliteReader> {
+        let reader = SqliteReader::new().ok()?;
+        unsafe {
+            reader.connection().load_extension_enable().ok()?;
+            reader
+                .connection()
+                .load_extension("mod_spatialite", None::<&str>)
+                .ok()?;
+        }
+        reader.execute_sql("SELECT InitSpatialMetaData(1)").ok()?;
+        Some(reader)
+    }
+
+    #[test]
+    #[ignore]
+    fn spatialite_dialect_st_transform_srid() {
+        let dialect = SqliteDialect;
+        let expr = dialect.sql_st_transform("MakePoint(10, 50, 4326)", "EPSG:4326", "EPSG:3857");
+        let reader = spatialite_reader().expect("mod_spatialite not available");
+        let df = reader
+            .execute_sql(&format!("SELECT ST_SRID({expr}) AS srid"))
+            .unwrap();
+        assert_eq!(df.height(), 1);
+        assert_eq!(
+            crate::array_util::value_to_string(df.column("srid").unwrap(), 0),
+            "3857"
+        );
+    }
+
+    #[test]
+    #[ignore]
+    fn spatialite_dialect_st_transform_proj_target() {
+        let dialect = SqliteDialect;
+        let expr = dialect.sql_st_transform(
+            "MakePoint(10, 50, 4326)",
+            "EPSG:4326",
+            "+proj=laea +lon_0=10 +lat_0=52",
+        );
+        let reader = spatialite_reader().expect("mod_spatialite not available");
+        let df = reader
+            .execute_sql(&format!("SELECT ST_AsText({expr}) AS wkt"))
+            .unwrap();
+        assert_eq!(df.height(), 1);
+        let wkt = crate::array_util::value_to_string(df.column("wkt").unwrap(), 0);
+        assert!(wkt.contains("POINT"), "Expected POINT, got: {wkt}");
+    }
+
+    #[test]
+    #[ignore]
+    fn spatialite_dialect_st_transform_proj_source() {
+        let dialect = SqliteDialect;
+        let expr = dialect.sql_st_transform(
+            "MakePoint(0, -222638)",
+            "+proj=laea +lon_0=10 +lat_0=52",
+            "EPSG:4326",
+        );
+        let reader = spatialite_reader().expect("mod_spatialite not available");
+        let df = reader
+            .execute_sql(&format!("SELECT ST_AsText({expr}) AS wkt"))
+            .unwrap();
+        assert_eq!(df.height(), 1);
+        let wkt = crate::array_util::value_to_string(df.column("wkt").unwrap(), 0);
+        assert!(wkt.contains("POINT"), "Expected POINT, got: {wkt}");
+    }
+
+    #[test]
+    #[ignore]
+    fn spatialite_dialect_geometry_bbox() {
+        let dialect = SqliteDialect;
+        let reader = spatialite_reader().expect("mod_spatialite not available");
+        reader
+            .execute_sql("CREATE TABLE bbox_test (geom BLOB)")
+            .unwrap();
+        reader
+            .execute_sql("INSERT INTO bbox_test VALUES (MakePoint(1, 2, 4326))")
+            .unwrap();
+        reader
+            .execute_sql("INSERT INTO bbox_test VALUES (MakePoint(3, 4, 4326))")
+            .unwrap();
+
+        let sql = dialect.sql_geometry_bbox("geom", "bbox_test");
+        let df = reader.execute_sql(&sql).unwrap();
+        assert_eq!(df.height(), 1);
+
+        let xmin: f64 = crate::array_util::value_to_string(df.column("xmin").unwrap(), 0)
+            .parse()
+            .unwrap();
+        let ymin: f64 = crate::array_util::value_to_string(df.column("ymin").unwrap(), 0)
+            .parse()
+            .unwrap();
+        let xmax: f64 = crate::array_util::value_to_string(df.column("xmax").unwrap(), 0)
+            .parse()
+            .unwrap();
+        let ymax: f64 = crate::array_util::value_to_string(df.column("ymax").unwrap(), 0)
+            .parse()
+            .unwrap();
+
+        assert!((xmin - 1.0).abs() < 1e-6, "xmin: {xmin}");
+        assert!((ymin - 2.0).abs() < 1e-6, "ymin: {ymin}");
+        assert!((xmax - 3.0).abs() < 1e-6, "xmax: {xmax}");
+        assert!((ymax - 4.0).abs() < 1e-6, "ymax: {ymax}");
+    }
+
+    #[test]
+    #[ignore]
+    fn spatialite_dialect_spatial_setup() {
+        let dialect = SqliteDialect;
+        let reader = SqliteReader::new().unwrap();
+
+        for stmt in dialect.sql_spatial_setup() {
+            reader.execute_sql(&stmt).unwrap();
+        }
+        let df = reader
+            .execute_sql("SELECT spatialite_version() AS ver")
+            .unwrap();
+        assert!(!crate::array_util::value_to_string(df.column("ver").unwrap(), 0).is_empty());
+
+        let df = reader
+            .execute_sql("SELECT COUNT(*) AS n FROM spatial_ref_sys")
+            .unwrap();
+        let n: i64 = crate::array_util::value_to_string(df.column("n").unwrap(), 0)
+            .parse()
+            .unwrap();
+        assert!(n > 0, "spatial_ref_sys should have entries");
+
+        // Calling setup again should not error (idempotent)
+        for stmt in dialect.sql_spatial_setup() {
+            reader.execute_sql(&stmt).unwrap();
+        }
+    }
+
+    #[cfg(feature = "vegalite")]
+    #[test]
+    #[ignore]
+    fn spatialite_end_to_end_projection() {
+        use super::super::Reader;
+        let reader = spatialite_reader().expect("mod_spatialite not available");
+        reader
+            .execute_sql("CREATE TABLE countries (name TEXT, geom BLOB)")
+            .unwrap();
+        reader
+            .execute_sql(
+                "INSERT INTO countries VALUES \
+                 ('France', GeomFromText(\
+                    'POLYGON((2.5 51.1, -4.8 48.4, -1.7 43.3, 3.0 42.4, 7.7 48.9, 2.5 51.1))', 4326)),\
+                 ('Germany', GeomFromText(\
+                    'POLYGON((6.0 54.8, 14.7 54.0, 15.0 51.0, 12.1 47.7, 5.9 47.6, 6.0 54.8))', 4326))",
+            )
+            .unwrap();
+
+        let spec = reader
+            .execute(
+                "SELECT name, geom FROM countries \
+                 VISUALISE name AS fill \
+                 DRAW spatial MAPPING geom AS geometry \
+                 PROJECT TO lambert",
+            )
+            .unwrap();
+
+        assert_eq!(spec.plot.layers.len(), 1);
+        assert!(spec.layer_data(0).unwrap().height() > 0);
+    }
+
+    #[cfg(feature = "vegalite")]
+    #[test]
+    #[ignore]
+    fn spatialite_orthographic_clip() {
+        use super::super::Reader;
+        let reader = spatialite_reader().expect("mod_spatialite not available");
+        reader
+            .execute_sql("CREATE TABLE clip_test (name TEXT, geom BLOB)")
+            .unwrap();
+        reader
+            .execute_sql(
+                "INSERT INTO clip_test VALUES \
+                 ('visible', GeomFromText(\
+                    'POLYGON((5 45, 15 45, 15 55, 5 55, 5 45))', 4326)),\
+                 ('hidden', GeomFromText(\
+                    'POLYGON((170 -40, 180 -40, 180 -30, 170 -30, 170 -40))', 4326))",
+            )
+            .unwrap();
+
+        let spec = reader
+            .execute(
+                "SELECT name, geom FROM clip_test \
+                 VISUALISE name AS fill \
+                 DRAW spatial MAPPING geom AS geometry \
+                 PROJECT TO orthographic SETTING origin => (10, 50)",
+            )
+            .unwrap();
+
+        // Only the visible polygon should survive clipping
+        assert_eq!(spec.layer_data(0).unwrap().height(), 1);
+    }
+
+    #[cfg(feature = "vegalite")]
+    #[test]
+    #[ignore]
+    fn spatialite_point_layer_projection() {
+        use super::super::Reader;
+        use crate::writer::Writer;
+        let reader = spatialite_reader().expect("mod_spatialite not available");
+        reader
+            .execute_sql("CREATE TABLE cities (name TEXT, lon REAL, lat REAL)")
+            .unwrap();
+        reader
+            .execute_sql(
+                "INSERT INTO cities VALUES \
+                 ('Amsterdam', 4.90, 52.37),\
+                 ('Paris', 2.35, 48.86),\
+                 ('Berlin', 13.40, 52.52)",
+            )
+            .unwrap();
+
+        let spec = reader
+            .execute(
+                "SELECT name, lon, lat FROM cities \
+                 VISUALISE lon AS lon, lat AS lat, name AS label \
+                 DRAW point \
+                 PROJECT TO lambert SETTING origin => (10, 50)",
+            )
+            .unwrap();
+
+        assert_eq!(spec.plot.layers.len(), 1);
+        let df = spec.layer_data(0).unwrap();
+        assert_eq!(df.height(), 3);
+
+        let writer = crate::writer::vegalite::VegaLiteWriter::new();
+        let json_str = writer.write(&spec.plot, &spec.data).unwrap();
+        let vl_spec: serde_json::Value = serde_json::from_str(&json_str).unwrap();
+
+        let data = vl_spec["data"]["values"].as_array().unwrap();
+        let layer_key = spec.plot.layers[0].data_key.as_ref().unwrap();
+        let rows: Vec<_> = data
+            .iter()
+            .filter(|r| r[crate::naming::SOURCE_COLUMN] == layer_key.as_str())
+            .collect();
+        assert_eq!(rows.len(), 3);
+        for row in &rows {
+            let lon = row[crate::naming::aesthetic_column("pos1")]
+                .as_f64()
+                .expect("pos1 should be numeric");
+            let lat = row[crate::naming::aesthetic_column("pos2")]
+                .as_f64()
+                .expect("pos2 should be numeric");
+            assert!(
+                lon.abs() > 100.0 || lat.abs() > 100.0,
+                "Expected projected coordinates (meters), got ({lon}, {lat})"
+            );
+        }
     }
 }

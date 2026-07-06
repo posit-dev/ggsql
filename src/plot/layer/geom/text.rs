@@ -2,13 +2,14 @@
 
 use super::types::POSITION_VALUES;
 use super::{
-    DefaultAesthetics, DefaultParamValue, GeomTrait, GeomType, ParamConstraint, ParamDefinition,
-    ParameterValue,
+    project_position_columns, DefaultAesthetics, DefaultParamValue, GeomTrait, GeomType,
+    ParamConstraint, ParamDefinition,
 };
-use crate::plot::types::DefaultAestheticValue;
+use crate::plot::projection::Projection;
+use crate::plot::types::{DefaultAestheticValue, ParameterValue, Parameters};
 use crate::plot::{ArrayConstraint, NumberConstraint};
-use crate::{naming, DataFrame, Result};
-use std::collections::HashMap;
+use crate::reader::SqlDialect;
+use crate::{naming, DataFrame, Mappings, Result};
 
 /// Text geom - text labels at positions
 #[derive(Debug, Clone, Copy)]
@@ -68,11 +69,20 @@ impl GeomTrait for Text {
         Some(&[])
     }
 
-    fn post_process(
+    fn apply_projection(
         &self,
-        df: DataFrame,
-        parameters: &HashMap<String, ParameterValue>,
-    ) -> Result<DataFrame> {
+        query: &str,
+        projection: &Projection,
+        dialect: &dyn SqlDialect,
+        mappings: &mut Mappings,
+        partition_by: &mut Vec<String>,
+        _parameters: &mut std::collections::HashMap<String, crate::plot::types::ParameterValue>,
+    ) -> Result<String> {
+        let columns = crate::util::set_union(mappings.column_names(), partition_by);
+        project_position_columns(query, projection, dialect, &columns)
+    }
+
+    fn post_process(&self, df: DataFrame, parameters: &Parameters) -> Result<DataFrame> {
         // Check if format parameter is specified
         let format_template = match parameters.get("format") {
             Some(ParameterValue::String(template)) => template,

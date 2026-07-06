@@ -2,9 +2,13 @@
 
 use super::types::POSITION_VALUES;
 use super::{
-    DefaultAesthetics, DefaultParamValue, GeomTrait, GeomType, ParamConstraint, ParamDefinition,
+    project_position_columns, DefaultAesthetics, DefaultParamValue, GeomTrait, GeomType,
+    ParamConstraint, ParamDefinition,
 };
+use crate::plot::projection::Projection;
 use crate::plot::types::DefaultAestheticValue;
+use crate::reader::SqlDialect;
+use crate::{Mappings, Result};
 
 /// Point geom - scatter plots and similar
 #[derive(Debug, Clone, Copy)]
@@ -49,6 +53,19 @@ impl GeomTrait for Point {
 
     fn aggregate_domain_aesthetics(&self) -> Option<&'static [&'static str]> {
         Some(&[])
+    }
+
+    fn apply_projection(
+        &self,
+        query: &str,
+        projection: &Projection,
+        dialect: &dyn SqlDialect,
+        mappings: &mut Mappings,
+        partition_by: &mut Vec<String>,
+        _parameters: &mut std::collections::HashMap<String, crate::plot::types::ParameterValue>,
+    ) -> Result<String> {
+        let columns = crate::util::set_union(mappings.column_names(), partition_by);
+        project_position_columns(query, projection, dialect, &columns)
     }
 }
 

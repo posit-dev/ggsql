@@ -26,9 +26,14 @@ fn is_free(aesthetic: &str, facet: Option<&crate::plot::Facet>) -> bool {
 /// - `Some(label)` -> rename to that label
 /// - `None` -> suppress label (empty string)
 ///
-/// For non-temporal scales:
+/// For nominal/ordinal scales:
 /// - Uses `datum.label` for comparisons
 /// - Example: `"datum.label == 'A' ? 'Alpha' : datum.label == 'B' ? 'Beta' : datum.label"`
+///
+/// For quantitative scales:
+/// - Uses `datum.value` for comparisons (numeric, no quotes) to avoid locale formatting
+///   mismatches (e.g., `datum.label` may contain thousand separators like "2,020")
+/// - Example: `"datum.value == 2020 ? '2020.0' : datum.label"`
 ///
 /// For temporal scales:
 /// - Uses `utcFormat(datum.value, 'fmt')` for comparisons (UTC to match our ISO date strings)
@@ -44,17 +49,21 @@ pub(super) fn build_label_expr(
     mappings: &HashMap<String, Option<String>>,
     time_format: Option<&str>,
     null_key: Option<&str>,
+    field_type: &str,
 ) -> String {
     if mappings.is_empty() {
         return "datum.label".to_string();
     }
 
-    // Build the comparison expression based on whether this is temporal
-    // Use utcFormat (not timeFormat) because ggsql writes ISO date strings as UTC.
-    // timeFormat uses the browser's local timezone, causing comparison mismatches
-    // (e.g., "2024-01-01" UTC midnight becomes "2023-12-31" in US timezones).
+    let is_numeric = field_type == "quantitative";
+
+    // Build the comparison expression based on scale type.
+    // - Temporal: use utcFormat(datum.value, fmt) because timeFormat uses local tz.
+    // - Numeric: use datum.value to avoid locale thousand-separator mismatches.
+    // - Otherwise: use datum.label (categorical/string).
     let comparison_expr = match time_format {
         Some(fmt) => format!("utcFormat(datum.value, '{}')", fmt),
+        None if is_numeric => "datum.value".to_string(),
         None => "datum.label".to_string(),
     };
 
@@ -66,6 +75,8 @@ pub(super) fn build_label_expr(
             // For threshold scales, the first terminal uses null instead of string comparison
             let condition = if null_key == Some(from.as_str()) {
                 "datum.label == null".to_string()
+            } else if is_numeric && time_format.is_none() {
+                format!("{} == {}", comparison_expr, from_escaped)
             } else {
                 format!("{} == '{}'", comparison_expr, from_escaped)
             };
@@ -691,6 +702,7 @@ fn apply_label_mapping_to_encoding(
     aesthetic: &str,
     is_binned_legend: bool,
     spec: &Plot,
+    field_type: &str,
 ) {
     use crate::plot::scale::TransformKind;
     use crate::plot::ParameterValue;
@@ -713,47 +725,41 @@ fn apply_label_mapping_to_encoding(
             _ => None,
         });
 
-    // Build the mapping and null_key based on legend style
-    let (filtered_mapping, null_key) = if is_binned_legend {
-        let legend_style = determine_legend_style(aesthetic, spec);
+    let is_symbol =
+        is_binned_legend && determine_legend_style(aesthetic, spec) == LegendStyle::Symbol;
 
-        if legend_style == LegendStyle::Symbol {
-            // Symbol legend: map VL's range-style labels to our labels
-            let closed = scale
-                .properties
-                .get("closed")
-                .and_then(|v| {
-                    if let ParameterValue::String(s) = v {
-                        Some(s.as_str())
-                    } else {
-                        None
-                    }
-                })
-                .unwrap_or("left");
-
-            if let Some(ParameterValue::Array(breaks)) = scale.properties.get("breaks") {
-                let symbol_mapping =
-                    build_symbol_legend_label_mapping(breaks, label_mapping, closed);
-                (symbol_mapping, None)
-            } else {
-                (label_mapping.clone(), None)
-            }
-        } else {
-            // Gradient legend: use null_key for first terminal
-            let first_key = scale.properties.get("breaks").and_then(|b| {
-                if let ParameterValue::Array(breaks) = b {
-                    breaks.first().map(|e| e.to_key_string())
-                } else {
-                    None
-                }
-            });
-            (label_mapping.clone(), first_key)
-        }
-    } else {
-        (label_mapping.clone(), None)
+    let breaks = match scale.properties.get("breaks") {
+        Some(ParameterValue::Array(b)) => Some(b.as_slice()),
+        _ => None,
     };
 
-    let label_expr = build_label_expr(&filtered_mapping, time_format, null_key.as_deref());
+    // Symbol legends compare VL's predicted range labels (e.g. "-20 – 0")
+    // as strings via datum.label, not as numeric datum.value.
+    let filtered_mapping = if let (true, Some(breaks)) = (is_symbol, breaks) {
+        let closed = match scale.properties.get("closed") {
+            Some(ParameterValue::String(s)) => s.as_str(),
+            _ => "left",
+        };
+        build_symbol_legend_label_mapping(breaks, label_mapping, closed)
+    } else {
+        label_mapping.clone()
+    };
+
+    // Gradient legends use null for the first terminal's label
+    let null_key = if is_binned_legend && !is_symbol {
+        breaks.and_then(|b| b.first().map(|e| e.to_key_string()))
+    } else {
+        None
+    };
+
+    let effective_field_type = if is_symbol { "nominal" } else { field_type };
+
+    let label_expr = build_label_expr(
+        &filtered_mapping,
+        time_format,
+        null_key.as_deref(),
+        effective_field_type,
+    );
 
     if is_position_aesthetic(aesthetic) {
         insert_axis_property(encoding, "labelExpr", json!(label_expr));
@@ -882,6 +888,7 @@ fn build_column_encoding(
             aesthetic,
             is_binned_legend,
             ctx.spec,
+            &field_type,
         );
 
         (scale_obj, needs_gradient)
@@ -965,7 +972,7 @@ pub(super) fn map_aesthetic_name(
 ) -> String {
     // For internal position aesthetics, map directly to Vega-Lite channel names
     // based on coord type (ignoring user-facing names)
-    if let Some(vl_channel) = super::projection::map_position_to_vegalite(aesthetic, renderer) {
+    if let Some(vl_channel) = renderer.map_position(aesthetic) {
         return vl_channel;
     }
 
@@ -1014,10 +1021,10 @@ impl<'a> RenderContext<'a> {
         renderer: &dyn super::projection::ProjectionRenderer,
         aesthetic_context: crate::plot::aesthetic::AestheticContext,
     ) -> Self {
-        let pos1 = super::projection::map_position_to_vegalite("pos1", renderer).unwrap();
-        let pos1_end = super::projection::map_position_to_vegalite("pos1end", renderer).unwrap();
-        let pos2 = super::projection::map_position_to_vegalite("pos2", renderer).unwrap();
-        let pos2_end = super::projection::map_position_to_vegalite("pos2end", renderer).unwrap();
+        let pos1 = renderer.map_position("pos1").unwrap();
+        let pos1_end = renderer.map_position("pos1end").unwrap();
+        let pos2 = renderer.map_position("pos2").unwrap();
+        let pos2_end = renderer.map_position("pos2end").unwrap();
 
         let (pos1_offset, pos2_offset) = renderer.offset_channels();
 
@@ -1113,6 +1120,7 @@ pub(super) fn build_detail_encoding(partition_by: &[String]) -> Option<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::plot::Parameters;
 
     #[test]
     fn test_build_label_expr_temporal_uses_utc_format() {
@@ -1123,7 +1131,7 @@ mod tests {
         let mut mappings = HashMap::new();
         mappings.insert("2024-01-01".to_string(), Some("Jan 2024".to_string()));
 
-        let expr = build_label_expr(&mappings, Some("%Y-%m-%d"), None);
+        let expr = build_label_expr(&mappings, Some("%Y-%m-%d"), None, "temporal");
 
         assert!(
             expr.contains("utcFormat("),
@@ -1144,7 +1152,7 @@ mod tests {
         let mut mappings = HashMap::new();
         mappings.insert("A".to_string(), Some("Alpha".to_string()));
 
-        let expr = build_label_expr(&mappings, None, None);
+        let expr = build_label_expr(&mappings, None, None, "nominal");
 
         assert!(
             expr.contains("datum.label == 'A'"),
@@ -1159,7 +1167,7 @@ mod tests {
     #[test]
     fn test_build_label_expr_fallback() {
         let mappings = HashMap::new();
-        let expr = build_label_expr(&mappings, Some("%Y-%m-%d"), None);
+        let expr = build_label_expr(&mappings, Some("%Y-%m-%d"), None, "temporal");
         assert_eq!(
             expr, "datum.label",
             "empty mappings should fall back to datum.label"
@@ -1171,11 +1179,57 @@ mod tests {
         let mut mappings = HashMap::new();
         mappings.insert("2024-06-01".to_string(), None); // suppress label
 
-        let expr = build_label_expr(&mappings, Some("%Y-%m-%d"), None);
+        let expr = build_label_expr(&mappings, Some("%Y-%m-%d"), None, "temporal");
 
         assert!(
             expr.contains("? ''"),
             "None mapping should suppress label (empty string), got: {expr}"
+        );
+    }
+
+    #[test]
+    fn test_build_label_expr_quantitative_uses_datum_value() {
+        let mut mappings = HashMap::new();
+        mappings.insert("2020".to_string(), Some("2020.0".to_string()));
+
+        let expr = build_label_expr(&mappings, None, None, "quantitative");
+
+        assert!(
+            expr.contains("datum.value == 2020 ? '2020.0'"),
+            "quantitative should use datum.value with unquoted comparison, got: {expr}"
+        );
+        assert!(
+            !expr.contains("datum.label =="),
+            "quantitative should not use datum.label for comparison, got: {expr}"
+        );
+    }
+
+    #[test]
+    fn test_symbol_legend_label_expr_uses_datum_label() {
+        use crate::plot::ArrayElement;
+
+        // Breaks: -20, 0, 20 → VL predicts labels "-20 – 0" and "≥ 0"
+        let breaks = vec![
+            ArrayElement::Number(-20.0),
+            ArrayElement::Number(0.0),
+            ArrayElement::Number(20.0),
+        ];
+        let mut label_mapping = HashMap::new();
+        label_mapping.insert("-20".to_string(), Some("cold".to_string()));
+        label_mapping.insert("0".to_string(), Some("hot".to_string()));
+
+        let symbol_mapping = build_symbol_legend_label_mapping(&breaks, &label_mapping, "left");
+
+        // The resulting mapping uses VL's range-style label strings as keys
+        let expr = build_label_expr(&symbol_mapping, None, None, "nominal");
+
+        assert!(
+            expr.contains("datum.label =="),
+            "symbol legend labelExpr must use datum.label (string comparison), got: {expr}"
+        );
+        assert!(
+            !expr.contains("datum.value =="),
+            "symbol legend labelExpr must not use datum.value (keys contain en-dashes), got: {expr}"
         );
     }
 
@@ -1219,7 +1273,7 @@ mod tests {
                 output_range: None,
                 transform: None,
                 explicit_transform: false,
-                properties: std::collections::HashMap::new(),
+                properties: Parameters::new(),
                 resolved: false,
                 label_mapping: None,
                 label_template: "{}".to_string(),

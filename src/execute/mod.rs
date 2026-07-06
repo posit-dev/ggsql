@@ -1375,6 +1375,29 @@ pub fn prepare_data_with_reader(query: &str, reader: &dyn Reader) -> Result<Prep
         layer_queries.push(layer_query);
     }
 
+    // Apply projection transforms (post-stat, pre-fetch)
+    let mut project = specs[0]
+        .project
+        .take()
+        .unwrap_or_else(crate::plot::projection::Projection::cartesian);
+    // Resolve EPSG codes and rebuild coord if needed (before transforms use it)
+    if project.coord.coord_kind() == crate::plot::projection::coord::CoordKind::Map {
+        crate::plot::projection::coord::map::resolve_map_projection(
+            &mut project,
+            &specs[0].layers,
+            &layer_queries,
+            dialect,
+            &execute_query,
+        )?;
+    }
+    project.apply_projection_transforms(
+        &mut specs[0].layers,
+        &mut layer_queries,
+        dialect,
+        &execute_query,
+    )?;
+    specs[0].project = Some(project);
+
     // Phase 2: Deduplicate and execute unique queries
     let mut query_to_result: HashMap<String, DataFrame> = HashMap::new();
     for (idx, q) in layer_queries.iter().enumerate() {
@@ -3293,6 +3316,56 @@ mod tests {
             result.is_ok(),
             "Uppercase PARTITION BY should resolve to lowercase schema: {:?}",
             result.err()
+        );
+    }
+
+    #[cfg(all(feature = "duckdb", feature = "spatial"))]
+    #[test]
+    fn test_partition_by_preserved_through_map_projection() {
+        let reader = DuckDBReader::from_connection_string("duckdb://memory").unwrap();
+        reader
+            .connection()
+            .execute_batch("INSTALL spatial; LOAD spatial")
+            .unwrap();
+        reader
+            .connection()
+            .execute(
+                "CREATE TABLE routes AS \
+                 SELECT 10.0 AS lon, 50.0 AS lat, 'A' AS direction, 1 AS grp \
+                 UNION ALL SELECT 20.0, 55.0, 'A', 1 \
+                 UNION ALL SELECT 30.0, 52.0, 'R' , 2",
+                duckdb::params![],
+            )
+            .unwrap();
+
+        let query = r#"
+            SELECT lon, lat, direction, grp FROM routes
+            VISUALISE lon AS x, lat AS y
+            DRAW path PARTITION BY direction, grp
+            PROJECT x, y TO orthographic
+        "#;
+
+        let result = prepare_data_with_reader(query, &reader);
+        assert!(
+            result.is_ok(),
+            "PARTITION BY columns should survive map projection: {:?}",
+            result.err()
+        );
+
+        let prepared = result.unwrap();
+        let layer = &prepared.specs[0].layers[0];
+        let data_key = layer.data_key.as_ref().unwrap();
+        let df = prepared.data.get(data_key).unwrap();
+        let col_names = df.get_column_names();
+        assert!(
+            col_names.iter().any(|c| c == "direction"),
+            "partition column 'direction' missing from output data; columns: {:?}",
+            col_names
+        );
+        assert!(
+            col_names.iter().any(|c| c == "grp"),
+            "partition column 'grp' missing from output data; columns: {:?}",
+            col_names
         );
     }
 

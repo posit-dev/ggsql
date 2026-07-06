@@ -710,7 +710,6 @@ impl GeomRenderer for RuleRenderer {
             // Regular horizontal/vertical rule - no special rendering needed
             return Ok(());
         }
-
         // Use layer's pre-computed orientation
         let (pos1, pos1_end, _, pos2, pos2_end, _) = &context.channels;
         let (primary, primary2, secondary, secondary2, extent_aes) = if is_transposed(layer) {
@@ -759,6 +758,29 @@ impl GeomRenderer for RuleRenderer {
         layer: &Layer,
         context: &RenderContext,
     ) -> Result<()> {
+        // Densified rule: expanded to a multi-row line under map projection
+        if matches!(
+            layer.parameters.get("densified"),
+            Some(ParameterValue::Boolean(true))
+        ) {
+            layer_spec["mark"] = json!({
+                "type": "line",
+                "clip": true
+            });
+
+            if let Some(encoding) = layer_spec
+                .get_mut("encoding")
+                .and_then(|e| e.as_object_mut())
+            {
+                encoding.insert(
+                    "order".to_string(),
+                    json!({"field": ROW_INDEX_COLUMN, "type": "quantitative"}),
+                );
+            }
+
+            return Ok(());
+        }
+
         // Determine slope expression: either a literal value or a field reference
         let slope_expr = match layer.mappings.get("slope") {
             Some(AestheticValue::Literal(ParameterValue::Number(n))) if *n == 0.0 => {
@@ -1429,9 +1451,36 @@ impl GeomRenderer for TileRenderer {
     fn modify_spec(
         &self,
         layer_spec: &mut Value,
-        _layer: &Layer,
+        layer: &Layer,
         context: &RenderContext,
     ) -> Result<()> {
+        let (pos1, pos1_end, _, pos2, pos2_end, _) = &context.channels;
+
+        // Polygonized tile: densified rectangle rendered as closed line
+        if matches!(
+            layer.parameters.get("densified"),
+            Some(ParameterValue::Boolean(true))
+        ) {
+            layer_spec["mark"] = json!({
+                "type": "line",
+                "interpolate": "linear-closed"
+            });
+
+            if let Some(encoding) = layer_spec
+                .get_mut("encoding")
+                .and_then(|e| e.as_object_mut())
+            {
+                // Preserve vertex order
+                encoding.insert(
+                    "order".to_string(),
+                    json!({"field": ROW_INDEX_COLUMN, "type": "quantitative"}),
+                );
+            }
+
+            return Ok(());
+        }
+
+        // Discrete tile: rect mark with band-based width/height
         let encoding = layer_spec
             .get_mut("encoding")
             .and_then(|e| e.as_object_mut());
@@ -1440,13 +1489,11 @@ impl GeomRenderer for TileRenderer {
             return Ok(());
         };
 
-        let (pos1, pos1_end, _, pos2, pos2_end, _) = &context.channels;
-
         // Check which directions are discrete
         let pos1_is_discrete = !encoding.contains_key(pos1_end.as_str());
         let pos2_is_discrete = !encoding.contains_key(pos2_end.as_str());
 
-        // Early return if both continuous
+        // Early return if both continuous (standard rect mark is fine)
         if !pos1_is_discrete && !pos2_is_discrete {
             return Ok(());
         }
@@ -1459,7 +1506,6 @@ impl GeomRenderer for TileRenderer {
 
         if pos1_is_discrete {
             if let Some(width_enc) = encoding.remove("width") {
-                // Check if it's a field encoding or literal value
                 if let Some(field) = width_enc.get("field").and_then(|f| f.as_str()) {
                     // Field encoding: use expression with datum reference
                     mark["width"] = json!({
@@ -1474,7 +1520,6 @@ impl GeomRenderer for TileRenderer {
 
         if pos2_is_discrete {
             if let Some(height_enc) = encoding.remove("height") {
-                // Check if it's a field encoding or literal value
                 if let Some(field) = height_enc.get("field").and_then(|f| f.as_str()) {
                     // Field encoding: use expression with datum reference
                     mark["height"] = json!({
@@ -1487,7 +1532,6 @@ impl GeomRenderer for TileRenderer {
             }
         }
 
-        // Only set mark if we added width or height
         if mark.get("width").is_some() || mark.get("height").is_some() {
             layer_spec["mark"] = mark;
         }
@@ -1534,6 +1578,90 @@ impl GeomRenderer for PolygonRenderer {
             "type": "line",
             "interpolate": "linear-closed"
         });
+        Ok(())
+    }
+}
+
+// =============================================================================
+// Segment Renderer
+// =============================================================================
+
+/// Renderer for segment geom — normally a rule (x/y/x2/y2), but when densified
+/// under map projection the segment is expanded to a multi-row line.
+pub struct SegmentRenderer;
+
+impl GeomRenderer for SegmentRenderer {
+    fn modify_spec(
+        &self,
+        layer_spec: &mut Value,
+        layer: &Layer,
+        context: &RenderContext,
+    ) -> Result<()> {
+        if matches!(
+            layer.parameters.get("densified"),
+            Some(ParameterValue::Boolean(true))
+        ) {
+            layer_spec["mark"] = json!({
+                "type": "line",
+                "clip": true
+            });
+
+            if let Some(encoding) = layer_spec
+                .get_mut("encoding")
+                .and_then(|e| e.as_object_mut())
+            {
+                let (_, pos1_end, _, _, pos2_end, _) = &context.channels;
+                encoding.remove(pos1_end.as_str());
+                encoding.remove(pos2_end.as_str());
+                encoding.insert(
+                    "order".to_string(),
+                    json!({"field": ROW_INDEX_COLUMN, "type": "quantitative"}),
+                );
+            }
+        }
+
+        Ok(())
+    }
+}
+
+// =============================================================================
+// Ribbon Renderer
+// =============================================================================
+
+/// Renderer for ribbon geom — normally an area (x/y/y2), but when densified
+/// under map projection the ribbon is expanded to a closed polygon.
+pub struct RibbonRenderer;
+
+impl GeomRenderer for RibbonRenderer {
+    fn modify_spec(
+        &self,
+        layer_spec: &mut Value,
+        layer: &Layer,
+        context: &RenderContext,
+    ) -> Result<()> {
+        if matches!(
+            layer.parameters.get("densified"),
+            Some(ParameterValue::Boolean(true))
+        ) {
+            layer_spec["mark"] = json!({
+                "type": "line",
+                "interpolate": "linear-closed"
+            });
+
+            if let Some(encoding) = layer_spec
+                .get_mut("encoding")
+                .and_then(|e| e.as_object_mut())
+            {
+                let (_, pos1_end, _, _, pos2_end, _) = &context.channels;
+                encoding.remove(pos1_end.as_str());
+                encoding.remove(pos2_end.as_str());
+                encoding.insert(
+                    "order".to_string(),
+                    json!({"field": ROW_INDEX_COLUMN, "type": "quantitative"}),
+                );
+            }
+        }
+
         Ok(())
     }
 }
@@ -1760,11 +1888,11 @@ impl GeomRenderer for RangeRenderer {
         _prepared: &PreparedData,
         context: &RenderContext,
     ) -> Result<Vec<Value>> {
-        // Get width parameter (in points)
-        let width = if let Some(ParameterValue::Number(num)) = layer.parameters.get("width") {
+        // Get hinge parameter (in points)
+        let width = if let Some(ParameterValue::Number(num)) = layer.parameters.get("hinge") {
             (*num) * POINTS_TO_PIXELS
         } else {
-            // If no width specified, return just the main error bar without hinges
+            // If no hinge specified, return just the main error bar without hinges
             return Ok(vec![layer_spec]);
         };
 
@@ -2009,9 +2137,8 @@ impl BoxplotRenderer {
         // Build encoding templates for y and y2 fields
         let mut y_encoding = summary_prototype["encoding"][value_var1].clone();
         y_encoding["field"] = json!(value_col);
-        let mut y2_encoding = summary_prototype["encoding"][value_var1].clone();
-        y2_encoding["field"] = json!(value2_col);
-        y2_encoding["title"] = Value::Null; // Suppress y2 title to prevent "y, y2" axis label
+        // y2 is a secondary position channel — Vega-Lite only allows field/datum/value
+        let y2_encoding = json!({"field": value2_col});
 
         // Lower whiskers (rule from y to y2, where y=q1 and y2=lower)
         let mut lower_whiskers = create_layer(
@@ -2160,11 +2287,88 @@ impl BoxplotRenderer {
                 size_key: box_size,
             }),
         );
-        median_line["encoding"][value_var1] = y_encoding;
+        median_line["encoding"][value_var1] = y_encoding.clone();
         apply_side_shift(&mut median_line);
 
         layers.push(lower_whiskers);
         layers.push(upper_whiskers);
+
+        // Whisker cap hinges: tick marks at the whisker tips
+        if let Some(ParameterValue::Number(hinge_pts)) = layer.parameters.get("hinge") {
+            let hinge_size = if half_side {
+                hinge_pts * POINTS_TO_PIXELS / 2.0
+            } else {
+                hinge_pts * POINTS_TO_PIXELS
+            };
+            let orient = if is_horizontal {
+                "vertical"
+            } else {
+                "horizontal"
+            };
+
+            let hinge_mark = json!({
+                "type": "tick",
+                "orient": orient,
+                "size": hinge_size,
+                "thickness": 0,
+                "clip": true
+            });
+
+            let mut enco = y_encoding.clone();
+            enco["field"] = json!(value2_col);
+
+            let mut lower_hinge =
+                create_layer(&summary_prototype, "lower_whisker", hinge_mark.clone());
+            lower_hinge["encoding"][value_var1] = enco.clone();
+            if let Some(Value::Object(ref mut enc)) = lower_hinge.get_mut("encoding") {
+                enc.remove(value_var2);
+            }
+
+            let mut upper_hinge = create_layer(&summary_prototype, "upper_whisker", hinge_mark);
+            upper_hinge["encoding"][value_var1] = enco;
+            if let Some(Value::Object(ref mut enc)) = upper_hinge.get_mut("encoding") {
+                enc.remove(value_var2);
+            }
+
+            // When half_side, shift the hinge tick toward the chosen side
+            // using the offset channel. Convert the pixel shift to a band
+            // fraction via bandwidth() so it uses the same scale as dodge.
+            if half_side {
+                let sign = if side_positive { 1.0 } else { -1.0 };
+                let hinge_offset_col = "__ggsql_hinge_offset__";
+                let calc_expr = format!(
+                    "(datum[\"{base}\"] != null ? datum[\"{base}\"] : 0) + {sign} * {px} / bandwidth('{axis}')",
+                    base = base_offset_col,
+                    sign = sign,
+                    px = hinge_size / 2.0,
+                    axis = axis,
+                );
+                let apply_hinge_offset = |layer_spec: &mut Value| {
+                    let existing = layer_spec
+                        .get("transform")
+                        .and_then(|t| t.as_array())
+                        .cloned()
+                        .unwrap_or_default();
+                    let mut transforms = existing;
+                    transforms.push(json!({
+                        "calculate": calc_expr,
+                        "as": hinge_offset_col,
+                    }));
+                    layer_spec["transform"] = json!(transforms);
+                    layer_spec["encoding"][offset_channel] = json!({
+                        "field": hinge_offset_col,
+                        "type": "quantitative",
+                        "scale": {"domain": [-0.5, 0.5]},
+                    });
+                };
+                apply_hinge_offset(&mut lower_hinge);
+                apply_hinge_offset(&mut upper_hinge);
+            }
+
+            layers.push(lower_hinge);
+            layers.push(upper_hinge);
+        }
+
         layers.push(box_part);
         layers.push(median_line);
 
@@ -2236,12 +2440,27 @@ impl SpatialRenderer {
                 GgsqlError::WriterError(format!("Failed to convert WKB to GeoJSON: {}", e))
             })?;
 
-        serde_json::from_slice(&geojson_out)
-            .map_err(|e| GgsqlError::WriterError(format!("Invalid GeoJSON from WKB: {}", e)))
+        match serde_json::from_slice(&geojson_out) {
+            Ok(value) => Ok(value),
+            Err(_) => Ok(Value::Null),
+        }
     }
 
     fn parse_geometry_from_array(array: &arrow::array::ArrayRef, idx: usize) -> Result<Value> {
         use arrow::datatypes::DataType;
+
+        fn decode_hex_wkb(hex: &str) -> Result<Vec<u8>> {
+            // PostGIS returns WKB as hex-encoded string via ODBC
+            let hex = hex.strip_prefix("\\x").unwrap_or(hex);
+            (0..hex.len())
+                .step_by(2)
+                .map(|i| {
+                    u8::from_str_radix(&hex[i..i + 2], 16).map_err(|_| {
+                        GgsqlError::WriterError(format!("Invalid hex in WKB at position {}", i))
+                    })
+                })
+                .collect()
+        }
 
         if array.is_null(idx) {
             return Ok(Value::Null);
@@ -2265,6 +2484,26 @@ impl SpatialRenderer {
                         GgsqlError::WriterError("Failed to read geometry as LargeBinary".into())
                     })?;
                 Self::wkb_to_geojson(bin.value(idx))
+            }
+            DataType::Utf8 => {
+                let arr = array
+                    .as_any()
+                    .downcast_ref::<arrow::array::StringArray>()
+                    .ok_or_else(|| {
+                        GgsqlError::WriterError("Failed to read geometry as Utf8".into())
+                    })?;
+                let bytes = decode_hex_wkb(arr.value(idx))?;
+                Self::wkb_to_geojson(&bytes)
+            }
+            DataType::LargeUtf8 => {
+                let arr = array
+                    .as_any()
+                    .downcast_ref::<arrow::array::LargeStringArray>()
+                    .ok_or_else(|| {
+                        GgsqlError::WriterError("Failed to read geometry as LargeUtf8".into())
+                    })?;
+                let bytes = decode_hex_wkb(arr.value(idx))?;
+                Self::wkb_to_geojson(&bytes)
             }
             other => Err(GgsqlError::WriterError(format!(
                 "Geometry column has unsupported type {:?}; expected Binary (WKB)",
@@ -2357,8 +2596,10 @@ pub fn get_renderer(geom: &Geom) -> Box<dyn GeomRenderer> {
         GeomType::Text => Box::new(TextRenderer),
         GeomType::Range => Box::new(RangeRenderer),
         GeomType::Rule => Box::new(RuleRenderer),
+        GeomType::Ribbon => Box::new(RibbonRenderer),
+        GeomType::Segment => Box::new(SegmentRenderer),
         GeomType::Spatial => Box::new(SpatialRenderer),
-        // All other geoms (Point, Area, Ribbon, Density, Segment, etc.) use the default renderer
+        // All other geoms (Point, Area, Density, etc.) use the default renderer
         _ => Box::new(DefaultRenderer),
     }
 }
@@ -2366,6 +2607,7 @@ pub fn get_renderer(geom: &Geom) -> Box<dyn GeomRenderer> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::plot::Parameters;
 
     #[test]
     fn test_violin_detail_encoding() {
@@ -4061,7 +4303,7 @@ mod tests {
             output_range: None,
             transform: None,
             explicit_transform: false,
-            properties: std::collections::HashMap::new(),
+            properties: Parameters::new(),
             resolved: false,
             label_mapping: None,
             label_template: "{}".to_string(),
@@ -4094,7 +4336,7 @@ mod tests {
             output_range: None,
             transform: None,
             explicit_transform: false,
-            properties: std::collections::HashMap::new(),
+            properties: Parameters::new(),
             resolved: false,
             label_mapping: None,
             label_template: "{}".to_string(),
@@ -4123,7 +4365,7 @@ mod tests {
             output_range: None,
             transform: None,
             explicit_transform: false,
-            properties: std::collections::HashMap::new(),
+            properties: Parameters::new(),
             resolved: false,
             label_mapping: None,
             label_template: "{}".to_string(),

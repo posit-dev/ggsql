@@ -1,14 +1,12 @@
 //! Boxplot geom implementation
 
-use std::collections::HashMap;
-
 use super::types::{wrap_with_dummy_axis, POSITION_VALUES, SIDE_VALUES};
 use super::{DefaultAesthetics, GeomTrait, GeomType};
 use crate::{
     naming,
     plot::{
         geom::types::get_column_name, DefaultAestheticValue, DefaultParamValue, ParamConstraint,
-        ParamDefinition, ParameterValue, StatResult,
+        ParamDefinition, ParameterValue, Parameters, StatResult,
     },
     reader::SqlDialect,
     DataFrame, GgsqlError, Mappings, Result,
@@ -67,6 +65,11 @@ impl GeomTrait for Boxplot {
                 constraint: ParamConstraint::number_range(0.0, 1.0),
             },
             ParamDefinition {
+                name: "hinge",
+                default: DefaultParamValue::Null,
+                constraint: ParamConstraint::number_min(0.0),
+            },
+            ParamDefinition {
                 name: "position",
                 default: DefaultParamValue::String("dodge"),
                 constraint: ParamConstraint::string_option(POSITION_VALUES),
@@ -96,12 +99,19 @@ impl GeomTrait for Boxplot {
         _schema: &crate::plot::Schema,
         aesthetics: &Mappings,
         group_by: &[String],
-        parameters: &HashMap<String, ParameterValue>,
+        parameters: &Parameters,
         _execute_query: &dyn Fn(&str) -> Result<DataFrame>,
         dialect: &dyn SqlDialect,
-        _aesthetic_ctx: &crate::plot::aesthetic::AestheticContext,
+        aesthetic_ctx: &crate::plot::aesthetic::AestheticContext,
     ) -> Result<StatResult> {
-        stat_boxplot(query, aesthetics, group_by, parameters, dialect)
+        stat_boxplot(
+            query,
+            aesthetics,
+            group_by,
+            parameters,
+            dialect,
+            aesthetic_ctx,
+        )
     }
 }
 
@@ -115,11 +125,13 @@ fn stat_boxplot(
     query: &str,
     aesthetics: &Mappings,
     group_by: &[String],
-    parameters: &HashMap<String, ParameterValue>,
+    parameters: &Parameters,
     dialect: &dyn SqlDialect,
+    aesthetic_ctx: &crate::plot::aesthetic::AestheticContext,
 ) -> Result<StatResult> {
     let y = get_column_name(aesthetics, "pos2").ok_or_else(|| {
-        GgsqlError::ValidationError("Boxplot requires 'y' aesthetic mapping".to_string())
+        let name = aesthetic_ctx.map_internal_to_user("pos2");
+        GgsqlError::ValidationError(format!("Boxplot requires '{}' aesthetic mapping", name))
     })?;
 
     // pos1 is optional. When the user omits it, wrap the input query with a
@@ -326,6 +338,7 @@ fn boxplot_sql_append_outliers(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::plot::Parameters;
     use crate::reader::AnsiDialect;
 
     // ==================== SQL Generation Tests (Compact) ====================
@@ -560,7 +573,7 @@ mod tests {
         let boxplot = Boxplot;
         let params = boxplot.default_params();
 
-        assert_eq!(params.len(), 5);
+        assert_eq!(params.len(), 6);
 
         // Find and verify outliers param
         let outliers_param = params.iter().find(|p| p.name == "outliers").unwrap();
@@ -625,16 +638,18 @@ mod tests {
             "pos2".to_string(),
             AestheticValue::standard_column("value".to_string()),
         );
-        let mut parameters: HashMap<String, ParameterValue> = HashMap::new();
+        let mut parameters = Parameters::new();
         parameters.insert("coef".to_string(), ParameterValue::Number(1.5));
         parameters.insert("outliers".to_string(), ParameterValue::Boolean(true));
 
+        let ctx = crate::plot::aesthetic::AestheticContext::from_static(&["x", "y"], &[]);
         let result = stat_boxplot(
             "SELECT * FROM data",
             &aesthetics,
             &[],
             &parameters,
             &AnsiDialect,
+            &ctx,
         )
         .expect("stat_boxplot should succeed without pos1");
 

@@ -12,7 +12,7 @@ env:
 jobs:
   build-windows:
     name: Build Windows Installers
-    runs-on: windows-latest
+    runs-on: windows-2022
 
     steps:
       - name: Checkout code
@@ -27,7 +27,7 @@ jobs:
         run: npm install -g tree-sitter-cli
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@1.86.0
         with:
           targets: x86_64-pc-windows-msvc
 
@@ -103,7 +103,7 @@ jobs:
         run: npm install -g tree-sitter-cli
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@1.86.0
         with:
           targets: x86_64-apple-darwin
 
@@ -210,7 +210,7 @@ jobs:
         run: npm install -g tree-sitter-cli
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@1.86.0
         with:
           targets: aarch64-apple-darwin
 
@@ -317,7 +317,7 @@ jobs:
         run: npm install -g tree-sitter-cli
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@1.86.0
         with:
           targets: x86_64-unknown-linux-gnu
 
@@ -364,7 +364,7 @@ jobs:
         run: npm install -g tree-sitter-cli
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@1.86.0
         with:
           targets: aarch64-unknown-linux-gnu
 
@@ -415,7 +415,7 @@ jobs:
         run: npm install -g tree-sitter-cli
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@1.86.0
 
       - name: Get crates.io publish token
         uses: rust-lang/crates-io-auth-action@v1
@@ -476,6 +476,9 @@ jobs:
         run: npm install -g tree-sitter-cli
 
       - name: Install Rust toolchain
+        # This job only builds wasm, which is exempt from the 1.86 MSRV (R
+        # doesn't use wasm) and needs a newer rustc, so the whole job runs on
+        # stable. ggsql-wasm/rust-toolchain.toml also selects stable for the build.
         uses: dtolnay/rust-toolchain@stable
 
       - name: Install LLVM
@@ -487,17 +490,8 @@ jobs:
       - name: Install wasm-opt
         run: cargo install wasm-opt
 
-      - name: Build WASM library
-        working-directory: ggsql-wasm/library
-        run: npm install && npm run build
-
       - name: Build WASM package
-        working-directory: ggsql-wasm
-        run: wasm-pack build --target web --profile wasm --no-opt
-
-      - name: Optimise WASM binary
-        working-directory: ggsql-wasm
-        run: wasm-opt pkg/ggsql_wasm_bg.wasm -o pkg/ggsql_wasm_bg.wasm -Oz --all-features
+        run: ./ggsql-wasm/build-wasm.sh
 
       - name: Create npm tarball
         working-directory: ggsql-wasm/pkg

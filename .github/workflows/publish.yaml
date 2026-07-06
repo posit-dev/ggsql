@@ -37,7 +37,16 @@ jobs:
         run: sudo apt-get install -y unixodbc-dev
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+        # 1.86 is the MSRV (see /CLAUDE.md); this is the default toolchain, and
+        # the Jupyter kernel build below runs on it.
+        uses: dtolnay/rust-toolchain@1.86.0
+
+      - name: Install Rust (wasm toolchain)
+        # The wasm build is exempt from the 1.86 MSRV (R doesn't use wasm); some
+        # wasm-only deps need a newer rustc. Installing stable here does not
+        # change the default — plain `cargo` stays on 1.86, and
+        # ggsql-wasm/rust-toolchain.toml selects stable for the wasm build.
+        run: rustup toolchain install stable --profile minimal
 
       - name: Caching
         uses: Swatinem/rust-cache@v2
@@ -47,10 +56,12 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Install wasm-pack
-        run: cargo install wasm-pack
+        # `cargo install` runs at the repo root (pinned to 1.86); `+stable`
+        # builds these tools on the newer toolchain instead.
+        run: cargo +stable install wasm-pack
 
       - name: Install wasm-opt
-        run: cargo install wasm-opt
+        run: cargo +stable install wasm-opt
 
       - name: Setup quarto
         uses: quarto-dev/quarto-actions/setup@v2
@@ -66,25 +77,8 @@ jobs:
       - name: Install Jupyter kernel
         run: ./target/release/ggsql-jupyter --install
 
-      - name: Build WASM library
-        working-directory: ggsql-wasm/library
-        run: npm install && npm run build
-
       - name: Build WASM package
-        working-directory: ggsql-wasm
-        run: wasm-pack build --target web --profile wasm --no-opt
-
-      - name: Optimise WASM binary
-        working-directory: ggsql-wasm
-        run: wasm-opt pkg/ggsql_wasm_bg.wasm -o pkg/ggsql_wasm_bg.wasm -Oz --all-features
-
-      - name: Build WASM demo
-        working-directory: ggsql-wasm/demo
-        run: npm install && npm run build
-
-      - name: Copying output to doc/wasm...
-        working-directory: ggsql-wasm/demo
-        run: cp -r dist ../../doc/wasm
+        run: ./ggsql-wasm/build-wasm.sh
 
       - name: Copy CHANGELOG.md to root
         run: cp CHANGELOG.md doc/

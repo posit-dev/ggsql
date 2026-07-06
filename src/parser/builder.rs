@@ -3,6 +3,7 @@
 //! Takes a tree-sitter parse tree and builds a typed Plot,
 //! handling all the node types defined in the grammar.
 
+use crate::naming;
 use crate::plot::layer::geom::Geom;
 use crate::plot::projection::resolve_coord;
 use crate::plot::scale::{color_to_hex, is_color_aesthetic, is_user_facet_aesthetic, Transform};
@@ -86,6 +87,15 @@ fn parse_boolean_node(node: &Node, source: &SourceTree) -> bool {
     text == "true"
 }
 
+fn parse_infinity_node(node: &Node, source: &SourceTree) -> f64 {
+    let text = source.get_text(node);
+    if text.starts_with('-') {
+        f64::NEG_INFINITY
+    } else {
+        f64::INFINITY
+    }
+}
+
 /// Parse an array node into Vec<ArrayElement>
 fn parse_array_node(node: &Node, source: &SourceTree) -> Result<Vec<ArrayElement>> {
     let mut values = Vec::new();
@@ -105,6 +115,7 @@ fn parse_array_node(node: &Node, source: &SourceTree) -> Result<Vec<ArrayElement
             "number" => ArrayElement::Number(parse_number_node(&elem_child, source)?),
             "boolean" => ArrayElement::Boolean(parse_boolean_node(&elem_child, source)),
             "null_literal" => ArrayElement::Null,
+            "infinity" => ArrayElement::Number(parse_infinity_node(&elem_child, source)),
             _ => {
                 return Err(GgsqlError::ParseError(format!(
                     "Invalid array element type: {}",
@@ -138,6 +149,7 @@ fn parse_value_node(node: &Node, source: &SourceTree, context: &str) -> Result<P
             Ok(ParameterValue::Array(values))
         }
         "null_literal" => Ok(ParameterValue::Null),
+        "infinity" => Ok(ParameterValue::Number(parse_infinity_node(node, source))),
         _ => Err(GgsqlError::ParseError(format!(
             "Unexpected {} value type: {}",
             context,
@@ -272,13 +284,15 @@ fn build_visualise_statement(node: &Node, source: &SourceTree) -> Result<Plot> {
         }
     }
 
-    // Resolve coord (infer from mappings if not explicit)
+    // Resolve coord (infer from mappings and layer types if not explicit)
     // This must happen after parsing but before initialize_aesthetic_context()
     let layer_mappings: Vec<&Mappings> = spec.layers.iter().map(|l| &l.mappings).collect();
+    let layer_geom_types: Vec<GeomType> = spec.layers.iter().map(|l| l.geom.geom_type()).collect();
     if let Some(inferred) = resolve_coord(
         spec.project.as_ref(),
         &spec.global_mappings,
         &layer_mappings,
+        &layer_geom_types,
     )
     .map_err(GgsqlError::ParseError)?
     {
@@ -383,7 +397,7 @@ fn parse_mapping_element(node: &Node, source: &SourceTree, mappings: &mut Mappin
             mappings.insert(normalise_aes_name(&aesthetic), value);
         }
         "implicit_mapping" | "identifier" => {
-            let name = source.get_text(&child);
+            let name = naming::unquote_ident(&source.get_text(&child));
             mappings.insert(
                 normalise_aes_name(&name),
                 AestheticValue::standard_column(&name),
@@ -415,8 +429,7 @@ fn parse_explicit_mapping(node: &Node, source: &SourceTree) -> Result<(String, A
 
     let value = match value_child.kind() {
         "column_reference" => {
-            // column_reference is just an identifier wrapper, get its text directly
-            AestheticValue::standard_column(source.get_text(&value_child))
+            AestheticValue::standard_column(naming::unquote_ident(&source.get_text(&value_child)))
         }
         "literal_value" => parse_literal_value(&value_child, source)?,
         _ => {
@@ -440,7 +453,7 @@ fn build_layer(node: &Node, source: &SourceTree) -> Result<Layer> {
     let mut geom = Geom::point(); // default
     let mut aesthetics = Mappings::new();
     let mut remappings = Mappings::new();
-    let mut parameters = HashMap::new();
+    let mut parameters = Parameters::new();
     let mut partition_by = Vec::new();
     let mut filter = None;
     let mut order_by = None;
@@ -529,11 +542,8 @@ fn build_place_layer(node: &Node, source: &SourceTree) -> Result<Layer> {
 }
 
 /// Parse a setting_clause: SETTING param => value, ...
-fn parse_setting_clause(
-    node: &Node,
-    source: &SourceTree,
-) -> Result<HashMap<String, ParameterValue>> {
-    let mut parameters = HashMap::new();
+fn parse_setting_clause(node: &Node, source: &SourceTree) -> Result<Parameters> {
+    let mut parameters = Parameters::new();
 
     // Find all parameter_assignment nodes
     let query = "(parameter_assignment) @param";
@@ -658,7 +668,7 @@ fn build_scale(node: &Node, source: &SourceTree) -> Result<Scale> {
     let mut output_range: Option<OutputRange> = None;
     let mut transform: Option<Transform> = None;
     let mut explicit_transform = false;
-    let mut properties = HashMap::new();
+    let mut properties = Parameters::new();
     let mut label_mapping: Option<HashMap<String, Option<String>>> = None;
     let mut label_template = "{}".to_string();
 
@@ -891,7 +901,7 @@ fn parse_scale_renaming_clause(
 fn build_facet(node: &Node, source: &SourceTree) -> Result<Facet> {
     let mut row_vars = Vec::new();
     let mut column_vars = Vec::new();
-    let mut properties = HashMap::new();
+    let mut properties = Parameters::new();
 
     let mut cursor = node.walk();
     let mut next_vars_are_cols = false;
@@ -957,8 +967,8 @@ fn parse_facet_vars(node: &Node, source: &SourceTree) -> Result<Vec<String>> {
 ///
 /// Aesthetics are optional and default to the coord's standard names.
 fn build_project(node: &Node, source: &SourceTree) -> Result<Projection> {
-    let mut coord = Coord::cartesian();
-    let mut properties = HashMap::new();
+    let mut coord_type_name: Option<String> = None;
+    let mut properties = Parameters::new();
     let mut user_aesthetics: Option<Vec<String>> = None;
 
     let mut cursor = node.walk();
@@ -970,10 +980,9 @@ fn build_project(node: &Node, source: &SourceTree) -> Result<Projection> {
                 user_aesthetics = Some(source.find_texts(&child, query));
             }
             "project_type" => {
-                coord = parse_coord_system(&child, source)?;
+                coord_type_name = Some(source.get_text(&child).to_lowercase());
             }
             "project_properties" => {
-                // Find all project_property nodes
                 let query = "(project_property) @prop";
                 let prop_nodes = source.find_nodes(&child, query);
 
@@ -987,9 +996,11 @@ fn build_project(node: &Node, source: &SourceTree) -> Result<Projection> {
         }
     }
 
+    // Build coord (map projections use name + properties to pick the right struct)
+    let coord = parse_coord_system(coord_type_name.as_deref(), &properties)?;
+
     // Resolve aesthetics: use provided or fall back to coord defaults
     let aesthetics = if let Some(aes) = user_aesthetics {
-        // Validate aesthetic count matches coord requirements
         let expected = coord.position_aesthetic_names().len();
         if aes.len() != expected {
             return Err(GgsqlError::ParseError(format!(
@@ -1000,12 +1011,10 @@ fn build_project(node: &Node, source: &SourceTree) -> Result<Projection> {
             )));
         }
 
-        // Validate no conflicts with material or facet aesthetics
         validate_position_aesthetic_names(&aes)?;
 
         aes
     } else {
-        // Use coord defaults - resolved immediately at build time
         coord
             .position_aesthetic_names()
             .iter()
@@ -1014,12 +1023,13 @@ fn build_project(node: &Node, source: &SourceTree) -> Result<Projection> {
     };
 
     // Validate properties for this coord type
-    validate_project_properties(&coord, &properties)?;
+    validate_project_properties(&coord, coord_type_name.as_deref(), &properties)?;
 
     Ok(Projection {
         coord,
         aesthetics,
         properties,
+        computed: Parameters::new(),
     })
 }
 
@@ -1082,24 +1092,23 @@ fn parse_single_project_property(
 /// Validate that properties are valid for the given coord type
 fn validate_project_properties(
     coord: &Coord,
-    properties: &HashMap<String, ParameterValue>,
+    coord_type_name: Option<&str>,
+    properties: &Parameters,
 ) -> Result<()> {
     coord
-        .resolve_properties(properties)
+        .resolve_properties(coord_type_name, properties)
         .map_err(GgsqlError::ParseError)?;
     Ok(())
 }
 
-/// Parse coord type from a project_type node
-fn parse_coord_system(node: &Node, source: &SourceTree) -> Result<Coord> {
-    let text = source.get_text(node);
-    match text.to_lowercase().as_str() {
-        "cartesian" => Ok(Coord::cartesian()),
-        "polar" => Ok(Coord::polar()),
-        _ => Err(GgsqlError::ParseError(format!(
-            "Unknown coord type: {}",
-            text
-        ))),
+fn parse_coord_system(name: Option<&str>, properties: &Parameters) -> Result<Coord> {
+    use crate::plot::projection::coord::map_projections::NAMED_PROJECTIONS;
+    match name {
+        Some("cartesian") | None => Ok(Coord::cartesian()),
+        Some("polar") => Ok(Coord::polar()),
+        Some("crs") => Ok(Coord::map("crs", properties)),
+        Some(n) if NAMED_PROJECTIONS.contains(&n) => Ok(Coord::map(n, properties)),
+        Some(n) => Err(GgsqlError::ParseError(format!("Unknown coord type: {}", n))),
     }
 }
 
@@ -1339,6 +1348,60 @@ mod tests {
         assert!(err
             .to_string()
             .contains("conflicts with material aesthetic"));
+    }
+
+    #[test]
+    fn test_project_crs_bare() {
+        let query = r#"
+            VISUALISE
+            DRAW point MAPPING lon AS lon, lat AS lat
+            PROJECT TO crs
+        "#;
+
+        let result = parse_test_query(query);
+        assert!(result.is_ok());
+        let specs = result.unwrap();
+
+        let project = specs[0].project.as_ref().unwrap();
+        assert_eq!(project.coord.coord_kind(), CoordKind::Map);
+        assert_eq!(
+            project.aesthetics,
+            vec!["lon".to_string(), "lat".to_string()]
+        );
+        assert!(!project.properties.contains_key("target"));
+    }
+
+    #[test]
+    fn test_project_mercator_shorthand() {
+        let query = r#"
+            VISUALISE
+            DRAW point MAPPING lon AS lon, lat AS lat
+            PROJECT TO mercator
+        "#;
+
+        let result = parse_test_query(query);
+        assert!(result.is_ok());
+        let specs = result.unwrap();
+
+        let project = specs[0].project.as_ref().unwrap();
+        assert_eq!(project.coord.coord_kind(), CoordKind::Map);
+        let mp = project.coord.as_map_projection().unwrap();
+        assert_eq!(mp.proj_code(), "merc");
+        assert_eq!(mp.to_proj_str(), "+proj=merc +lon_0=0");
+    }
+
+    #[test]
+    fn test_project_shorthand_target_override_rejected() {
+        let query = r#"
+            VISUALISE
+            DRAW point MAPPING lon AS lon, lat AS lat
+            PROJECT TO mercator SETTING target => '+proj=custom'
+        "#;
+
+        let result = parse_test_query(query);
+        assert!(result.is_err());
+        let err = result.unwrap_err().to_string();
+        assert!(err.contains("Cannot combine a named projection"));
     }
 
     // ========================================
@@ -1930,6 +1993,147 @@ mod tests {
             SELECT * FROM a WHERE NOT EXISTS (SELECT 1 FROM b WHERE b.id = a.id)
             VISUALISE
             DRAW point MAPPING x AS x, y AS y
+        "#;
+
+        let result = parse_test_query(query);
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn test_boolean_operators_in_function_args() {
+        let query = r#"
+            SELECT IFF(x = 'a' OR x = 'b', 1, 0) AS rate
+            FROM t
+            VISUALISE rate AS x
+            DRAW point
+        "#;
+
+        let result = parse_test_query(query);
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn test_and_operator_in_function_args() {
+        let query = r#"
+            SELECT IFF(x > 0 AND x < 10, 1, 0) AS flag
+            FROM t
+            VISUALISE flag AS x
+            DRAW point
+        "#;
+
+        let result = parse_test_query(query);
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn test_between_in_function_args() {
+        let query = r#"
+            SELECT IFF(x BETWEEN 1 AND 10, 1, 0) AS flag
+            FROM t
+            VISUALISE flag AS x
+            DRAW point
+        "#;
+
+        let result = parse_test_query(query);
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn test_not_operator_in_function_args() {
+        let query = r#"
+            SELECT IFF(NOT x = 'a', 1, 0) AS flag
+            FROM t
+            VISUALISE flag AS x
+            DRAW point
+        "#;
+
+        let result = parse_test_query(query);
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn test_in_predicate_in_function_args() {
+        let query = r#"
+            SELECT IFF(x IN ('a', 'b'), 1, 0) AS flag
+            FROM t
+            VISUALISE flag AS x
+            DRAW point
+        "#;
+
+        let result = parse_test_query(query);
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn test_not_in_predicate_in_function_args() {
+        let query = r#"
+            SELECT IFF(x NOT IN ('a', 'b'), 1, 0) AS flag
+            FROM t
+            VISUALISE flag AS x
+            DRAW point
+        "#;
+
+        let result = parse_test_query(query);
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn test_is_null_in_function_args() {
+        let query = r#"
+            SELECT IFF(x IS NULL, 1, 0) AS flag
+            FROM t
+            VISUALISE flag AS x
+            DRAW point
+        "#;
+
+        let result = parse_test_query(query);
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn test_like_predicate_in_function_args() {
+        let query = r#"
+            SELECT IFF(x LIKE 'a%', 1, 0) AS flag
+            FROM t
+            VISUALISE flag AS x
+            DRAW point
+        "#;
+
+        let result = parse_test_query(query);
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn test_ilike_predicate_in_function_args() {
+        let query = r#"
+            SELECT IFF(x ILIKE 'a%', 1, 0) AS flag
+            FROM t
+            VISUALISE flag AS x
+            DRAW point
+        "#;
+
+        let result = parse_test_query(query);
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn test_extract_named_arg_predicate_value_spans_full_expression() {
+        let query = "SELECT FOO(flag => x = 'a' OR x = 'b') FROM t VISUALISE x AS x DRAW point";
+        let source = make_source(query);
+        let root = source.root();
+        let named_arg = source.find_node(&root, "(named_arg) @arg").unwrap();
+
+        let (_, value_node) = extract_name_value_nodes(&named_arg, "named_arg").unwrap();
+        assert_eq!(source.get_text(&value_node), "x = 'a' OR x = 'b'");
+    }
+
+    #[test]
+    fn test_named_arg_predicate_in_function_args() {
+        let query = r#"
+            SELECT FOO(flag => x = 'a' OR x = 'b')
+            FROM t
+            VISUALISE x AS x
+            DRAW point
         "#;
 
         let result = parse_test_query(query);

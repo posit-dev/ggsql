@@ -6,7 +6,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 use super::coord::Coord;
-use crate::plot::ParameterValue;
+use crate::plot::{Layer, Parameters};
+use crate::reader::SqlDialect;
+use crate::DataFrame;
 
 /// Projection (from PROJECT clause)
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -19,7 +21,11 @@ pub struct Projection {
     /// or custom names like ["a", "b"] if user specifies them.
     pub aesthetics: Vec<String>,
     /// Projection-specific options
-    pub properties: HashMap<String, ParameterValue>,
+    pub properties: Parameters,
+    /// Values computed at execution time (e.g., clip boundary WKT).
+    /// Not user-facing; populated by apply_projection_transforms.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub computed: Parameters,
 }
 
 impl Projection {
@@ -33,6 +39,11 @@ impl Projection {
         Self::with_defaults(Coord::polar())
     }
 
+    /// Create a default Map projection (lon, lat).
+    pub fn map() -> Self {
+        Self::with_defaults(Coord::map("crs", &Parameters::new()))
+    }
+
     fn with_defaults(coord: Coord) -> Self {
         let aesthetics = coord
             .position_aesthetic_names()
@@ -42,7 +53,8 @@ impl Projection {
         Self {
             coord,
             aesthetics,
-            properties: HashMap::new(),
+            properties: Parameters::new(),
+            computed: Parameters::new(),
         }
     }
 
@@ -50,5 +62,17 @@ impl Projection {
     /// (aesthetics are always resolved at build time)
     pub fn position_names(&self) -> Vec<&str> {
         self.aesthetics.iter().map(|s| s.as_str()).collect()
+    }
+
+    /// Orchestrate projection transforms for all layers.
+    pub fn apply_projection_transforms(
+        &mut self,
+        layers: &mut [Layer],
+        layer_queries: &mut [String],
+        dialect: &dyn SqlDialect,
+        execute_query: &dyn Fn(&str) -> crate::Result<DataFrame>,
+    ) -> crate::Result<()> {
+        let coord = self.coord.clone();
+        coord.apply_projection_transforms(layers, layer_queries, self, dialect, execute_query)
     }
 }
