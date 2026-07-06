@@ -72,6 +72,16 @@ impl<'a> SourceTree<'a> {
         Ok(())
     }
 
+    /// Collect detailed diagnostics for parse errors using tree-sitter's
+    /// LookaheadIterator to determine what symbols were expected.
+    pub fn collect_parse_errors(&self) -> Vec<super::diagnostics::ParseDiagnostic> {
+        if self.tree.root_node().has_error() {
+            super::diagnostics::collect_diagnostics(&self.tree, self.source, &self.language)
+        } else {
+            Vec::new()
+        }
+    }
+
     /// Get the root node
     pub fn root(&self) -> Node<'_> {
         self.tree.root_node()

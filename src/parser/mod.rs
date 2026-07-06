@@ -41,6 +41,7 @@ assert_eq!(specs[0].layers[0].geom, Geom::line());
 use crate::{Plot, Result};
 
 pub mod builder;
+pub mod diagnostics;
 pub mod source_tree;
 
 pub use builder::build_ast;
@@ -51,13 +52,17 @@ pub use source_tree::SourceTree;
 /// Takes a complete ggsql query (SQL + VISUALISE) and returns a vector of
 /// parsed specifications (one per VISUALISE statement).
 pub fn parse_query(query: &str) -> Result<Vec<Plot>> {
-    // Parse the full query and create SourceTree
     let source_tree = SourceTree::new(query)?;
 
-    // Validate the parse tree has no errors
-    source_tree.validate()?;
+    if source_tree.validate().is_err() {
+        let diagnostics = source_tree.collect_parse_errors();
+        let msg = diagnostics
+            .first()
+            .map(|d| d.message.clone())
+            .unwrap_or_else(|| "Parse tree contains errors".into());
+        return Err(crate::GgsqlError::ParseError(msg));
+    }
 
-    // Build AST from the parse tree
     let specs = builder::build_ast(&source_tree)?;
 
     Ok(specs)

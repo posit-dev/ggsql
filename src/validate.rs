@@ -146,22 +146,37 @@ pub fn validate(query: &str) -> Result<Validated> {
             Some(node) => node.has_error() || has_error_ancestor(node),
             None => kw_pos.is_some(),
         };
-        let (message, location) = if visualise_side_failed {
-            (
-                "VISUALISE clause was not recognized. Mappings accept column \
-                 names only — not SQL expressions like CAST() or function \
-                 calls. Move data transformations to the SELECT clause and \
-                 reference the resulting column by name in VISUALISE."
+        if visualise_side_failed {
+            errors.push(ValidationError {
+                message: "VISUALISE clause was not recognized. Mappings accept column \
+                          names only — not SQL expressions like CAST() or function \
+                          calls. Move data transformations to the SELECT clause and \
+                          reference the resulting column by name in VISUALISE."
                     .to_string(),
-                kw_pos.map(|p| Location {
+                location: kw_pos.map(|p| Location {
                     line: p.row,
                     column: p.column,
                 }),
-            )
+            });
         } else {
-            (e.to_string(), None)
-        };
-        errors.push(ValidationError { message, location });
+            let diagnostics = source_tree.collect_parse_errors();
+            if diagnostics.is_empty() {
+                errors.push(ValidationError {
+                    message: e.to_string(),
+                    location: None,
+                });
+            } else {
+                for diag in diagnostics.iter().take(3) {
+                    errors.push(ValidationError {
+                        message: diag.message.clone(),
+                        location: Some(Location {
+                            line: diag.line,
+                            column: diag.column,
+                        }),
+                    });
+                }
+            }
+        }
         return Ok(Validated {
             sql: sql_part,
             visual: viz_part,
@@ -492,5 +507,40 @@ mod tests {
             validated.errors()
         );
         assert!(!validated.has_visual());
+    }
+
+    #[test]
+    fn test_validate_sql_side_error_has_location() {
+        let query = "SELECT @@@ FROM t VISUALISE a AS x, b AS y DRAW point";
+        let validated = validate(query).unwrap();
+        assert!(!validated.valid());
+        assert!(
+            validated.errors()[0].location.is_some(),
+            "SQL-side error should have location info"
+        );
+    }
+
+    #[test]
+    fn test_validate_unexpected_clause_has_expected_list() {
+        let query = "SELECT * FROM t VISUALISE DRAW point BLARG";
+        let validated = validate(query).unwrap();
+        assert!(!validated.valid());
+        let msg = &validated.errors()[0].message;
+        assert!(
+            msg.contains("Expected") && msg.contains("BLARG"),
+            "should list expected tokens and mention the unexpected one, got: {msg}"
+        );
+    }
+
+    #[test]
+    fn test_validate_missing_geom_type_message() {
+        let query = "SELECT * FROM t VISUALISE DRAW";
+        let validated = validate(query).unwrap();
+        assert!(!validated.valid());
+        let msg = &validated.errors()[0].message;
+        assert!(
+            msg.contains("geom"),
+            "should mention geom type, got: {msg}"
+        );
     }
 }
