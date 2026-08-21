@@ -82,6 +82,15 @@ impl<'a> SourceTree<'a> {
         }
     }
 
+    /// Return the best single-line parse error message, using diagnostics when
+    /// available and falling back to a generic message otherwise.
+    pub fn first_parse_error(&self) -> String {
+        self.collect_parse_errors()
+            .first()
+            .map(|d| d.message.clone())
+            .unwrap_or_else(|| "Parse tree contains errors".into())
+    }
+
     /// Get the root node
     pub fn root(&self) -> Node<'_> {
         self.tree.root_node()

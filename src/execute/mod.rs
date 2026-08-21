@@ -1104,12 +1104,9 @@ pub fn prepare_data_with_reader(query: &str, reader: &dyn Reader) -> Result<Prep
     // Parse once and create SourceTree
     let source_tree = parser::SourceTree::new(query)?;
     if source_tree.validate().is_err() {
-        let diagnostics = source_tree.collect_parse_errors();
-        let msg = diagnostics
-            .first()
-            .map(|d| d.message.clone())
-            .unwrap_or_else(|| "Parse tree contains errors".into());
-        return Err(GgsqlError::ParseError(msg));
+        return Err(GgsqlError::ParseError(
+            source_tree.first_parse_error(),
+        ));
     }
 
     // Check if query has VISUALISE statements

@@ -129,24 +129,42 @@ pub fn validate(query: &str) -> Result<Validated> {
     let has_visual = visualise_stmt.is_some();
 
     if let Err(e) = source_tree.validate() {
-        // The lexer always tokenises VISUALISE / VISUALIZE as
-        // `visualise_keyword` (token prec 10 in grammar.js), so the keyword
-        // survives even when parsing fails. We give a ggsql-aware message
-        // only when the parse error lies on the VISUALISE side: either no
-        // visualise_statement was recovered (keyword stranded in an ERROR
-        // node) or one was recovered as a fragment under an ERROR ancestor
-        // (partial recovery — common when a mapping holds a SQL expression
-        // and the parser rolls forward into the SQL portion). When the
-        // visualise_statement is a clean top-level child of `query`, the
-        // error is in the SQL portion and the generic message is more honest.
         let kw_pos = source_tree
             .find_node(&root, "(visualise_keyword) @kw")
             .map(|n| n.start_position());
-        let visualise_side_failed = match &visualise_stmt {
-            Some(node) => node.has_error() || has_error_ancestor(node),
+
+        // Classify the failure. When the visualise_statement itself ended up
+        // inside an ERROR ancestor, or wasn't recovered at all (keyword
+        // stranded), the parser typically rolled forward because a SQL
+        // expression sat in a mapping slot. The tailored mapping message is
+        // most useful there. When the statement was recovered at the top
+        // level but has internal errors (bad SCALE, LABEL, etc.), detailed
+        // diagnostics are more helpful.
+        let mapping_likely_broken = match &visualise_stmt {
+            Some(node) => has_error_ancestor(node),
             None => kw_pos.is_some(),
         };
-        if visualise_side_failed {
+        let has_internal_error = matches!(&visualise_stmt, Some(node) if node.has_error());
+
+        if has_internal_error && !mapping_likely_broken {
+            let diagnostics = source_tree.collect_parse_errors();
+            if diagnostics.is_empty() {
+                errors.push(ValidationError {
+                    message: e.to_string(),
+                    location: None,
+                });
+            } else {
+                for diag in diagnostics.iter().take(3) {
+                    errors.push(ValidationError {
+                        message: diag.message.clone(),
+                        location: Some(Location {
+                            line: diag.line,
+                            column: diag.column,
+                        }),
+                    });
+                }
+            }
+        } else if mapping_likely_broken || has_internal_error {
             errors.push(ValidationError {
                 message: "VISUALISE clause was not recognized. Mappings accept column \
                           names only — not SQL expressions like CAST() or function \

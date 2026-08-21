@@ -55,12 +55,9 @@ pub fn parse_query(query: &str) -> Result<Vec<Plot>> {
     let source_tree = SourceTree::new(query)?;
 
     if source_tree.validate().is_err() {
-        let diagnostics = source_tree.collect_parse_errors();
-        let msg = diagnostics
-            .first()
-            .map(|d| d.message.clone())
-            .unwrap_or_else(|| "Parse tree contains errors".into());
-        return Err(crate::GgsqlError::ParseError(msg));
+        return Err(crate::GgsqlError::ParseError(
+            source_tree.first_parse_error(),
+        ));
     }
 
     let specs = builder::build_ast(&source_tree)?;

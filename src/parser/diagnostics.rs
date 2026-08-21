@@ -34,8 +34,10 @@ fn collect_errors_recursive(
     if node.is_error() {
         if let Some(diag) = diagnose_error(node, source, language) {
             diagnostics.push(diag);
+            return;
         }
-        return;
+        // diagnose_error returned None — recurse into children to find nested
+        // MISSING nodes (e.g. `LABEL title =>` has a MISSING string child).
     }
 
     if node.has_error() && cursor.goto_first_child() {
@@ -280,7 +282,11 @@ fn friendly_kind(kind: &str) -> String {
 fn extract_text(node: Node, source: &str) -> String {
     let text = &source[node.start_byte()..node.end_byte()];
     if text.len() > 60 {
-        format!("{}...", &text[..57])
+        let mut end = 57;
+        while end > 0 && !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        format!("{}...", &text[..end])
     } else {
         text.to_string()
     }
