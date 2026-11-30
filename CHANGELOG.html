@@ -372,6 +372,7 @@ gradient teal.
 <section id="changed" class="level3">
 <h3 class="anchored" data-anchor-id="changed">Changed</h3>
 <ul>
+<li>Registering a DataFrame of more than 2,048 rows with the DuckDB reader appends it with DuckDB’s Arrow appender rather than one <code>INSERT</code> per 2,048-row chunk, about twice as fast on large frames (#617).</li>
 <li><strong>Breaking</strong>: <code>TABULATE</code> is now a reserved word after <code>VISUALISE</code>/<code>TABULATE</code>, like <code>VISUALISE</code>. Reference a column named <code>tabulate</code> there quoted (<code>'tabulate'</code>); the SQL part of a query is unaffected.</li>
 <li>The reader/dialect layer was refactored around a central dialect registry with per-database dialect implementations (#569). As part of this, some previously-public items changed: the <code>CacheBackend</code> trait moved to a test-support module, <code>CachingReader::new</code> is now test-only, and <code>Spec::layer_sql</code>/<code>Spec::stat_sql</code> were removed.</li>
 <li>Scale resolution now detects and converts temporal-unit mismatches and errors on unrepresentable ranges instead of producing silently wrong scales (#569).</li>
