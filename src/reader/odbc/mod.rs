@@ -4,10 +4,35 @@
 //! ODBC bindings via `libloading`. The ODBC driver manager (`libodbc`) is
 //! loaded on first use.
 
+pub(crate) mod databricks;
 #[allow(dead_code)]
 pub(crate) mod ffi;
 pub(crate) mod snowflake;
 mod wrapper;
+
+/// Whether an ODBC connection string sets `key` at all, even to an empty
+/// value. Credential hooks use presence, not value, to decide whether the
+/// caller already chose how to authenticate.
+pub(super) fn has_odbc_key(conn_str: &str, key: &str) -> bool {
+    !super::connection::odbc_values(conn_str, key).is_empty()
+}
+
+/// A host without its scheme, port or trailing slash, lowercased, for
+/// comparing where a connection goes with where a credential is for.
+pub(super) fn normalize_host(host: &str) -> String {
+    let lower = host.trim().to_lowercase();
+    let bare = lower
+        .strip_prefix("https://")
+        .or_else(|| lower.strip_prefix("http://"))
+        .unwrap_or(&lower);
+    let bare = bare.split('/').next().unwrap_or(bare);
+    match bare.rsplit_once(':') {
+        Some((name, port)) if !port.is_empty() && port.chars().all(|c| c.is_ascii_digit()) => {
+            name.to_string()
+        }
+        _ => bare.to_string(),
+    }
+}
 
 use crate::reader::Reader;
 use crate::{DataFrame, GgsqlError, Result};
@@ -73,8 +98,9 @@ impl OdbcReader {
             (None, None) => None,
         };
 
-        // Backend-specific credential resolution (Snowflake Workbench OAuth
-        // tokens, `ConnectionName=` lookup), dispatched through the registry
+        // Backend-specific credential resolution (Snowflake and Databricks
+        // Workbench OAuth tokens, Snowflake `ConnectionName=` lookup),
+        // dispatched through the registry
         // on the `Driver=` value — the DBMS name isn't known until after
         // connecting, which is too late to supply credentials.
         let driver = super::connection::extract_odbc_value(&conn_str, "driver");

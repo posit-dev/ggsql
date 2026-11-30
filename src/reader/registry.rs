@@ -176,7 +176,8 @@ pub struct DatabaseEntry {
     /// Pre-connect hook rewriting the ODBC connection string to supply
     /// credentials the driver cannot obtain itself (Snowflake: resolve
     /// `ConnectionName=` from `~/.snowflake/connections.toml`, inject a
-    /// Posit Workbench OAuth token). Dispatched on the `Driver=` value, so
+    /// Posit Workbench OAuth token; Databricks: inject a Posit Workbench
+    /// OAuth token). Dispatched on the `Driver=` value, so
     /// it fires before the DBMS name is known.
     pub odbc_credential_provider: Option<fn(&mut String)>,
     /// In-process reader to prefer when its cargo feature is compiled in
@@ -247,6 +248,14 @@ const SNOWFLAKE_CREDENTIAL_PROVIDER: Option<fn(&mut String)> =
     Some(crate::reader::odbc::snowflake::apply_workbench_credentials);
 #[cfg(not(feature = "odbc"))]
 const SNOWFLAKE_CREDENTIAL_PROVIDER: Option<fn(&mut String)> = None;
+
+/// Databricks' ODBC credential hook, present only when the `odbc` feature
+/// (and with it the `odbc::databricks` module) is compiled in.
+#[cfg(feature = "odbc")]
+const DATABRICKS_CREDENTIAL_PROVIDER: Option<fn(&mut String)> =
+    Some(crate::reader::odbc::databricks::apply_workbench_credentials);
+#[cfg(not(feature = "odbc"))]
+const DATABRICKS_CREDENTIAL_PROVIDER: Option<fn(&mut String)> = None;
 
 /// All supported backends. **Order matters for detection**: entries are
 /// scanned top to bottom, so more specific patterns must precede generic
@@ -321,20 +330,23 @@ pub static REGISTRY: &[DatabaseEntry] = &[
             ddl_empty_result_error: Some("no destination table to read")
         )
     ),
-    entry!(
-        "databricks",
-        &["spark"],
-        "Databricks",
-        &[Has("databricks"), Has("spark")],
-        &DatabricksDialect,
-        adbc!(
-            "adbc_driver_databricks",
+    DatabaseEntry {
+        odbc_credential_provider: DATABRICKS_CREDENTIAL_PROVIDER,
+        ..entry!(
             "databricks",
-            Passthrough,
-            false,
-            ddl_retry_error: Some("schema bytes are empty")
+            &["spark"],
+            "Databricks",
+            &[Has("databricks"), Has("spark")],
+            &DatabricksDialect,
+            adbc!(
+                "adbc_driver_databricks",
+                "databricks",
+                Passthrough,
+                false,
+                ddl_retry_error: Some("schema bytes are empty")
+            )
         )
-    ),
+    },
     entry!(
         "clickhouse",
         &[],

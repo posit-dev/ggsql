@@ -643,24 +643,124 @@ pub(crate) fn take_odbc_ggsql_params(conn_str: &str) -> (String, ConnectParams) 
     (kept.join(";"), ggsql)
 }
 
-/// Extract a value from an ODBC connection string by key, stripping braces.
-pub fn extract_odbc_value(conn_str: &str, key: &str) -> Option<String> {
-    let lower = conn_str.to_lowercase();
-    let prefix = format!("{}=", key);
-    let start = lower.find(&prefix)?;
-    let rest = &conn_str[start + prefix.len()..];
-    let value = rest.split(';').next().unwrap_or("");
-    let value = value.trim().trim_matches(|c| c == '{' || c == '}');
-    if value.is_empty() {
-        None
-    } else {
-        Some(value.to_string())
+/// Every value of `key` (case-insensitive, whole key) in an ODBC connection
+/// string, in order. A value wrapped in `{...}` is read whole, including any
+/// `;` or `=` inside it, with `}}` standing for a literal `}`.
+pub fn odbc_values(conn_str: &str, key: &str) -> Vec<String> {
+    odbc_pairs(conn_str)
+        .into_iter()
+        .filter(|(k, _)| k.eq_ignore_ascii_case(key))
+        .map(|(_, v)| v)
+        .collect()
+}
+
+/// Splits an ODBC connection string into `(key, value)` pairs, honoring
+/// braced values.
+pub(crate) fn odbc_pairs(conn_str: &str) -> Vec<(String, String)> {
+    let mut pairs = Vec::new();
+    let mut chars = conn_str.chars().peekable();
+    while chars.peek().is_some() {
+        let mut key = String::new();
+        let mut has_value = false;
+        for c in chars.by_ref() {
+            match c {
+                '=' => {
+                    has_value = true;
+                    break;
+                }
+                ';' => break,
+                _ => key.push(c),
+            }
+        }
+        if !has_value {
+            // A bare attribute with no `=` (e.g. `UseProxy;`).
+            if !key.trim().is_empty() {
+                pairs.push((key.trim().to_string(), String::new()));
+            }
+            continue;
+        }
+        while chars.peek().is_some_and(|c| c.is_whitespace()) {
+            chars.next();
+        }
+        let mut value = String::new();
+        if chars.peek() == Some(&'{') {
+            chars.next();
+            while let Some(c) = chars.next() {
+                if c == '}' {
+                    if chars.peek() == Some(&'}') {
+                        chars.next();
+                    } else {
+                        break;
+                    }
+                }
+                value.push(c);
+            }
+            // Anything between the closing brace and the next `;` is ignored.
+            for c in chars.by_ref() {
+                if c == ';' {
+                    break;
+                }
+            }
+        } else {
+            for c in chars.by_ref() {
+                if c == ';' {
+                    break;
+                }
+                value.push(c);
+            }
+        }
+        if !key.trim().is_empty() {
+            pairs.push((key.trim().to_string(), value.trim().to_string()));
+        }
     }
+    pairs
+}
+
+/// The first non-empty value of `key` in an ODBC connection string, with
+/// braces removed (see [`odbc_values`]).
+pub fn extract_odbc_value(conn_str: &str, key: &str) -> Option<String> {
+    odbc_values(conn_str, key)
+        .into_iter()
+        .next()
+        .filter(|value| !value.is_empty())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_extract_odbc_value_reads_braced_values_whole() {
+        let conn = "Driver={My;Driver};HTTPPath={/x;Host=evil};Host=h;PWD={p}}q}";
+        assert_eq!(
+            extract_odbc_value(conn, "driver").as_deref(),
+            Some("My;Driver")
+        );
+        assert_eq!(
+            extract_odbc_value(conn, "httppath").as_deref(),
+            Some("/x;Host=evil")
+        );
+        assert_eq!(extract_odbc_value(conn, "host").as_deref(), Some("h"));
+        assert_eq!(extract_odbc_value(conn, "pwd").as_deref(), Some("p}q"));
+        assert_eq!(odbc_values(conn, "host"), vec!["h".to_string()]);
+        assert_eq!(odbc_values("Host=a;host=b", "HOST").len(), 2);
+        assert_eq!(
+            extract_odbc_value("UseProxy;Host=h", "host").as_deref(),
+            Some("h")
+        );
+    }
+
+    #[test]
+    fn test_extract_odbc_value_matches_whole_keys_only() {
+        let conn = "Driver=X;ProxyHost=p;ProxyUID=pu;Host=h; uid = u ";
+        assert_eq!(extract_odbc_value(conn, "host").as_deref(), Some("h"));
+        assert_eq!(extract_odbc_value(conn, "uid").as_deref(), Some("u"));
+        assert_eq!(extract_odbc_value(conn, "pwd"), None);
+        assert_eq!(
+            extract_odbc_value("Driver={My Driver}", "driver").as_deref(),
+            Some("My Driver")
+        );
+    }
 
     #[test]
     fn test_take_odbc_ggsql_params() {
