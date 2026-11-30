@@ -108,6 +108,12 @@ determines whether text boxes get drawn and additional settings `padding`,
   variant is named `Srgb` rather than `LinearRgb`.
 - The CLI now always prints query warnings (e.g. extra `VISUALISE`/`TABULATE`
   statements being ignored) to stderr, not only with `-v`.
+- The Jupyter kernel's transport moved from the `zeromq` crate to `omq-tokio`
+  (#618). Replies to clients that disconnect while a request is in flight are
+  now discarded by the ROUTER sockets instead of erroring, and on shutdown the
+  control and IOPub sockets drain with a one-second linger so the shutdown
+  reply and the final idle status reach the client. The standalone kernel now
+  requires Rust 1.93; the library keeps its existing toolchain.
 - Replaced `CLAUDE.md` files with `AGENTS.md` files.
 
 ### Fixed
