@@ -1,5 +1,5 @@
-//! The JPEG writer.
-
+/// | `width` | Canvas width, in `units` | 1500 px; a table fits its natural width |
+/// | `height` | Canvas height, in `units` | 1000 px; a table fits its natural height |//! The JPEG writer.
 use std::collections::HashMap;
 
 use hephaestus::image::encode_jpeg;
@@ -17,7 +17,7 @@ const JPEG_OPTIONS: &[&str] = &["quality"];
 /// the scale.
 const DEFAULT_QUALITY: u8 = 90;
 
-/// Writer that renders a ggsql plot to a JPEG image.
+/// Writer that renders a ggsql plot or table to a JPEG image.
 ///
 /// JPEG is the wrong codec for most plots: its ringing lands on exactly the thin
 /// dark strokes and small text a plot is made of. Use it when something
@@ -41,9 +41,15 @@ const DEFAULT_QUALITY: u8 = 90;
 ///
 /// Rendering requires a working wgpu adapter (hardware or software, e.g.
 /// lavapipe) at render time.
+///
+/// A table render fits the table's natural size on any axis whose dimension
+/// was not set, so a `TABULATE` query produces an image exactly the table's
+/// size. [`JpegWriter::new`] fixes both dimensions, as an explicit size
+/// always does.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct JpegWriter {
     canvas: Canvas,
+    table_fit: super::table::TableFit,
     quality: u8,
 }
 
@@ -52,6 +58,7 @@ impl JpegWriter {
     pub fn new(width: u32, height: u32, dpi: f64) -> Self {
         Self {
             canvas: Canvas::new(width, height, dpi),
+            table_fit: super::table::TableFit::CANVAS,
             quality: DEFAULT_QUALITY,
         }
     }
@@ -112,12 +119,38 @@ impl JpegWriter {
     ) -> Result<Vec<u8>> {
         self.write_with(spec.plot(), spec.data(), renderer)
     }
+
+    /// Render a resolved table layout through a renderer the caller keeps.
+    /// The table-side counterpart to [`Self::write_with`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::write_with`].
+    pub fn write_table_with(
+        &self,
+        layout: &crate::TableLayout,
+        renderer: &mut RasterRenderer,
+    ) -> Result<Vec<u8>> {
+        let mut view = super::table::prepare(layout)?;
+        let canvas = super::table::fit_canvas(&view, &self.canvas, self.table_fit);
+        let pixels = raster::pixels_table(&mut view, &canvas, renderer)?;
+        encode_jpeg(
+            canvas.dims.width,
+            canvas.dims.height,
+            &pixels,
+            self.quality,
+            canvas.background,
+            canvas.dpi_hint(),
+        )
+        .map_err(|e| GgsqlError::WriterError(format!("jpeg encode failed: {e}")))
+    }
 }
 
 impl Default for JpegWriter {
     fn default() -> Self {
         Self {
             canvas: Canvas::default(),
+            table_fit: super::table::TableFit::default(),
             quality: DEFAULT_QUALITY,
         }
     }
@@ -144,7 +177,11 @@ impl Writer for JpegWriter {
             }
             None => DEFAULT_QUALITY,
         };
-        Ok(Self { canvas, quality })
+        Ok(Self {
+            canvas,
+            table_fit: super::table::TableFit::from_options(options),
+            quality,
+        })
     }
 
     fn validate_plot(&self, spec: &Plot) -> Result<()> {
@@ -154,6 +191,11 @@ impl Writer for JpegWriter {
     fn write_plot(&self, spec: &Plot, data: &HashMap<String, DataFrame>) -> Result<Self::Output> {
         let mut renderer = RasterRenderer::new()?;
         self.write_with(spec, data, &mut renderer)
+    }
+
+    fn write_table(&self, layout: &crate::TableLayout) -> Result<Self::Output> {
+        let mut renderer = RasterRenderer::new()?;
+        self.write_table_with(layout, &mut renderer)
     }
 }
 

@@ -25,13 +25,14 @@ use crate::{AestheticValue, DataFrame, GgsqlError, Layer, Plot, Result};
 /// theme concept of its own yet, so anything the two writers must agree on that
 /// isn't a scale or a channel belongs here.
 ///
-/// Three deviations so far:
+/// Two deviations so far:
 ///
 /// - **A colorbar's frame.** hephaestus's `BarTheme` leaves `linewidth_pt` unset,
 ///   which cascades to the 1pt ink border every `RectElement` gets by default, so
-///   a continuous color legend arrives boxed. Vega-Lite draws no gradient border
-///   (its `gradientStrokeWidth` default is 0), and the discrete `KeyTheme` next to
-///   it zeroes its own border, so the box is out of place in either comparison.
+///   a continuous color legend arrives boxed. ggplot2 draws no border there
+///   (`legend.background` has `colour = NA` by default), and the discrete
+///   `KeyTheme` next to it zeroes its own border, so the box is out of place in
+///   either comparison.
 /// - **Markdown chrome.** ggsql treats chrome strings as rich text, so `**bold**`
 ///   and `{.red word}` render as styled text rather than literal markers. Set on
 ///   the root `text` element, it cascades to *every* text slot — which is how a
@@ -44,7 +45,7 @@ use crate::{AestheticValue, DataFrame, GgsqlError, Layer, Plot, Result};
 ///   (see [Known gaps](AGENTS.md)).
 pub fn ggsql_theme() -> Theme {
     let mut theme = Theme::default();
-    theme.legend.bar.frame = Element::Set(RectElement {
+    theme.plot.legend.bar.frame = Element::Set(RectElement {
         // The bar's own gradient fills the interior; only the border changes.
         fill: None,
         linewidth_pt: Some(Length::Abs(0.0)),

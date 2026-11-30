@@ -13,6 +13,12 @@
 - `Writer::write_table` renders a resolved table, taking the new public
   `TableLayout` — the table's cells bundled with their column and row
   metadata.
+- The `svg`, `pdf`, `hep`, `png`, `jpeg`, `tiff` and `webp` writers now render
+  `TABULATE` tables as well as plots, drawing them in the same gt-like style
+  as the `html` writer. A table render fits the table's natural size on any
+  axis whose canvas dimension is not set, so a `TABULATE` query produces an
+  image exactly the table's size. `PlotViewer` can likewise show a table with
+  `PlotViewer::show_table`.
 - Text layers now have text boxes. The presence of the `background` aesthetic
 determines whether text boxes get drawn and additional settings `padding`,
 `radius` and `linewidth` style the box.

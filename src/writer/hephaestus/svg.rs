@@ -15,7 +15,7 @@ const SVG_OPTIONS: &[&str] = &["text", "embed-fonts", "id-prefix"];
 /// How text is written into the file.
 const TEXT_VALUES: &[&str] = &["text", "outline"];
 
-/// Writer that renders a ggsql plot to SVG.
+/// Writer that renders a ggsql plot or table to SVG.
 ///
 /// Needs no GPU adapter: SVG records the same drawing commands the rasteriser
 /// would have executed, so this works on a headless box and in CI. The output
@@ -25,8 +25,8 @@ const TEXT_VALUES: &[&str] = &["text", "outline"];
 ///
 /// | Option | Value | Default |
 /// | --- | --- | --- |
-/// | `width` | Canvas width, in `units` | 1500 px |
-/// | `height` | Canvas height, in `units` | 1000 px |
+/// | `width` | Canvas width, in `units` | 1500 px; a table fits its natural width |
+/// | `height` | Canvas height, in `units` | 1000 px; a table fits its natural height |
 /// | `units` | `px`, `in`, `cm`, `mm`, or `pt` — how `width`/`height` are read | `px` |
 /// | `dpi` | Pixels per inch; converts physical sizes, including `units` | 300 |
 /// | `background` | Any CSS color; `transparent` emits no background at all | `white` |
@@ -47,9 +47,15 @@ const TEXT_VALUES: &[&str] = &["text", "outline"];
 /// `id-prefix` is a correctness setting: two SVGs inlined into one HTML page
 /// that both define `#lg0` will have the second's `url(#lg0)` resolve to the
 /// first's gradient, in every browser.
+///
+/// A table render fits the table's natural size on any axis whose dimension
+/// was not set, so a `TABULATE` query produces an image exactly the table's
+/// size. [`SvgWriter::new`] fixes both dimensions, as an explicit size
+/// always does.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct SvgWriter {
     canvas: Canvas,
+    table_fit: super::table::TableFit,
     text: TextMode,
     embed_fonts: bool,
     id_prefix: Option<String>,
@@ -60,6 +66,7 @@ impl SvgWriter {
     pub fn new(width: u32, height: u32, dpi: f64) -> Self {
         Self {
             canvas: Canvas::new(width, height, dpi),
+            table_fit: super::table::TableFit::CANVAS,
             ..Self::default()
         }
     }
@@ -127,6 +134,35 @@ impl SvgWriter {
         self.write_reporting(spec.plot(), spec.data())
     }
 
+    /// Render a resolved table layout, reporting anything SVG could not
+    /// express. The table-side counterpart to [`Self::write_reporting`].
+    ///
+    /// # Errors
+    ///
+    /// Returns `GgsqlError::WriterError` if the table cannot be composed.
+    pub fn write_table_reporting(
+        &self,
+        layout: &crate::TableLayout,
+    ) -> Result<(String, Vec<String>)> {
+        let mut view = super::table::prepare(layout)?;
+        let canvas = super::table::fit_canvas(&view, &self.canvas, self.table_fit);
+        let mut scene = SvgScene::with_config(canvas.size(), canvas.dims.dpi, self.config());
+        vector::draw_table(&mut view, &canvas, &mut scene);
+        Ok((encode_svg(&scene), describe(scene.warnings())))
+    }
+
+    /// [`Self::write_table_reporting`] from a resolved table.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::write_table_reporting`].
+    pub fn render_table_reporting(
+        &self,
+        table: &crate::reader::ResolvedTable,
+    ) -> Result<(String, Vec<String>)> {
+        self.write_table_reporting(table.layout())
+    }
+
     /// The emission options this writer's settings amount to.
     fn config(&self) -> SvgConfig {
         let units = if self.canvas.physical {
@@ -160,6 +196,7 @@ impl Writer for SvgWriter {
         };
         Ok(Self {
             canvas,
+            table_fit: super::table::TableFit::from_options(options),
             text,
             embed_fonts: options.boolean("embed-fonts")?.unwrap_or(false),
             id_prefix: options.get("id-prefix").map(str::to_string),
@@ -172,6 +209,10 @@ impl Writer for SvgWriter {
 
     fn write_plot(&self, spec: &Plot, data: &HashMap<String, DataFrame>) -> Result<Self::Output> {
         self.write_reporting(spec, data).map(|(svg, _)| svg)
+    }
+
+    fn write_table(&self, layout: &crate::TableLayout) -> Result<Self::Output> {
+        self.write_table_reporting(layout).map(|(svg, _)| svg)
     }
 }
 

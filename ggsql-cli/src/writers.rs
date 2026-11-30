@@ -114,17 +114,8 @@ fn check_options<W: Writer>(options: &WriterOptions) -> Result<(), String> {
 }
 
 /// The `ResolvedPlot` a Plot-only writer needs, or a clear error for a
-/// TABULATE query — every writer except `html` renders only plots.
-#[cfg(any(
-    feature = "vegalite",
-    feature = "png",
-    feature = "jpeg",
-    feature = "tiff",
-    feature = "webp",
-    feature = "svg",
-    feature = "pdf",
-    feature = "hep"
-))]
+/// TABULATE query.
+#[cfg(feature = "vegalite")]
 fn require_plot(spec: &ResolvedSpec) -> Result<&ggsql::reader::ResolvedPlot, String> {
     spec.as_plot().ok_or_else(|| {
         "this writer does not support TABULATE queries; use --writer html".to_string()
@@ -150,7 +141,7 @@ pub const WRITERS: &[WriterInfo] = &[
         extensions: &["html", "htm"],
         feature: "html",
         label: "HTML table",
-        blurb: "HTML <table> — the only writer that renders a TABULATE query",
+        blurb: "HTML <table> — a TABULATE query as a bare table",
         options: "css_mode",
         compiled: cfg!(feature = "html"),
         check: check_html,
@@ -426,8 +417,7 @@ fn render_png(spec: &ResolvedSpec, options: &WriterOptions) -> Rendered {
     #[cfg(feature = "png")]
     {
         let writer = PngWriter::from_options(options).map_err(|e| e.to_string())?;
-        let plot = require_plot(spec)?;
-        let png = writer.render_plot(plot).map_err(|e| e.to_string())?;
+        let png = writer.render(spec).map_err(|e| e.to_string())?;
         Ok((Output::Bin(png), Vec::new()))
     }
     #[cfg(not(feature = "png"))]
@@ -451,8 +441,7 @@ fn render_jpeg(spec: &ResolvedSpec, options: &WriterOptions) -> Rendered {
     #[cfg(feature = "jpeg")]
     {
         let writer = JpegWriter::from_options(options).map_err(|e| e.to_string())?;
-        let plot = require_plot(spec)?;
-        let jpeg = writer.render_plot(plot).map_err(|e| e.to_string())?;
+        let jpeg = writer.render(spec).map_err(|e| e.to_string())?;
         Ok((Output::Bin(jpeg), Vec::new()))
     }
     #[cfg(not(feature = "jpeg"))]
@@ -476,8 +465,7 @@ fn render_tiff(spec: &ResolvedSpec, options: &WriterOptions) -> Rendered {
     #[cfg(feature = "tiff")]
     {
         let writer = TiffWriter::from_options(options).map_err(|e| e.to_string())?;
-        let plot = require_plot(spec)?;
-        let tiff = writer.render_plot(plot).map_err(|e| e.to_string())?;
+        let tiff = writer.render(spec).map_err(|e| e.to_string())?;
         Ok((Output::Bin(tiff), Vec::new()))
     }
     #[cfg(not(feature = "tiff"))]
@@ -501,8 +489,7 @@ fn render_webp(spec: &ResolvedSpec, options: &WriterOptions) -> Rendered {
     #[cfg(feature = "webp")]
     {
         let writer = WebpWriter::from_options(options).map_err(|e| e.to_string())?;
-        let plot = require_plot(spec)?;
-        let webp = writer.render_plot(plot).map_err(|e| e.to_string())?;
+        let webp = writer.render(spec).map_err(|e| e.to_string())?;
         Ok((Output::Bin(webp), Vec::new()))
     }
     #[cfg(not(feature = "webp"))]
@@ -526,9 +513,11 @@ fn render_svg(spec: &ResolvedSpec, options: &WriterOptions) -> Rendered {
     #[cfg(feature = "svg")]
     {
         let writer = SvgWriter::from_options(options).map_err(|e| e.to_string())?;
-        let (svg, warnings) = writer
-            .render_reporting(require_plot(spec)?)
-            .map_err(|e| e.to_string())?;
+        let (svg, warnings) = match spec {
+            ResolvedSpec::Plot(plot) => writer.render_reporting(plot),
+            ResolvedSpec::Table(table) => writer.render_table_reporting(table),
+        }
+        .map_err(|e| e.to_string())?;
         Ok((Output::Text(svg), warnings))
     }
     #[cfg(not(feature = "svg"))]
@@ -552,9 +541,11 @@ fn render_pdf(spec: &ResolvedSpec, options: &WriterOptions) -> Rendered {
     #[cfg(feature = "pdf")]
     {
         let writer = PdfWriter::from_options(options).map_err(|e| e.to_string())?;
-        let (pdf, warnings) = writer
-            .render_reporting(require_plot(spec)?)
-            .map_err(|e| e.to_string())?;
+        let (pdf, warnings) = match spec {
+            ResolvedSpec::Plot(plot) => writer.render_reporting(plot),
+            ResolvedSpec::Table(table) => writer.render_table_reporting(table),
+        }
+        .map_err(|e| e.to_string())?;
         Ok((Output::Bin(pdf), warnings))
     }
     #[cfg(not(feature = "pdf"))]
@@ -578,9 +569,11 @@ fn render_hep(spec: &ResolvedSpec, options: &WriterOptions) -> Rendered {
     #[cfg(feature = "hep")]
     {
         let writer = HepWriter::from_options(options).map_err(|e| e.to_string())?;
-        let (bytes, warnings) = writer
-            .render_reporting(require_plot(spec)?)
-            .map_err(|e| e.to_string())?;
+        let (bytes, warnings) = match spec {
+            ResolvedSpec::Plot(plot) => writer.render_reporting(plot),
+            ResolvedSpec::Table(table) => writer.render_table_reporting(table),
+        }
+        .map_err(|e| e.to_string())?;
         Ok((Output::Bin(bytes), warnings))
     }
     #[cfg(not(feature = "hep"))]

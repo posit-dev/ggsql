@@ -1,7 +1,7 @@
 # `writer/hephaestus/` — renderer-backed writer internals
 
-The writers here render a resolved ggsql `ResolvedPlot` through
-[hephaestus](https://github.com/posit-dev/hephaestus), a 2D scene renderer with a
+The writers here render a resolved ggsql `ResolvedPlot` **or `ResolvedTable`**
+through [hephaestus](https://github.com/posit-dev/hephaestus), a 2D scene renderer with a
 grammar-of-graphics plot API. Seven of them exist, each behind its own cargo
 feature — the three GPU-free ones on by default, the four raster ones not:
 
@@ -164,6 +164,23 @@ raster::pixels(spec, data, canvas, renderer)
 HepWriter::write_reporting = write_composition — no scene, no pixels
 ```
 
+A `TABULATE` query takes the same shape through [`table.rs`](table.rs):
+
+```
+table::prepare(&TableLayout)
+ ├─ layout.validate()                    ← ggsql's own invariants
+ ├─ build_table → one "table" patch in a 1×1 composition
+ │      cells (kind/span/align mapping), column widths + stub roles,
+ │      header/caption row blessings, body-row ordinals
+ └─ PlotComposition::theme(ggsql_table_theme()).with_table(..).validate()
+
+each writer then: table::fit_canvas(view, canvas, table_fit)
+      any canvas axis nobody sized → the table's natural size
+raster::pixels_table / vector::draw_table take the prepared view and fitted
+   canvas (their own scenes are created at the render size);
+HepWriter::write_table_reporting needs no canvas at all
+```
+
 A writer is therefore its option parsing plus one line. `PlotComposition` is
 where the work is, and it is format-independent — which is why the module gate
 is the internal `graphics` feature and only `raster` pulls in wgpu.
@@ -189,6 +206,7 @@ Layers draw in `spec.layers` order, which is DRAW order, which is z-order.
 | [`mod.rs`](mod.rs) | Module wiring and the public re-exports, plus the shared `renders_*` corpus driven through the PNG writer. No writer lives here. |
 | [`canvas.rs`](canvas.rs) | `Canvas`, `CANVAS_OPTIONS`, unit conversion and the dimension bound — the configuration every writer shares. Plus the test-only `Canvased` / `assert_canvas_semantics`, so the shared option behaviour is asserted once per writer rather than restated per writer. |
 | [`compose.rs`](compose.rs) | `validate_plot` and `build_composition` — the orchestration above, and `map_bbox` / `map_range`. Format-independent, and where nearly all the code is. |
+| [`table.rs`](table.rs) | The table-side `compose`: `TableLayout` → hephaestus `Table` in a one-patch composition, `ggsql_table_theme`, and `TableFit` / `fit_canvas` for natural-size table renders. See [Tables](#tables). |
 | [`raster.rs`](raster.rs) | `RasterRenderer`, `render_rgba8`, and `pixels`. **The only file that names a GPU renderer**, and the only part needing an adapter. |
 | [`vector.rs`](vector.rs) | `draw` — the same three steps as `raster::pixels`, into a `&mut dyn SceneBuilder` instead of a pixel buffer. No GPU. |
 | [`png.rs`](png.rs), [`jpeg.rs`](jpeg.rs), [`tiff.rs`](tiff.rs), [`webp.rs`](webp.rs) | One raster writer each: its rustdoc option table, `from_options`, and one encoder call. |
@@ -501,6 +519,41 @@ suppressing the colorbar frame hephaestus otherwise inherits from its default
 `RectElement`. Anything the two writers must agree on that is neither a scale nor
 a channel belongs there.
 
+## Tables
+
+A `TABULATE` query resolves to a `TableLayout` whose model hephaestus's
+`Table` shares — a grid of positioned, kind-tagged cells the producer arranges
+— so [`table.rs`](table.rs) is mostly a rename. What it owns beyond that:
+
+- **Kind disambiguation.** ggsql's `GroupHeading` covers both a full-width
+  group label and a rowspanned group-stub label; the renderer splits those
+  (`RowGroup` vs `Stub`), and the `StubRowGroup` class is what tells them
+  apart. A ggsql `Filler` cell goes unrepresented: it labels and draws
+  nothing, and the renderer needs no cell to hold a grid position.
+- **Body-row ordinals.** The renderer numbers *body* rows (striping parity,
+  pick items); ggsql numbers grid rows, and a facet interleaves group-heading
+  rows among them, so the ordinal map is computed once over `layout.rows()`.
+- **Row-group tags.** Each grid row is tagged with a dense id for its facet
+  key (`Table::row_group`), which is what places the renderer's group
+  separator at group boundaries across the gridded width, stub included.
+  Only grouped rows are tagged; the separator fires between two tags, so
+  chrome rows need no tag.
+- **`hjust` → `align`** with the same 0.25/0.75 bucketing the HTML writer's
+  `hjust_class` uses, and a column `width` (`px`/`%`) → the column's track
+  extent.
+- **`TableFit` / `fit_canvas()`** — a table has an intrinsic size, unlike a
+  plot, so any canvas axis the caller didn't size fits the table's natural
+  size (`PlotComposition::natural_size`, exact for a table composition). An
+  explicit dimension — `new(width, height, dpi)` or the writer option — pins
+  its axis; a default-constructed writer fits both. A `%` column width
+  resolves against the canvas and floors at zero in the natural size, so `%`
+  widths want an explicit canvas width.
+- **`ggsql_table_theme()`** — the gt look is the renderer's default table
+  theme, so the only override left is switching the root's markdown back
+  off: table text is data, so it must not inherit the plot chrome's
+  `markdown = true`. A rowspanned group-stub label carries a per-cell
+  `TableScaledAesthetic::Valign = "top"`.
+
 ## The viewer is not a writer
 
 [`window.rs`](window.rs) holds `PlotViewer`, which produces no output at all. It
@@ -705,9 +758,11 @@ so one run inventories every gap at once. Implementation notes:
   not default. **Do not use a 1.87+ std API anywhere in the library** —
   `rust-version = "1.86"` keeps clippy flagging one as a lint, and that guard
   is why the declaration stays at 1.86 rather than following `parley`'s.
-- **The dependency is the published `0.5.0` crate** (`src/Cargo.toml`), pinned
+- **The dependency is currently the `table` branch** (PR #65, the
+  table-rendering API) of the upstream repository, pinned in `src/Cargo.toml`
   with `default-features = false` so the GPU rasteriser arrives only with
-  `raster`, and nothing here blocks publishing ggsql. hephaestus's own semver
+  `raster`. Once a release carrying the table API is published, repin to it —
+  publishing ggsql requires a crates.io dependency. hephaestus's own semver
   contract extends
   to the `kurbo`, `peniko` and `wgpu` types in its public API, so a bump in any
   of those is a breaking change to this writer even when hephaestus's own API
@@ -732,7 +787,6 @@ Deliberately not done, in rough order of how likely they are to bite:
   for the whole chrome cascade, so a title that wants a literal `*` has no way to
   ask for one. The text layer has `parse`; chrome waits for ggsql to grow a theme
   concept, which is where the same switch belongs.
-
 ## See also
 
 - [`../vegalite/AGENTS.md`](../vegalite/AGENTS.md) — the sibling writer to mirror.

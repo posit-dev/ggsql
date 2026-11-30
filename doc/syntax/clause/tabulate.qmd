@@ -7,7 +7,7 @@ As such it demarcates where the regular query ends and the table construction qu
 Everything that comes before the `TABULATE` clause is considered a standard SQL query that is sent to the backend. 
 If that standard SQL ends with a `SELECT` query, this will automatically be added as the data for the table.
 
-Currently, the only writer supporting the `TABULATE` clause is the HTML writer.
+The `TABULATE` clause is supported by the HTML writer and by the renderer-backed writers (`svg`, `pdf`, `hep`, `png`, `jpeg`, `tiff`, `webp`).
 
 ## Clause syntax
 The `TABULATE` clause requires a column selection and optionally a data source.

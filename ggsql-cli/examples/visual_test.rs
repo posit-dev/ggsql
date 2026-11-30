@@ -6,7 +6,10 @@ project already vouches for, which makes them a ready-made corpus for
 exercising a writer. This example runs them — in document order, against one
 reader per source file so `CREATE TABLE` setup cells still apply — renders each
 visualisation or table, and emits a single HTML report pairing every query
-with its rendered output.
+with its rendered output. A `TABULATE` cell is shown twice: the HTML writer's
+`<table>` (scaled down to its pane, never reflowed), and the chosen writer's
+render of the same table beside it, so the two writers' gt styling can be
+eyeball-compared directly.
 
 ```sh
 cargo run -p ggsql-cli --features png --example visual_test
@@ -64,7 +67,8 @@ struct Args {
     #[arg(short, long, default_value = "target/visual-test")]
     out: PathBuf,
 
-    /// Only include source files whose path contains this substring
+    /// Only include source files whose path or contents match this substring
+    /// (path match is case-sensitive, content match is not)
     #[arg(short, long)]
     filter: Option<String>,
 
@@ -133,6 +137,30 @@ impl Renderer {
         }
     }
 
+    /// The table-side counterpart to [`Self::render`]: draw one resolved
+    /// table, so the report can sit it next to the HTML writer's `<table>`.
+    ///
+    /// The writer comes from options rather than `new` so an axis nobody
+    /// sized fits the table's natural size — the canvas flags describe the
+    /// plot frames, and a table padded out to one would be unreadable.
+    fn render_table(
+        self,
+        table: &ggsql::reader::ResolvedTable,
+        args: &Args,
+    ) -> ggsql::Result<(Vec<u8>, Vec<String>)> {
+        use ggsql::writer::WriterOptions;
+
+        let options = WriterOptions::parse(&[format!("dpi={}", args.dpi)])?;
+        match self {
+            Renderer::Png => PngWriter::from_options(&options)?
+                .write_table(table.layout())
+                .map(|bytes| (bytes, Vec::new())),
+            Renderer::Svg => SvgWriter::from_options(&options)?
+                .render_table_reporting(table)
+                .map(|(svg, warnings)| (svg.into_bytes(), warnings)),
+        }
+    }
+
     /// Compare a render with the baseline's, the way this format wants.
     fn compare(self, baseline: &Path, name: &str, bytes: &[u8]) -> Delta {
         match self {
@@ -168,15 +196,25 @@ struct Source {
 }
 
 /// Collect `.qmd` files from the given paths, recursing into directories.
+///
+/// A filter matches a file whose *path* contains it as a substring, or whose
+/// *text* contains it case-insensitively — `-f tabulate` should find the
+/// SPAN/FORMAT pages, whose cells all say `TABULATE`, not just the pages with
+/// "tabulate" in their filename.
 fn collect_sources(paths: &[PathBuf], filter: Option<&str>) -> Vec<PathBuf> {
     let mut found = Vec::new();
     for path in paths {
         walk_qmd(path, &mut found);
     }
-    found.retain(|p| match filter {
-        Some(f) => p.to_string_lossy().contains(f),
-        None => true,
-    });
+    if let Some(f) = filter {
+        let f = f.to_lowercase();
+        found.retain(|p| {
+            p.to_string_lossy().contains(&f)
+                || fs::read_to_string(p)
+                    .map(|text| text.to_lowercase().contains(&f))
+                    .unwrap_or(false)
+        });
+    }
     found.sort();
     found
 }
@@ -493,10 +531,18 @@ enum Outcome {
         vegalite: Option<String>,
         vegalite_error: Option<String>,
     },
-    /// A query with a `TABULATE` clause: the HtmlWriter's rendered markup.
+    /// A query with a `TABULATE` clause: the HTML writer's markup beside the
+    /// chosen writer's render of the same table.
     Table {
+        /// The HTML writer's `<table>`, inlined — the reference the render is
+        /// eyeball-compared against.
         html: Option<String>,
         html_error: Option<String>,
+        /// Filename of the render in `assets/`, whatever writer produced it.
+        image: Option<String>,
+        image_error: Option<String>,
+        /// How the render compares with `--baseline`, when one was given.
+        delta: Option<Delta>,
     },
     /// A cell with no visualisation — data setup, or a bare table query.
     Setup { rows: usize, columns: usize },
@@ -521,8 +567,20 @@ impl CellResult {
                 vegalite_error,
                 ..
             } => image_error.is_some() || vegalite_error.is_some(),
-            Outcome::Table { html_error, .. } => html_error.is_some(),
+            Outcome::Table {
+                html_error,
+                image_error,
+                ..
+            } => html_error.is_some() || image_error.is_some(),
             Outcome::Setup { .. } => false,
+        }
+    }
+
+    /// The baseline comparison of this cell's render, if it has one.
+    fn delta(&self) -> Option<Delta> {
+        match &self.outcome {
+            Outcome::Plot { delta, .. } | Outcome::Table { delta, .. } => *delta,
+            _ => None,
         }
     }
 }
@@ -598,15 +656,32 @@ fn run_cells(source: Source, args: &Args, assets: &Path) -> SourceResult {
                     let table = spec.as_table().unwrap();
                     warnings.extend(table.warnings().iter().map(|w| w.message.clone()));
 
-                    match capture(|| html_writer.render(&spec)) {
-                        Ok(html) => Outcome::Table {
-                            html: Some(html),
-                            html_error: None,
-                        },
-                        Err(e) => Outcome::Table {
-                            html: None,
-                            html_error: Some(e),
-                        },
+                    let (html, html_error) = match capture(|| html_writer.render(&spec)) {
+                        Ok(html) => (Some(html), None),
+                        Err(e) => (None, Some(e)),
+                    };
+
+                    let mut delta = None;
+                    let (image, image_error) =
+                        match capture(|| args.writer.render_table(table, args)) {
+                            Ok((bytes, degraded)) => {
+                                // Beside the execution warnings, not folded into the
+                                // render error: the render succeeded.
+                                warnings.extend(degraded);
+                                let (name, write_error, d) =
+                                    save_render(args, assets, &label, cell.index, &bytes);
+                                delta = d;
+                                (name, write_error)
+                            }
+                            Err(e) => (None, Some(e)),
+                        };
+
+                    Outcome::Table {
+                        html,
+                        html_error,
+                        image,
+                        image_error,
+                        delta,
                     }
                 }
                 Ok(spec) => {
@@ -619,20 +694,10 @@ fn run_cells(source: Source, args: &Args, assets: &Path) -> SourceResult {
                             // Beside the execution warnings, not folded into the
                             // render error: the render succeeded.
                             warnings.extend(degraded);
-                            let name = format!(
-                                "{}-{:02}.{}",
-                                slug(&label),
-                                cell.index,
-                                args.writer.extension()
-                            );
-                            delta = args
-                                .baseline
-                                .as_deref()
-                                .map(|b| args.writer.compare(b, &name, &bytes));
-                            match fs::write(assets.join(&name), &bytes) {
-                                Ok(()) => (Some(name), None),
-                                Err(e) => (None, Some(format!("could not write the render: {e}"))),
-                            }
+                            let (name, write_error, d) =
+                                save_render(args, assets, &label, cell.index, &bytes);
+                            delta = d;
+                            (name, write_error)
                         }
                         Err(e) => (None, Some(e)),
                     };
@@ -704,10 +769,35 @@ fn status_word(outcome: &Outcome) -> &'static str {
         } => "vega-lite failed",
         Outcome::Plot { .. } => "ok",
         Outcome::Table {
-            html_error: Some(_),
+            html_error,
+            image_error,
             ..
-        } => "RENDER FAILED",
+        } if html_error.is_some() || image_error.is_some() => "RENDER FAILED",
         Outcome::Table { .. } => "ok",
+    }
+}
+
+/// Write one render into `assets/` under its cell's name, comparing it with
+/// `--baseline` when one was given.
+fn save_render(
+    args: &Args,
+    assets: &Path,
+    label: &str,
+    index: usize,
+    bytes: &[u8],
+) -> (Option<String>, Option<String>, Option<Delta>) {
+    let name = format!("{}-{:02}.{}", slug(label), index, args.writer.extension());
+    let delta = args
+        .baseline
+        .as_deref()
+        .map(|b| args.writer.compare(b, &name, bytes));
+    match fs::write(assets.join(&name), bytes) {
+        Ok(()) => (Some(name), None, delta),
+        Err(e) => (
+            None,
+            Some(format!("could not write the render: {e}")),
+            delta,
+        ),
     }
 }
 
@@ -760,6 +850,11 @@ fn write_report(results: &[SourceResult], args: &Args, out: &Path) -> std::io::R
         .flat_map(|r| &r.cells)
         .filter(|c| matches!(c.outcome, Outcome::Plot { .. }))
         .count();
+    let tables = results
+        .iter()
+        .flat_map(|r| &r.cells)
+        .filter(|c| matches!(c.outcome, Outcome::Table { .. }))
+        .count();
     let problems = results
         .iter()
         .flat_map(|r| &r.cells)
@@ -769,9 +864,7 @@ fn write_report(results: &[SourceResult], args: &Args, out: &Path) -> std::io::R
         results
             .iter()
             .flat_map(|r| &r.cells)
-            .filter(
-                |c| matches!(&c.outcome, Outcome::Plot { delta: Some(d), .. } if d.class() == class),
-            )
+            .filter(|c| matches!(c.delta(), Some(d) if d.class() == class))
             .count()
     };
     let drift = args.baseline.as_deref().map(|_| {
@@ -785,7 +878,7 @@ fn write_report(results: &[SourceResult], args: &Args, out: &Path) -> std::io::R
     let aspect = format!("{} / {}", args.width, args.height);
 
     let mut html = String::new();
-    html.push_str(&report_head(total, plots, problems, drift, args));
+    html.push_str(&report_head(total, plots, tables, problems, drift, args));
 
     html.push_str("<nav id=\"toc\">\n");
     for result in results {
@@ -828,6 +921,43 @@ fn write_report(results: &[SourceResult], args: &Args, out: &Path) -> std::io::R
     fs::write(out.join("index.html"), html)
 }
 
+/// One rendered image as a `<figure>`, with its baseline delta in the
+/// caption when a comparison ran.
+fn render_figure(
+    image: &Option<String>,
+    image_error: &Option<String>,
+    delta: Option<Delta>,
+) -> String {
+    let format = image
+        .as_deref()
+        .and_then(|name| name.rsplit_once('.'))
+        .map(|(_, ext)| ext)
+        .unwrap_or("render");
+    let caption = match delta {
+        Some(d) => format!(
+            "{format} <span class=\"delta {}\">{}</span>",
+            d.class(),
+            d.label()
+        ),
+        None => format.to_string(),
+    };
+    let mut html = format!("<figure><figcaption>{caption}</figcaption>");
+    match (image, image_error) {
+        (Some(name), _) => {
+            let _ = write!(
+                html,
+                "<a href=\"assets/{name}\"><img loading=\"lazy\" src=\"assets/{name}\" alt=\"\"></a>"
+            );
+        }
+        (None, Some(message)) => {
+            let _ = write!(html, "<pre class=\"error\">{}</pre>", escape_html(message));
+        }
+        (None, None) => html.push_str("<p class=\"note\">no output</p>"),
+    }
+    html.push_str("</figure>");
+    html
+}
+
 fn render_cell(cell: &CellResult, label: &str, aspect: &str) -> String {
     let mut html = String::new();
     let (badge, class) = match &cell.outcome {
@@ -843,17 +973,18 @@ fn render_cell(cell: &CellResult, label: &str, aspect: &str) -> String {
         } => ("vega-lite failed", "warn"),
         Outcome::Plot { .. } => ("ok", "good"),
         Outcome::Table {
-            html_error: Some(_),
+            html_error,
+            image_error,
             ..
-        } => ("render failed", "bad"),
+        } if html_error.is_some() || image_error.is_some() => ("render failed", "bad"),
         Outcome::Table { .. } => ("ok", "good"),
     };
 
     let problem = if cell.is_problem() { " problem" } else { "" };
     // A shift-explained difference is not worth a human's time; a residual that
     // a shift does not explain is exactly what the toggle exists to isolate.
-    let review = match &cell.outcome {
-        Outcome::Plot { delta: Some(d), .. } if d.needs_review() => " review",
+    let review = match cell.delta() {
+        Some(d) if d.needs_review() => " review",
         _ => "",
     };
     let _ = write!(
@@ -885,18 +1016,24 @@ fn render_cell(cell: &CellResult, label: &str, aspect: &str) -> String {
         Outcome::Table {
             html: table_html,
             html_error,
-        } => match (table_html, html_error) {
-            (Some(markup), _) => {
-                let _ = write!(
-                    html,
-                    "<figure><figcaption>table</figcaption>{markup}</figure>"
-                );
+            image,
+            image_error,
+            delta,
+        } => {
+            match (table_html, html_error) {
+                (Some(markup), _) => {
+                    let _ = write!(
+                        html,
+                        "<figure><figcaption>html</figcaption>{markup}</figure>"
+                    );
+                }
+                (None, Some(message)) => {
+                    let _ = write!(html, "<pre class=\"error\">{}</pre>", escape_html(message));
+                }
+                (None, None) => html.push_str("<p class=\"note\">no output</p>"),
             }
-            (None, Some(message)) => {
-                let _ = write!(html, "<pre class=\"error\">{}</pre>", escape_html(message));
-            }
-            (None, None) => html.push_str("<p class=\"note\">no output</p>"),
-        },
+            html.push_str(&render_figure(image, image_error, *delta));
+        }
         Outcome::Setup { rows, columns } => {
             let _ = write!(
                 html,
@@ -910,33 +1047,7 @@ fn render_cell(cell: &CellResult, label: &str, aspect: &str) -> String {
             vegalite,
             vegalite_error,
         } => {
-            let format = image
-                .as_deref()
-                .and_then(|name| name.rsplit_once('.'))
-                .map(|(_, ext)| ext)
-                .unwrap_or("render");
-            let caption = match delta {
-                Some(d) => format!(
-                    "{format} <span class=\"delta {}\">{}</span>",
-                    d.class(),
-                    d.label()
-                ),
-                None => format.to_string(),
-            };
-            let _ = write!(html, "<figure><figcaption>{caption}</figcaption>");
-            match (image, image_error) {
-                (Some(name), _) => {
-                    let _ = write!(
-                        html,
-                        "<a href=\"assets/{name}\"><img loading=\"lazy\" src=\"assets/{name}\" alt=\"\"></a>"
-                    );
-                }
-                (None, Some(message)) => {
-                    let _ = write!(html, "<pre class=\"error\">{}</pre>", escape_html(message));
-                }
-                (None, None) => html.push_str("<p class=\"note\">no output</p>"),
-            }
-            html.push_str("</figure>");
+            html.push_str(&render_figure(image, image_error, *delta));
 
             if let Some(json) = vegalite {
                 // A ggsql Vega-Lite spec sizes itself to its container, so the
@@ -978,6 +1089,7 @@ fn render_cell(cell: &CellResult, label: &str, aspect: &str) -> String {
 fn report_head(
     total: usize,
     plots: usize,
+    tables: usize,
     problems: usize,
     drift: Option<(usize, usize, usize)>,
     args: &Args,
@@ -1007,7 +1119,7 @@ fn report_head(
 <body>
 <header id="top">
   <h1>ggsql visual test</h1>
-  <p class="summary">{total} cells · {plots} plots · <span class="{problem_class}">{problems} problems</span>
+  <p class="summary">{total} cells · {plots} plots · {tables} tables · <span class="{problem_class}">{problems} problems</span>
      · {width}×{height} px @ {dpi} dpi{compare}{drift}</p>
   <div class="controls">
     <input id="search" type="search" placeholder="filter by query, file or heading">
@@ -1064,6 +1176,7 @@ figcaption { font-size:11px; text-transform:uppercase; letter-spacing:.05em; col
 .delta.changed { color:#fff; background:var(--warn); }
 .delta.new { color:#fff; background:var(--good); }
 figure img { width:100%; height:auto; border:1px solid var(--line); border-radius:4px; background:#fff; }
+figure table { margin:0; }
 .vl { width:100%; border:1px solid var(--line); border-radius:4px; overflow:hidden; }
 .vl > script { display:none; }
 pre.error { margin:0; padding:10px; background:#fce8e6; color:var(--bad); border-radius:4px; font:12px/1.45 ui-monospace, monospace; white-space:pre-wrap; }
@@ -1090,6 +1203,18 @@ function apply() {
 search.addEventListener('input', apply);
 only.addEventListener('change', apply);
 review.addEventListener('change', apply);
+// An inlined <table> is scaled down — not reflowed — to fit its figure, so
+// it stays comparable with the render beside it. `zoom` scales the layout
+// box too, which `transform: scale()` would not. The natural width is read
+// at `width: max-content`: a table's shrink-to-fit width is already capped
+// at the figure's, so measuring it as-is would never see the overflow.
+for (const table of document.querySelectorAll('figure > table')) {
+  table.style.width = 'max-content';
+  const natural = table.offsetWidth;
+  table.style.width = '';
+  const scale = table.parentElement.clientWidth / natural;
+  if (scale < 1) table.style.zoom = scale;
+}
 </script>
 "#;
 

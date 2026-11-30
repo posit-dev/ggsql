@@ -204,13 +204,13 @@ Every writer above except `vegalite` takes the same five canvas settings:
 
 | Option | Value | Default |
 | --- | --- | --- |
-| `width` | Canvas width, in `units` | `1500` (px) |
-| `height` | Canvas height, in `units` | `1000` (px) |
+| `width` | Canvas width, in `units` | `1500` (px); a table fits its natural width |
+| `height` | Canvas height, in `units` | `1000` (px); a table fits its natural height |
 | `units` | `px`, `in`, `cm`, `mm`, or `pt` — how `width` and `height` are read | `px` |
 | `dpi` | Pixels per inch. Sets the print resolution of a physical size, and how large text and other chrome are relative to the canvas | `300` |
 | `background` | Any CSS color, e.g. `white`, `#faf3e0`, `rgb(0 0 0 / 50%)`, or `transparent` | `white` |
 
-`units` applies to the `width` and `height` you supply — the defaults are pixel counts either way, so `-D 'width=6;units=in'` gives a canvas 6 inches wide and 1000 pixels tall.
+`units` applies to the `width` and `height` you supply — the defaults are pixel counts either way, so `-D 'width=6;units=in'` gives a canvas 6 inches wide and 1000 pixels tall. A `TABULATE` table is different: any dimension you don't set defaults to the table's natural size, so a table renders at exactly its own size. Set a dimension explicitly to fix it — and do set `width` when sizing columns in `%` with `FORMAT`, since a percentage width needs a canvas to resolve against.
 
 `svg` and `pdf` honour a physical size in the file itself, so `-D 'width=6;height=4;units=in;dpi=300'` yields a file that *prints* six inches wide as well as carrying an 1800-pixel coordinate space. For `hep`, the canvas is recorded as a hint — the aspect and resolution a consumer should default to — rather than a fixed size.
 

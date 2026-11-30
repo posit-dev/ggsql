@@ -38,6 +38,7 @@ mod projection;
 #[cfg(feature = "raster-writer")]
 mod raster;
 mod scales;
+mod table;
 #[cfg(any(feature = "svg", feature = "pdf"))]
 mod vector;
 mod wiring;
@@ -208,6 +209,113 @@ mod tests {
             }
             Err(e) => panic!("unexpected error: {e}"),
         }
+    }
+
+    /// Run `setup` then resolve the `TABULATE` query against it.
+    fn table_for(setup: &str, query: &str) -> crate::reader::ResolvedTable {
+        let reader = DuckDBReader::from_connection_string("duckdb://memory").unwrap();
+        reader.execute_sql(setup).unwrap();
+        reader.execute(query).unwrap().into_table().unwrap()
+    }
+
+    /// The table-side counterpart to [`assert_renders`]: one `TABULATE` query
+    /// driven through every compiled writer, with the same signature and
+    /// no-degradation assertions.
+    fn assert_renders_table(setup: &str, query: &str) {
+        let (w, h, dpi) = CORPUS_SIZE;
+        let table = table_for(setup, query);
+
+        #[cfg(feature = "svg")]
+        {
+            let (svg, warnings) = SvgWriter::new(w, h, dpi)
+                .render_table_reporting(&table)
+                .unwrap_or_else(|e| panic!("svg render failed: {e}"));
+            assert!(svg.starts_with("<svg"), "svg output should be an <svg>");
+            assert!(svg.contains("</svg>"), "svg output should be closed");
+            assert!(
+                svg.matches("<path").count() > 0,
+                "an svg with no <path> drew nothing"
+            );
+            assert!(warnings.is_empty(), "svg degraded the table: {warnings:?}");
+        }
+
+        #[cfg(feature = "pdf")]
+        {
+            let (pdf, warnings) = PdfWriter::new(w, h, dpi)
+                .render_table_reporting(&table)
+                .unwrap_or_else(|e| panic!("pdf render failed: {e}"));
+            assert!(pdf.starts_with(b"%PDF-"), "pdf output should be a PDF");
+            assert!(
+                pdf.ends_with(b"%%EOF\n") || pdf.ends_with(b"%%EOF"),
+                "pdf output should be terminated"
+            );
+            assert!(warnings.is_empty(), "pdf degraded the table: {warnings:?}");
+        }
+
+        #[cfg(feature = "png")]
+        assert_png_or_skip(crate::writer::Writer::write_table(
+            &PngWriter::new(w, h, dpi),
+            table.layout(),
+        ));
+    }
+
+    #[test]
+    fn renders_basic_table() {
+        assert_renders_table(
+            "CREATE TABLE sales AS SELECT * FROM (VALUES (1, 'a', 10.5), (2, 'b', 20.25)) \
+             AS t(id, name, amount)",
+            "TABULATE * FROM sales",
+        );
+    }
+
+    #[test]
+    fn renders_table_with_spanner_labels_and_caption() {
+        assert_renders_table(
+            "CREATE TABLE sales AS SELECT * FROM (VALUES (1, 'a', 10.5), (2, 'b', 20.25)) \
+             AS t(id, name, amount)",
+            "TABULATE * FROM sales \
+             SPAN Info OVER id, name \
+             LABEL title => 'Sales', subtitle => 'Two rows', caption => 'Source: test'",
+        );
+    }
+
+    #[test]
+    fn renders_table_with_stub_column() {
+        assert_renders_table(
+            "CREATE TABLE sales AS SELECT * FROM (VALUES (1, 'a', 10.5), (2, 'b', 20.25)) \
+             AS t(id, name, amount)",
+            "TABULATE * FROM sales FORMAT STUB name LABEL name => 'Name'",
+        );
+    }
+
+    #[test]
+    fn renders_table_with_facet_groups() {
+        assert_renders_table(
+            "CREATE TABLE sales AS SELECT * FROM (VALUES (1, 'a', 'x'), (2, 'b', 'x'), \
+             (3, 'c', 'y')) AS t(id, name, grp)",
+            "TABULATE * FROM sales FACET grp SETTING place => 'top'",
+        );
+    }
+
+    #[test]
+    fn renders_table_with_group_stub_columns() {
+        // The default `place => 'left'`: group labels as rowspanned stub cells.
+        assert_renders_table(
+            "CREATE TABLE sales AS SELECT * FROM (VALUES (1, 'a', 'x', 10.5), \
+             (2, 'b', 'x', 20.25), (3, 'c', 'y', 30.0)) AS t(id, name, grp, amount)",
+            "TABULATE * FROM sales FACET grp",
+        );
+    }
+
+    #[test]
+    fn renders_table_with_column_formatting() {
+        assert_renders_table(
+            "CREATE TABLE sales AS SELECT * FROM (VALUES (1, 'a', 10.5), (2, 'b', 20.25)) \
+             AS t(id, name, amount)",
+            "TABULATE * FROM sales \
+             FORMAT amount SETTING width => '120px', hjust => 'left' \
+             FORMAT name SETTING width => '40%'",
+        );
     }
 
     #[test]
@@ -1656,6 +1764,161 @@ mod svg_text {
         assert!(!prefixed.contains("url(#c0)"));
         assert!(prefixed.contains("url(#fig1-c0)"));
     }
+
+    /// A `TABULATE` query rendered to SVG, with the no-degradation assertion
+    /// the plot side makes. `texts` then reads the cells back out.
+    fn svg_table(setup: &str, query: &str) -> String {
+        let reader = DuckDBReader::from_connection_string("duckdb://memory").unwrap();
+        reader.execute_sql(setup).unwrap();
+        let spec = reader.execute(query).unwrap().into_table().unwrap();
+        let (svg, warnings) = SvgWriter::new(640, 480, 96.0)
+            .render_table_reporting(&spec)
+            .unwrap_or_else(|e| panic!("svg render failed: {e}"));
+        assert!(warnings.is_empty(), "svg degraded the table: {warnings:?}");
+        svg
+    }
+
+    const SALES: &str = "CREATE TABLE sales AS SELECT * FROM (VALUES \
+         (1, 'alpha', 10.5), (2, 'beta', 20.25)) AS t(id, name, amount)";
+
+    #[test]
+    fn table_cells_and_labels_reach_the_output() {
+        let s = svg_table(
+            SALES,
+            "TABULATE * FROM sales \
+             LABEL title => 'Sales', caption => 'Source: test'",
+        );
+        // Column labels, body values, and the heading/caption slots, verbatim.
+        for expected in [
+            "id",
+            "name",
+            "amount",
+            "alpha",
+            "10.5",
+            "Sales",
+            "Source: test",
+        ] {
+            assert!(contains(&s, expected), "missing '{expected}'");
+        }
+    }
+
+    #[test]
+    fn table_spanners_and_stub_labels_reach_the_output() {
+        let s = svg_table(
+            SALES,
+            "TABULATE * FROM sales \
+             SPAN Metrics OVER id, amount \
+             FORMAT STUB name LABEL name => 'Name'",
+        );
+        for expected in ["Metrics", "Name", "alpha", "beta"] {
+            assert!(contains(&s, expected), "missing '{expected}'");
+        }
+    }
+
+    #[test]
+    fn table_group_headings_reach_the_output() {
+        let s = svg_table(
+            "CREATE TABLE sales AS SELECT * FROM (VALUES (1, 'a', 'x'), (2, 'b', 'y')) \
+             AS t(id, name, grp)",
+            "TABULATE * FROM sales FACET grp SETTING place => 'top'",
+        );
+        for expected in ["x", "y"] {
+            assert!(contains(&s, expected), "missing group heading '{expected}'");
+        }
+    }
+
+    #[test]
+    fn table_cells_carry_no_literal_hjust() {
+        // `hjust` is resolved into the text's position, never printed.
+        let s = svg_table(
+            SALES,
+            "TABULATE * FROM sales FORMAT name SETTING hjust => 'right'",
+        );
+        assert!(!s.contains("hjust"));
+    }
+
+    #[test]
+    fn table_text_is_data_not_markdown() {
+        // The plot chrome parses markdown; a table cell holding `*x*` means
+        // the literal characters.
+        let s = svg_table(
+            "CREATE TABLE sales AS SELECT * FROM (VALUES (1, 'a *star*', 10.5)) \
+             AS t(id, name, amount)",
+            "TABULATE * FROM sales",
+        );
+        assert!(contains(&s, "a *star*"), "cell text was parsed as markdown");
+    }
+
+    #[test]
+    fn a_group_stub_label_sits_at_the_top_of_its_group() {
+        // gt top-aligns a rowspanned group label; a plain body cell is
+        // middle-aligned.
+        let s = svg_table(
+            "CREATE TABLE sales AS SELECT * FROM (VALUES (1, 'a', 'x'), (2, 'b', 'x'), \
+             (3, 'c', 'y')) AS t(id, name, grp)",
+            "TABULATE * FROM sales FACET grp",
+        );
+        let (ya, yb, yx) = (text_y(&s, "a"), text_y(&s, "b"), text_y(&s, "x"));
+        assert!(
+            (yx - ya).abs() < (yx - yb).abs(),
+            "group label should sit at the group's top: a@{ya}, b@{yb}, x@{yx}"
+        );
+    }
+
+    #[test]
+    fn a_table_render_fits_the_axes_no_one_sized() {
+        let query = "TABULATE * FROM sales";
+        // No dimensions given: the render shrinks off the 1500x1000 px
+        // default canvas to the table.
+        let natural = svg_table_with_options(&[], SALES, query);
+        let (w, h) = svg_size(&natural);
+        assert!(w < 1500.0 && h < 1000.0, "no fit happened: {w}x{h}");
+
+        // A dimension that was given pins its axis; the other still fits.
+        let pinned = svg_table_with_options(&["width=640"], SALES, query);
+        let (w, h) = svg_size(&pinned);
+        assert_eq!(w, 640.0, "an explicit width was ignored");
+        assert!(h < 1000.0, "the unsized axis did not fit");
+    }
+
+    /// Render through `from_options` — the path that treats an unset
+    /// dimension as "fit the table" rather than "the default canvas".
+    fn svg_table_with_options(pairs: &[&str], setup: &str, query: &str) -> String {
+        use crate::writer::Writer;
+
+        let reader = DuckDBReader::from_connection_string("duckdb://memory").unwrap();
+        reader.execute_sql(setup).unwrap();
+        let spec = reader.execute(query).unwrap().into_table().unwrap();
+        let writer =
+            SvgWriter::from_options(&crate::writer::WriterOptions::parse(pairs).unwrap()).unwrap();
+        let (svg, warnings) = writer.render_table_reporting(&spec).unwrap();
+        assert!(warnings.is_empty(), "svg degraded the table: {warnings:?}");
+        svg
+    }
+
+    /// The root element's declared size, in pixels.
+    fn svg_size(svg: &str) -> (f64, f64) {
+        let attr = |name: &str| {
+            let key = format!("{name}=\"");
+            let start = svg
+                .find(&key)
+                .unwrap_or_else(|| panic!("no {name} attribute"))
+                + key.len();
+            let end = svg[start..].find('"').unwrap() + start;
+            svg[start..end].parse().unwrap()
+        };
+        (attr("width"), attr("height"))
+    }
+
+    /// The y coordinate of the `<tspan>` holding exactly `needle`.
+    fn text_y(svg: &str, needle: &str) -> f64 {
+        let end = svg
+            .find(&format!(">{needle}</tspan>"))
+            .unwrap_or_else(|| panic!("'{needle}' not found"));
+        let start = svg[..end].rfind("y=\"").expect("text without y") + 3;
+        let stop = svg[start..end].find('"').unwrap() + start;
+        svg[start..stop].parse().unwrap()
+    }
 }
 
 // PDF is not readable text, but its structure is checkable — and, like SVG,
@@ -1878,5 +2141,38 @@ mod hep_roundtrip {
             assert!(svg.contains(&format!("viewBox=\"0 0 {} {}\"", size.width, size.height)));
             assert!(svg.matches("<path").count() > 0);
         }
+    }
+
+    /// A table survives the round trip: spanner, stub, group heading and
+    /// caption, so every cell kind ggsql emits is exercised at once.
+    #[test]
+    fn a_document_rebuilds_the_table_it_captured() {
+        let reader = DuckDBReader::from_connection_string("duckdb://memory").unwrap();
+        reader
+            .execute_sql(
+                "CREATE TABLE sales AS SELECT * FROM (VALUES (1, 'a', 'x', 10.5), \
+                 (2, 'b', 'x', 20.25), (3, 'c', 'y', 30.0)) AS t(id, name, grp, amount)",
+            )
+            .unwrap();
+        let layout = reader
+            .execute(
+                "TABULATE * FROM sales FACET grp \
+                 SPAN Metrics OVER id, amount \
+                 LABEL title => 'Sales', caption => 'Source: test'",
+            )
+            .unwrap()
+            .into_table()
+            .unwrap();
+        let mut live = table::prepare(layout.layout()).unwrap();
+        let bytes = write_composition(&live, &WriteOptions::default())
+            .unwrap_or_else(|e| panic!("table write failed: {e}"));
+        let mut rebuilt = read_composition(&bytes, ReadContext::builtin())
+            .unwrap_or_else(|e| panic!("table read failed: {e}"));
+
+        assert_eq!(
+            to_svg(&mut rebuilt),
+            to_svg(&mut live),
+            "the rebuilt table draws differently"
+        );
     }
 }
