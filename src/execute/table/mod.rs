@@ -1158,6 +1158,22 @@ mod integration_tests {
         assert_eq!(value.content, "null");
     }
 
+    #[test]
+    fn test_tabulate_summarise_errors_on_an_empty_table() {
+        let reader = DuckDBReader::from_connection_string("duckdb://memory").unwrap();
+        reader
+            .execute_sql("CREATE TABLE t AS SELECT CAST(1 AS DOUBLE) AS x WHERE 1 = 0")
+            .unwrap();
+        let result =
+            resolve_table_with_reader("TABULATE * FROM t SUMMARISE GRAND count OF x", &reader);
+        let Err(error) = result else {
+            panic!("SUMMARISE must error on an empty table");
+        };
+        assert!(error
+            .to_string()
+            .contains("cannot summarise an empty table"));
+    }
+
     fn body_contents(resolved: &ResolvedTable) -> Vec<String> {
         let mut contents: Vec<String> = resolved
             .cells()

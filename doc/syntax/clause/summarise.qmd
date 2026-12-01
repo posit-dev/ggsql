@@ -27,6 +27,7 @@ The `GRAND` scope will compute the summary for all rows.
 Without spelling out a scope,  the default will be `GROUP`.
 When no groups are declared by `FACET` and the scope is set to `GROUP`, all rows are treated as belonging to the same group.
 The difference between a `FACET`-less `GROUP` scope and a `GRAND` scope is largely a diffrence in style and label spanning.
+A query result with no rows cannot be summarised: `SUMMARISE` errors on an empty table.
 
 ## Operation
 

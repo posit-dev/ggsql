@@ -189,8 +189,9 @@ pub(super) type SummaryChunk = (Option<Vec<usize>>, Vec<SummaryRow>);
 /// Compute every `SUMMARISE` clause against the (unformatted) data: one
 /// chunk per group, in display order (`setup_rows` leaves rows
 /// group-contiguous), then one `None`-keyed `GRAND` chunk over all rows.
-/// Chunks with no matching clauses are omitted. Placement within a chunk is
-/// the weavers' concern; they read each row's `top`.
+/// An empty table errors: there is nothing to summarise. Chunks with no
+/// matching clauses are omitted. Placement within a chunk is the weavers'
+/// concern; they read each row's `top`.
 ///
 /// A bare operation's summary value takes its column's `FORMAT` renaming
 /// just like the body cells; a template self-formats via zygos, honouring
@@ -203,6 +204,11 @@ pub(super) fn compute_summaries(
 ) -> Result<Vec<SummaryChunk>> {
     if summaries.is_empty() {
         return Ok(Vec::new());
+    }
+    if rows.is_empty() {
+        return Err(GgsqlError::ValidationError(
+            "SUMMARISE: cannot summarise an empty table".to_string(),
+        ));
     }
     // Chunks the clauses emit into: one contiguous range per group, then one
     // range over all rows for the GRAND clauses. Each accumulates its rows.
