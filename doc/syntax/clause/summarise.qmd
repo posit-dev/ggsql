@@ -2,7 +2,7 @@
 title: "Summarise values into new rows"
 ---
 
-Numerical values can be summarised and displayed in dedicated rows. 
+Values can be summarised and displayed in dedicated rows. 
 This is helpful to display observations alongside statistics in the table.
 `SUMMARISE` can be repeated to compute multiple summaries.
 
@@ -35,6 +35,7 @@ The difference between a `FACET`-less `GROUP` scope and a `GRAND` scope is large
 ```
 
 This part of the clause can be an identifier or a string representing an expression.
+The identifiers are the same ones used in stat [aggregation](draw.qmd#aggregate-functions) in plots.
 When using an identifier, one of the following operations are available:
 
 | Name | Description | Numeric | Date(time) | Other |
