@@ -8,7 +8,8 @@
   temporal axis (rendered as datetimes, with labels falling back to plain
   dates at midnight). Datetime labels at exact midnight now render as plain
   dates everywhere.
-
+- Bar and histogram layers now support the `linewidth` and `linetype`
+  aesthetics.
 - New `TABULATE` clause renders a query result as a table instead of a
   plot. Tables are rendered via new `html` writer. `TABULATE` supports the
   following clauses:
@@ -30,9 +31,20 @@ determines whether text boxes get drawn and additional settings `padding`,
   Data Explorer (#536).
 - The Positron extension now registers a bundled agent skill, so agents
   automatically discover how to write and run ggsql queries (#536).
+- In a Positron console, a query result can be opened in the Data Explorer
+  from an "Open in Data Explorer" link under its table, with sorting,
+  filtering, profiles, export and Convert to Code. The kernel serves this
+  through a frontend-neutral results API, reached with `call_method` on the
+  UI comm and turned on by the frontend (`--keep-results`), which keeps
+  results in an in-memory cache of its own within one byte budget
+  (`--results-max-bytes`, default 1 GB, or the `ggsql.resultsMemory`
+  setting) and never changes the session's reader or dialect (#595).
 
 ### Changed
 
+- Registering a DataFrame of more than 2,048 rows with the DuckDB reader
+  appends it with DuckDB's Arrow appender rather than one `INSERT` per
+  2,048-row chunk, about twice as fast on large frames (#617).
 - **Breaking**: `TABULATE` is now a reserved word after `VISUALISE`/`TABULATE`,
   like `VISUALISE`. Reference a column named `tabulate` there quoted
   (`'tabulate'`); the SQL part of a query is unaffected.
@@ -115,10 +127,30 @@ determines whether text boxes get drawn and additional settings `padding`,
   variant is named `Srgb` rather than `LinearRgb`.
 - The CLI now always prints query warnings (e.g. extra `VISUALISE`/`TABULATE`
   statements being ignored) to stderr, not only with `-v`.
+- The Jupyter kernel's transport moved from the `zeromq` crate to `omq-tokio`
+  (#618). Replies to clients that disconnect while a request is in flight are
+  now discarded by the ROUTER sockets instead of erroring, and on shutdown the
+  control and IOPub sockets drain with a one-second linger so the shutdown
+  reply and the final idle status reach the client. The standalone kernel now
+  requires Rust 1.93; the library keeps its existing toolchain.
 - Replaced `CLAUDE.md` files with `AGENTS.md` files.
+- A Positron console now shows a long query result that can be opened in the
+  Data Explorer as its first 10 rows, followed by a count of the rest, rather
+  than up to 100; a result of up to 20 rows is still shown whole, and one that
+  could not be kept still shows up to 100. The number is set by the
+  `ggsql.consoleRows` setting (#595).
 
 ### Fixed
 
+- A timestamp with a time zone is now written as a timestamp in UTC
+  (`2024-01-02T03:04:05Z`) wherever ggsql shows a value as text, rather than
+  as the name of its Arrow type (#595).
+- `duckdb://` URIs now apply their `key=value` query parameters as DuckDB
+  config options when opening the database, so
+  `duckdb://file.duckdb?access_mode=read_only` opens the file read-only and
+  can share it with other read-only processes. Previously the file always
+  opened read-write, and in 0.5.2 the query string became part of the file
+  path, creating an empty `file.duckdb?access_mode=read_only` database.
 - A scale whose transform has a restricted domain (e.g. `log`, `sqrt`) now
   infers its data range from in-domain values only, so non-positive data on a
   log scale no longer drags the lower limit to the transform's minimum bound
