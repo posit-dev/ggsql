@@ -34,6 +34,10 @@ determines whether text boxes get drawn and additional settings `padding`,
 
 ### Changed
 
+- **Breaking**: The `SCALE ... RENAMING` sub clause is renamed to 
+  `SCALE ... LABEL`.
+- **Breaking**: The `LABEL` clause is renamed to `TITLE`. The keyword `title`
+  is now `main` and the `subtitle` keyword is now `sub`.
 - **Breaking**: `TABULATE` is now a reserved word after `VISUALISE`/`TABULATE`,
   like `VISUALISE`. Reference a column named `tabulate` there quoted
   (`'tabulate'`); the SQL part of a query is unaffected.
