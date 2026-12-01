@@ -43,6 +43,8 @@ src/
 
 Grammar lives in [`/tree-sitter-ggsql/`](../tree-sitter-ggsql/) — when adding syntax, edit `grammar.js`, regenerate, then teach `builder.rs` about the new nodes.
 
+**Beta migration shims — remove before the post-beta release.** `check_dead_clauses()` in `source_tree.rs` and `check_dead_keywords()` in `builder.rs` turn the pre-rename spellings (`LABEL` clause, `RENAMING` subclause, TITLE keys `title`/`subtitle`) into targeted errors. Delete both functions, their call sites, and the `dead_clauses` / `build_titles` tests once the rename window closes.
+
 ### `reader/`
 
 `Reader` trait exposes `execute_sql()` for SQL → `DataFrame` and `execute()` (default method) for the full ggsql pipeline. Drivers each live in their own file:

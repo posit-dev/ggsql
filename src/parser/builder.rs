@@ -1425,7 +1425,9 @@ fn build_titles(node: &Node, source: &SourceTree) -> Result<Titles> {
         let (name_node, value_node) = extract_name_value_nodes(&title_node, "title assignment")?;
 
         // Parse title type (name)
-        let title_type = naming::unquote_ident(&source.get_text(&name_node));
+        let raw_name = source.get_text(&name_node);
+        let title_type = naming::unquote_ident(&raw_name);
+        check_dead_keywords(&raw_name, &title_type)?;
 
         // Parse title value (string or null)
         let title_value = match value_node.kind() {
@@ -1444,6 +1446,30 @@ fn build_titles(node: &Node, source: &SourceTree) -> Result<Titles> {
     }
 
     Ok(Titles { titles })
+}
+
+/// Reject pre-rename TITLE keys. `title` can only arrive quoted (bare it
+/// lexes as the TITLE keyword, caught in validate()); `subtitle` arrives
+/// bare. Quoting opts out, for a column genuinely named so.
+fn check_dead_keywords(raw_name: &str, title_type: &str) -> Result<()> {
+    if raw_name != title_type {
+        return Ok(());
+    }
+    let new_key = if title_type.eq_ignore_ascii_case("title") {
+        Some("main")
+    } else if title_type.eq_ignore_ascii_case("subtitle") {
+        Some("sub")
+    } else {
+        None
+    };
+    if let Some(new_key) = new_key {
+        return Err(GgsqlError::ParseError(format!(
+            "`{}` is now `{}` in TITLE clauses",
+            title_type.to_lowercase(),
+            new_key
+        )));
+    }
+    Ok(())
 }
 
 // ============================================================================
@@ -4013,6 +4039,32 @@ mod tests {
 
     fn make_source(query: &str) -> SourceTree<'_> {
         SourceTree::new(query).unwrap()
+    }
+
+    #[test]
+    fn test_build_titles_rejects_old_subtitle_key() {
+        let err =
+            parse_test_specs("SELECT a FROM t VISUALISE a AS x DRAW point TITLE subtitle => 's'")
+                .unwrap_err();
+        assert!(
+            err.to_string().contains("`subtitle` is now `sub`"),
+            "got: {}",
+            err
+        );
+    }
+
+    #[test]
+    fn test_build_titles_allows_quoted_old_keys() {
+        // A TABULATE column genuinely named `subtitle`, quoted to opt out
+        let specs =
+            parse_test_specs("SELECT a FROM t TABULATE a TITLE `subtitle` => 'Sub'").unwrap();
+        let Spec::Table(table) = &specs[0] else {
+            panic!("expected table");
+        };
+        assert_eq!(
+            table.titles.titles.get("subtitle"),
+            Some(&Some("Sub".to_string()))
+        );
     }
 
     #[test]
