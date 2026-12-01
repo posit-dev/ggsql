@@ -61,8 +61,18 @@ impl SqlDialect for MonetDbDialect {
         kind: crate::plot::types::CastTargetType,
     ) -> String {
         // MonetDB has no direct temporal -> double cast ("types date and
-        // double are not equal").
-        super::epoch_via_extract_seconds(self, expr, kind)
+        // double are not equal"). Cast to DOUBLE: a bare `86400000000.0`
+        // literal is a DECIMAL to MonetDB, and its exact hugeint arithmetic
+        // overflows when epoch-microsecond values are squared (stddev in
+        // Silverman's bandwidth rule).
+        let inner = super::epoch_via_extract_seconds(self, expr, kind);
+        match kind {
+            crate::plot::types::CastTargetType::Date
+            | crate::plot::types::CastTargetType::DateTime => {
+                format!("CAST({inner} AS DOUBLE)")
+            }
+            _ => inner,
+        }
     }
 
     fn sql_number_as_temporal(
@@ -105,7 +115,7 @@ mod tests {
         use crate::plot::types::CastTargetType as C;
         assert_eq!(
             MonetDbDialect.sql_temporal_as_number("\"d\"", C::Date),
-            "(EXTRACT(EPOCH FROM \"d\") / 86400)"
+            "CAST((EXTRACT(EPOCH FROM \"d\") / 86400) AS DOUBLE)"
         );
     }
 
