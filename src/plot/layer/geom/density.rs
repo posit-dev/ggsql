@@ -586,18 +586,21 @@ fn compute_density(
     dialect: &dyn SqlDialect,
     value_temporal: Option<crate::plot::types::CastTargetType>,
 ) -> String {
-    // Build bandwidth join condition (NULL-safe)
-    let bandwidth_conditions = if group_by.is_empty() {
-        "true".to_string()
+    // Build bandwidth join condition (NULL-safe). With no groups the join is
+    // unconditional, so use CROSS JOIN: T-SQL has no boolean literal for
+    // `ON true`, and a cross join is the same relation everywhere.
+    let bandwidth_join = if group_by.is_empty() {
+        "CROSS JOIN bandwidth".to_string()
     } else {
-        group_by
+        let conditions = group_by
             .iter()
             .map(|g| {
                 let q = dialect.quote_ident(g);
                 dialect.sql_null_safe_eq(&format!("data.{q}"), &format!("bandwidth.{q}"))
             })
             .collect::<Vec<String>>()
-            .join(" AND ")
+            .join(" AND ");
+        format!("INNER JOIN bandwidth ON {conditions}")
     };
 
     // NULL-safe match of grid rows to data groups. Emitted as JOIN ON rather
@@ -619,9 +622,9 @@ fn compute_density(
 
     let join_logic = format!(
         "FROM data
-        INNER JOIN bandwidth ON {bandwidth_conditions}
+        {bandwidth_join}
         {grid_join}",
-        bandwidth_conditions = bandwidth_conditions,
+        bandwidth_join = bandwidth_join,
         grid_join = grid_join
     );
 
@@ -760,7 +763,7 @@ mod tests {
             SUM(data.weight * ((EXP(-0.5 * (grid.x - data.val) * (grid.x - data.val) / (bandwidth.bw * bandwidth.bw))) * 0.3989422804014327)) / MIN(bandwidth.bw) AS "__ggsql_stat_intensity",
             SUM(data.weight) AS "__norm"
           FROM data
-          INNER JOIN bandwidth ON true
+          CROSS JOIN bandwidth
           CROSS JOIN grid
           GROUP BY grid.x
         ) AS "__ggsql_kde__""#;

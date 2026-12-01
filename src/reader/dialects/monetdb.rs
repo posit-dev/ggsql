@@ -72,8 +72,10 @@ impl SqlDialect for MonetDbDialect {
     ) -> String {
         use crate::plot::types::CastTargetType as C;
         match kind {
+            // MonetDB has no MICROSECOND interval keyword; a fractional
+            // SECOND interval carries the same duration.
             C::DateTime => format!(
-                "(TIMESTAMP '1970-01-01 00:00:00' + CAST({expr} AS BIGINT) * INTERVAL '1' MICROSECOND)"
+                "(TIMESTAMP '1970-01-01 00:00:00' + ({expr} / 1000000.0) * INTERVAL '1' SECOND)"
             ),
             _ => {
                 let ty = self.type_names().datetime.unwrap_or("TIMESTAMP");
@@ -104,6 +106,16 @@ mod tests {
         assert_eq!(
             MonetDbDialect.sql_temporal_as_number("\"d\"", C::Date),
             "(EXTRACT(EPOCH FROM \"d\") / 86400)"
+        );
+    }
+
+    #[test]
+    fn number_as_temporal_uses_second_interval() {
+        use crate::plot::types::CastTargetType as C;
+        // No MICROSECOND interval keyword on MonetDB.
+        assert_eq!(
+            MonetDbDialect.sql_number_as_temporal("x", C::DateTime),
+            "(TIMESTAMP '1970-01-01 00:00:00' + (x / 1000000.0) * INTERVAL '1' SECOND)"
         );
     }
 

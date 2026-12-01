@@ -772,11 +772,25 @@ pub fn coerce_column_to_type(
                                 Ok(None)
                             } else {
                                 let s = str_arr.value(i);
-                                ArrayElement::from_date_string(s)
+                                // Accept datetime strings too, truncating to
+                                // the date: some drivers hand temporal columns
+                                // back as strings, and a stat may have
+                                // produced datetimes on a date axis.
+                                let parsed = ArrayElement::from_date_string(s)
                                     .and_then(|e| match e {
                                         ArrayElement::Date(d) => Some(d),
                                         _ => None,
                                     })
+                                    .or_else(|| {
+                                        ArrayElement::from_datetime_string(s).and_then(|e| match e
+                                        {
+                                            ArrayElement::DateTime(dt) => {
+                                                Some((dt.div_euclid(86_400_000_000)) as i32)
+                                            }
+                                            _ => None,
+                                        })
+                                    });
+                                parsed
                                     .ok_or_else(|| {
                                         GgsqlError::ValidationError(format!(
                                             "Column '{}' row {}: Cannot coerce string '{}' to date (expected YYYY-MM-DD)",

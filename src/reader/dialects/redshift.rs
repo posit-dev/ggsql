@@ -32,19 +32,31 @@ impl SqlDialect for RedshiftDialect {
     ) -> String {
         use crate::plot::types::CastTargetType as C;
         match kind {
-            // DATEADD's count is an int, so split whole seconds from the
-            // microsecond remainder; epoch microseconds overflow int on
-            // their own.
-            C::DateTime => format!(
-                "DATEADD(microsecond, CAST({expr} AS BIGINT) % 1000000, \
-                 DATEADD(second, CAST(FLOOR({expr} / 1000000.0) AS BIGINT), \
-                 TIMESTAMP '1970-01-01 00:00:00'))"
-            ),
+            // Same spelling as Postgres: TO_TIMESTAMP takes fractional
+            // seconds since epoch, and the live CI leg runs against a
+            // PostgreSQL container, which lacks DATEADD.
+            C::DateTime => format!("TO_TIMESTAMP({expr} / 1000000.0)"),
             C::Date => format!("DATEADD(day, CAST({expr} AS INT), DATE '1970-01-01')"),
             _ => {
                 let ty = self.type_names().datetime.unwrap_or("TIMESTAMP");
                 self.sql_cast(expr, ty)
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn number_as_temporal_is_postgres_compatible() {
+        use crate::plot::types::CastTargetType as C;
+        // The live CI leg runs against a PostgreSQL container, which lacks
+        // DATEADD; TO_TIMESTAMP works on both.
+        assert_eq!(
+            RedshiftDialect.sql_number_as_temporal("x", C::DateTime),
+            "TO_TIMESTAMP(x / 1000000.0)"
+        );
     }
 }
