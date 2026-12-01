@@ -2,6 +2,8 @@
 
 ### Added
 
+- Bar and histogram layers now support the `linewidth` and `linetype`
+  aesthetics.
 - New `TABULATE` clause renders a query result as a table instead of a
   plot. Tables are rendered via new `html` writer. `TABULATE` supports the
   following clauses:
@@ -38,6 +40,9 @@ determines whether text boxes get drawn and additional settings `padding`,
   `SCALE ... LABEL`.
 - **Breaking**: The `LABEL` clause is renamed to `TITLE`. The keyword `title`
   is now `main` and the `subtitle` keyword is now `sub`.
+- Registering a DataFrame of more than 2,048 rows with the DuckDB reader
+  appends it with DuckDB's Arrow appender rather than one `INSERT` per
+  2,048-row chunk, about twice as fast on large frames (#617).
 - **Breaking**: `TABULATE` is now a reserved word after `VISUALISE`/`TABULATE`,
   like `VISUALISE`. Reference a column named `tabulate` there quoted
   (`'tabulate'`); the SQL part of a query is unaffected.
@@ -120,6 +125,12 @@ determines whether text boxes get drawn and additional settings `padding`,
   variant is named `Srgb` rather than `LinearRgb`.
 - The CLI now always prints query warnings (e.g. extra `VISUALISE`/`TABULATE`
   statements being ignored) to stderr, not only with `-v`.
+- The Jupyter kernel's transport moved from the `zeromq` crate to `omq-tokio`
+  (#618). Replies to clients that disconnect while a request is in flight are
+  now discarded by the ROUTER sockets instead of erroring, and on shutdown the
+  control and IOPub sockets drain with a one-second linger so the shutdown
+  reply and the final idle status reach the client. The standalone kernel now
+  requires Rust 1.93; the library keeps its existing toolchain.
 - Replaced `CLAUDE.md` files with `AGENTS.md` files.
 - A Positron console now shows a long query result that can be opened in the
   Data Explorer as its first 10 rows, followed by a count of the rest, rather
