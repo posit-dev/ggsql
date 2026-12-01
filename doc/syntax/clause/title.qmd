@@ -1,5 +1,7 @@
 ---
 title: "Define different titles with `TITLE`"
+aliases:
+  - /syntax/clause/label.html
 ---
 
 ::: {.callout-note}

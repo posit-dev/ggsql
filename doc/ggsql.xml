@@ -247,8 +247,8 @@
       <item>clip</item>
     </list>
 
-    <!-- Label Properties -->
-    <list name="label_properties">
+    <!-- Title Properties -->
+    <list name="title_properties">
       <item>main</item>
       <item>sub</item>
       <item>caption</item>
@@ -536,11 +536,12 @@
         <!-- Scale properties -->
         <keyword attribute="Attribute" context="#stay" String="scale_properties"/>
 
+        <!-- Sub-keywords. Above aesthetics: LABEL is both, and in this
+             position the keyword reading wins, as in the VS Code grammar. -->
+        <keyword attribute="Keyword" context="#stay" String="viz_subkeywords"/>
+
         <!-- Aesthetics (for scale aesthetic name) -->
         <keyword attribute="Attribute" context="#stay" String="aesthetics"/>
-
-        <!-- Sub-keywords -->
-        <keyword attribute="Keyword" context="#stay" String="viz_subkeywords"/>
 
         <StringDetect attribute="Operator" context="#stay" String="=&gt;"/>
         <AnyChar attribute="Operator" context="#stay" String="=!&lt;&gt;+-*/%"/>
@@ -663,8 +664,8 @@
         <WordDetect attribute="Keyword" context="Normal" String="WHERE" insensitive="true"/>
         <WordDetect attribute="Keyword" context="Normal" String="WITH" insensitive="true"/>
 
-        <!-- Label properties -->
-        <keyword attribute="Attribute" context="#stay" String="label_properties"/>
+        <!-- Title properties -->
+        <keyword attribute="Attribute" context="#stay" String="title_properties"/>
 
         <!-- Aesthetics (for legend labels) -->
         <keyword attribute="Attribute" context="#stay" String="aesthetics"/>

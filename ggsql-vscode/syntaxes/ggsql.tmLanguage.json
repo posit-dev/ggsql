@@ -383,10 +383,6 @@
           "name": "keyword.operator.wildcard.ggsql",
           "match": "\\*"
         },
-        {
-          "name": "keyword.other.ggsql",
-          "match": "\\b(?i:LABEL)\\b"
-        },
         { "include": "#common-clause-patterns" }
       ]
     },
