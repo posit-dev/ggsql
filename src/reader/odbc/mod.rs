@@ -216,6 +216,12 @@ impl OdbcReader {
         Ok(())
     }
 
+    /// Run `attempt`; if the credential the hook supplied has expired,
+    /// reconnect and run it once more.
+    fn with_credential_retry<T>(&self, attempt: impl Fn() -> Result<T>) -> Result<T> {
+        retry_after_expired_credential(self.entry, attempt, || self.reconnect())
+    }
+
     fn execute_sql_once(&self, sql: &str) -> Result<DataFrame> {
         let cursor = self.connection.borrow().execute(sql)?;
 
@@ -232,11 +238,7 @@ impl OdbcReader {
 
 impl Reader for OdbcReader {
     fn execute_sql(&self, sql: &str) -> Result<DataFrame> {
-        retry_after_expired_credential(
-            self.entry,
-            || self.execute_sql_once(sql),
-            || self.reconnect(),
-        )
+        self.with_credential_retry(|| self.execute_sql_once(sql))
     }
 
     fn register(&self, name: &str, df: DataFrame, replace: bool) -> Result<()> {
@@ -363,35 +365,39 @@ impl Reader for OdbcReader {
     }
 
     fn list_catalogs(&self) -> Result<Vec<String>> {
-        // ODBC spec: CatalogName="%", SchemaName="", TableName=""
-        let stmt = wrapper::sql_tables(
-            &self.connection.borrow(),
-            Some("%"),
-            Some(""),
-            Some(""),
-            None,
-        )?;
-        let df = cursor_to_dataframe(stmt, self.batch_size, self.numeric_as_double)?;
-        let mut catalogs = extract_string_column_ci(&df, "TABLE_CAT")?;
-        catalogs.sort();
-        catalogs.dedup();
-        Ok(catalogs)
+        self.with_credential_retry(|| {
+            // ODBC spec: CatalogName="%", SchemaName="", TableName=""
+            let stmt = wrapper::sql_tables(
+                &self.connection.borrow(),
+                Some("%"),
+                Some(""),
+                Some(""),
+                None,
+            )?;
+            let df = cursor_to_dataframe(stmt, self.batch_size, self.numeric_as_double)?;
+            let mut catalogs = extract_string_column_ci(&df, "TABLE_CAT")?;
+            catalogs.sort();
+            catalogs.dedup();
+            Ok(catalogs)
+        })
     }
 
     fn list_schemas(&self, _catalog: &str) -> Result<Vec<String>> {
-        // ODBC spec: CatalogName="", SchemaName="%", TableName=""
-        let stmt = wrapper::sql_tables(
-            &self.connection.borrow(),
-            Some(""),
-            Some("%"),
-            Some(""),
-            None,
-        )?;
-        let df = cursor_to_dataframe(stmt, self.batch_size, self.numeric_as_double)?;
-        let mut schemas = extract_string_column_ci(&df, "TABLE_SCHEM")?;
-        schemas.sort();
-        schemas.dedup();
-        Ok(schemas)
+        self.with_credential_retry(|| {
+            // ODBC spec: CatalogName="", SchemaName="%", TableName=""
+            let stmt = wrapper::sql_tables(
+                &self.connection.borrow(),
+                Some(""),
+                Some("%"),
+                Some(""),
+                None,
+            )?;
+            let df = cursor_to_dataframe(stmt, self.batch_size, self.numeric_as_double)?;
+            let mut schemas = extract_string_column_ci(&df, "TABLE_SCHEM")?;
+            schemas.sort();
+            schemas.dedup();
+            Ok(schemas)
+        })
     }
 
     fn list_tables(&self, catalog: &str, schema: &str) -> Result<Vec<super::TableInfo>> {
@@ -405,15 +411,17 @@ impl Reader for OdbcReader {
         } else {
             Some(schema)
         };
-        let stmt = wrapper::sql_tables(
-            &self.connection.borrow(),
-            cat,
-            sch,
-            Some("%"),
-            Some("TABLE,VIEW"),
-        )?;
-        let df = cursor_to_dataframe(stmt, self.batch_size, self.numeric_as_double)?;
-        extract_table_infos_ci(&df)
+        self.with_credential_retry(|| {
+            let stmt = wrapper::sql_tables(
+                &self.connection.borrow(),
+                cat,
+                sch,
+                Some("%"),
+                Some("TABLE,VIEW"),
+            )?;
+            let df = cursor_to_dataframe(stmt, self.batch_size, self.numeric_as_double)?;
+            extract_table_infos_ci(&df)
+        })
     }
 
     fn list_columns(
@@ -432,9 +440,12 @@ impl Reader for OdbcReader {
         } else {
             Some(schema)
         };
-        let stmt = wrapper::sql_columns(&self.connection.borrow(), cat, sch, Some(table), None)?;
-        let df = cursor_to_dataframe(stmt, self.batch_size, self.numeric_as_double)?;
-        extract_column_infos_ci(&df)
+        self.with_credential_retry(|| {
+            let stmt =
+                wrapper::sql_columns(&self.connection.borrow(), cat, sch, Some(table), None)?;
+            let df = cursor_to_dataframe(stmt, self.batch_size, self.numeric_as_double)?;
+            extract_column_infos_ci(&df)
+        })
     }
 }
 

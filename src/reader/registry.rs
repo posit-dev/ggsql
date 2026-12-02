@@ -182,8 +182,8 @@ pub struct DatabaseEntry {
     pub odbc_credential_provider: Option<fn(&mut String)>,
     /// Case-insensitive substrings of driver error text that mean the
     /// credential the hook supplied has expired. The ODBC reader reconnects,
-    /// re-running the hook, and retries the statement once when an error
-    /// contains one of these. Databricks: Workbench OAuth tokens last about
+    /// re-running the hook, and retries the statement or catalog call once
+    /// when an error contains one of these. Databricks: Workbench OAuth tokens last about
     /// an hour and the Simba Spark driver does not refresh them.
     pub odbc_expired_credential_errors: &'static [&'static str],
     /// In-process reader to prefer when its cargo feature is compiled in
