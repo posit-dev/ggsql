@@ -1373,6 +1373,12 @@ impl RegisteredTables {
         self.0.borrow_mut().remove(name);
     }
 
+    /// Forget every name, for a reader whose connection was replaced and
+    /// took its temp tables with it.
+    pub(crate) fn clear(&self) {
+        self.0.borrow_mut().clear();
+    }
+
     pub(crate) fn is_registered(&self, name: &str) -> bool {
         self.0.borrow().contains(name)
     }
@@ -1549,6 +1555,17 @@ mod helper_tests {
         assert_eq!(t.names(), vec!["a".to_string()]);
         t.note_unregistered("a");
         assert!(!t.is_registered("a"));
+    }
+
+    #[test]
+    fn registered_tables_clear_forgets_every_name() {
+        let t = RegisteredTables::new();
+        t.note_registered("a");
+        t.note_registered("b");
+        t.clear();
+        assert!(!t.is_registered("a"));
+        assert!(!t.is_registered("b"));
+        assert!(t.names().is_empty());
     }
 }
 

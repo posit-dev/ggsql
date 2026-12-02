@@ -209,10 +209,12 @@ impl OdbcReader {
     }
 
     /// Replace the connection with a new one, re-running the credential
-    /// hook. Temp tables registered on the old connection are gone.
+    /// hook. Temp tables registered on the old connection are gone, so the
+    /// reader forgets their names.
     fn reconnect(&self) -> Result<()> {
         let (connection, _) = Self::connect(&self.unresolved_conn_str)?;
         *self.connection.borrow_mut() = connection;
+        self.registered_tables.clear();
         Ok(())
     }
 
