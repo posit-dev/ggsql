@@ -35,6 +35,10 @@ determines whether text boxes get drawn and additional settings `padding`,
   credentials, as Snowflake ones already did: when a connection string names
   the Workbench workspace in `Host=` and has no credentials of its own, the
   Workbench OAuth token is added.
+  These tokens last about an hour; when a statement fails because its token
+  has expired, ggsql reconnects with the current Workbench token and runs the
+  statement once more. Tables registered before the reconnect are gone after
+  it.
 
 ### Changed
 

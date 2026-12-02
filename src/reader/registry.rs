@@ -180,6 +180,12 @@ pub struct DatabaseEntry {
     /// OAuth token). Dispatched on the `Driver=` value, so
     /// it fires before the DBMS name is known.
     pub odbc_credential_provider: Option<fn(&mut String)>,
+    /// Case-insensitive substrings of driver error text that mean the
+    /// credential the hook supplied has expired. The ODBC reader reconnects,
+    /// re-running the hook, and retries the statement once when an error
+    /// contains one of these. Databricks: Workbench OAuth tokens last about
+    /// an hour and the Simba Spark driver does not refresh them.
+    pub odbc_expired_credential_errors: &'static [&'static str],
     /// In-process reader to prefer when its cargo feature is compiled in
     /// (duckdb, sqlite). `None` for backends reached only through external
     /// ADBC/ODBC drivers.
@@ -211,6 +217,7 @@ macro_rules! entry {
             odbc_row_array_size: None,
             odbc_numeric_as_double: false,
             odbc_credential_provider: None,
+            odbc_expired_credential_errors: &[],
             native_reader: None,
         }
     };
@@ -332,6 +339,7 @@ pub static REGISTRY: &[DatabaseEntry] = &[
     ),
     DatabaseEntry {
         odbc_credential_provider: DATABRICKS_CREDENTIAL_PROVIDER,
+        odbc_expired_credential_errors: &["access token expired", "invalid_token"],
         ..entry!(
             "databricks",
             &["spark"],
