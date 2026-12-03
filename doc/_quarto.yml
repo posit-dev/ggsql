@@ -64,6 +64,8 @@ website:
             href: syntax/clause/format.qmd
           - text: "`FACET`"
             href: syntax/clause/facet-tabulate.qmd
+          - text: "`SUMMARISE`"
+            href: syntax/clause/summarise.qmd
       - text: Gallery
         href: gallery/index.qmd
       - href: faq.qmd
@@ -131,6 +133,8 @@ website:
               href: syntax/clause/format.qmd
             - text: "`FACET`"
               href: syntax/clause/facet-tabulate.qmd
+            - text: "`SUMMARISE`"
+              href: syntax/clause/summarise.qmd
         - section: Layers
           contents:
             - section: Types
