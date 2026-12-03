@@ -142,6 +142,9 @@ determines whether text boxes get drawn and additional settings `padding`,
 
 ### Fixed
 
+- Density and violin layers now return their rows ordered along the value
+  axis. Grouped densities previously came back unordered, which renderers
+  that draw in row order turned into zigzagging fills.
 - A timestamp with a time zone is now written as a timestamp in UTC
   (`2024-01-02T03:04:05Z`) wherever ggsql shows a value as text, rather than
   as the name of its Arrow type (#595).

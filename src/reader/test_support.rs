@@ -32,7 +32,7 @@ impl CacheBackend for super::SqliteReader {
     }
 }
 use arrow::array::RecordBatch;
-use arrow::datatypes::{DataType, Field, Schema};
+use arrow::datatypes::{DataType, Field, Schema, TimeUnit};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -243,6 +243,7 @@ impl StubReader {
                     let ty = self
                         .registered_type(&name)
                         .or_else(|| self.type_from_expr(item))
+                        .or_else(|| self.type_from_alias_definition(sql, &name))
                         .unwrap_or(DataType::Float64);
                     push(name, ty, &mut cols);
                 }
@@ -324,7 +325,29 @@ impl StubReader {
                 }
             }
         }
-        best
+        if best.is_some() {
+            return best;
+        }
+
+        // Expressions that convert epoch numbers back to temporal values
+        // mention no registered column, but carry a temporal marker in
+        // their SQL (`CAST(x AS TIMESTAMP)`, `MAKE_TIMESTAMP(x)`,
+        // `TIMESTAMP_MICROS(x)`, `fromUnixTimestamp64Micro(x)`, …).
+        // Recognise the marker so the fabricated type matches what a live
+        // backend would return. Underscores are stripped so markers inside
+        // function names still match.
+        let compact: String = expr
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric())
+            .map(|c| c.to_ascii_uppercase())
+            .collect();
+        if compact.contains("TIMESTAMP") || compact.contains("DATETIME") {
+            return Some(DataType::Timestamp(TimeUnit::Microsecond, None));
+        }
+        if compact.contains("DATE") {
+            return Some(DataType::Date32);
+        }
+        None
     }
 
     /// Track temp-table lineage for non-row-returning statements:
@@ -371,17 +394,72 @@ impl StubReader {
     /// expression wraps a registered column (`"category" AS
     /// "__ggsql_aes_pos1__"`, `toDate32("day") AS ...`).
     fn type_from_alias_definition(&self, sql: &str, name: &str) -> Option<DataType> {
+        self.type_from_alias_definition_at(sql, name, 0)
+    }
+
+    fn type_from_alias_definition_at(
+        &self,
+        sql: &str,
+        name: &str,
+        depth: usize,
+    ) -> Option<DataType> {
         let quoted = format!("\"{name}\"");
         let mut search_from = 0;
         while let Some(rel) = sql[search_from..].find(&quoted) {
             let pos = search_from + rel;
             let before = sql[..pos].trim_end();
             if before.len() >= 2 && before[before.len() - 2..].eq_ignore_ascii_case("as") {
-                let expr_start = before[..before.len() - 2]
-                    .rfind(['(', ','])
-                    .map(|i| i + 1)
-                    .unwrap_or(0);
-                let expr = &before[expr_start..before.len() - 2];
+                // Walk back over balanced parentheses to the enclosing
+                // top-level '(' or ',' so a nested call like
+                // `MAKE_TIMESTAMP(CAST(x AS BIGINT))` is taken whole
+                // rather than from its innermost argument.
+                let seg = &before[..before.len() - 2];
+                let bytes = seg.as_bytes();
+                let mut depth_parens = 0i32;
+                let mut start = 0;
+                let mut i = bytes.len();
+                while i > 0 {
+                    i -= 1;
+                    match bytes[i] {
+                        b')' => depth_parens += 1,
+                        b'(' => {
+                            if depth_parens == 0 {
+                                start = i + 1;
+                                break;
+                            }
+                            depth_parens -= 1;
+                        }
+                        b',' if depth_parens == 0 => {
+                            start = i + 1;
+                            break;
+                        }
+                        _ => {}
+                    }
+                }
+                // The walk stops at the subquery's '(' but keeps the
+                // SELECT keyword; drop it (and DISTINCT) if present.
+                let mut expr = seg[start..].trim();
+                for kw in ["SELECT ", "select ", "DISTINCT ", "distinct "] {
+                    if let Some(rest) = expr.strip_prefix(kw) {
+                        expr = rest.trim_start();
+                    }
+                }
+                // An alias defined as another internal identifier
+                // (`"__ggsql_stat_pos1" AS "__ggsql_aes_pos1__"`) inherits
+                // that column's fabricated type; resolve it through one
+                // hop at a time, bounded against alias cycles.
+                if depth < 4 {
+                    if let Some(inner) = expr
+                        .strip_prefix('"')
+                        .and_then(|e| e.strip_suffix('"'))
+                        .filter(|inner| inner.starts_with("__ggsql_") && *inner != name)
+                    {
+                        if let Some(ty) = self.type_from_alias_definition_at(sql, inner, depth + 1)
+                        {
+                            return Some(ty);
+                        }
+                    }
+                }
                 if let Some(ty) = self.type_from_expr(expr) {
                     return Some(ty);
                 }
@@ -802,5 +880,21 @@ mod tests {
         assert_eq!(schema.fields().len(), 2);
         assert_eq!(schema.field(0).name(), "one");
         assert_eq!(schema.field(1).name(), "n");
+    }
+
+    #[test]
+    fn stub_types_temporal_stat_columns_via_alias_chain() {
+        let (stub, _log) = StubReader::new(&crate::reader::AnsiDialect);
+        let df = stub
+            .execute_sql(
+                "SELECT \"__ggsql_stat_pos1\" AS \"__ggsql_aes_pos1__\" FROM (\
+                    SELECT MAKE_TIMESTAMP(CAST(grid.x AS BIGINT)) AS \"__ggsql_stat_pos1\" FROM grid\
+                ) AS \"__ggsql_kde__\"",
+            )
+            .unwrap();
+        assert_eq!(
+            df.schema().field(0).data_type(),
+            &DataType::Timestamp(TimeUnit::Microsecond, None)
+        );
     }
 }

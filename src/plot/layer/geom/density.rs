@@ -231,13 +231,18 @@ pub(crate) fn stat_density(
         consumed.push("weight".to_string());
     }
 
-    Ok(StatResult::Transformed {
+    let result = StatResult::Transformed {
         query: density_query,
         stat_columns: stats,
         dummy_columns: vec![],
         consumed_aesthetics: consumed,
         layer_order: vec![],
-    })
+    };
+    // The density rows must come back sorted along the value axis or
+    // renderers that draw in row order zigzag across the grid. Grouped
+    // densities stay correct under a global sort: grid x values are unique
+    // within a group, so each group's subsequence ends up x-ordered.
+    Ok(result.with_order(query, value_aesthetic, dialect))
 }
 
 fn density_sql_bandwidth(
@@ -1395,6 +1400,55 @@ mod tests {
         } else {
             panic!("Expected Transformed result");
         }
+    }
+
+    #[test]
+    fn stat_density_orders_along_value_axis() {
+        use crate::plot::AestheticValue;
+
+        let query = "SELECT x FROM (VALUES (1.0), (2.0), (3.0)) AS t(x)";
+        let groups: Vec<String> = vec![];
+        let parameters = crate::params! { "kernel" => "gaussian" };
+        let mut mapping = crate::Mappings::new();
+        mapping.aesthetics.insert(
+            "pos1".to_string(),
+            AestheticValue::Column {
+                name: "x".to_string(),
+                original_name: None,
+                is_dummy: false,
+            },
+        );
+        let ctx = crate::plot::aesthetic::AestheticContext::from_static(&["x"], &[]);
+        let schema = vec![crate::plot::types::ColumnInfo {
+            name: "x".to_string(),
+            dtype: arrow::datatypes::DataType::Float64,
+            is_discrete: false,
+            min: None,
+            max: None,
+        }];
+        let result = stat_density(
+            query,
+            &mapping,
+            "pos1",
+            None,
+            &groups,
+            &parameters,
+            &AnsiDialect,
+            &ctx,
+            &schema,
+        )
+        .expect("stat_density should succeed");
+
+        // Renderers that draw in row order need the density rows sorted
+        // along the value axis; the pipeline applies the ordering on the
+        // final query.
+        let StatResult::Transformed { layer_order, .. } = result else {
+            panic!("Expected Transformed result");
+        };
+        assert_eq!(
+            layer_order,
+            vec![AnsiDialect.quote_ident(&naming::aesthetic_column("pos1"))]
+        );
     }
 
     // =========================================================================
