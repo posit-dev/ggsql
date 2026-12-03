@@ -462,14 +462,13 @@ pub fn display_decimals(column: &ArrayRef) -> usize {
 }
 
 /// Fewest decimal places that represent `v` within float noise: the
-/// smallest `d >= from` whose rounded value is within
-/// `f64::EPSILON.sqrt()` (relative) of `v`. Caps at 15. Non-finite values
-/// contribute nothing.
+/// smallest `d >= from` whose rounded value is within a few ULP of `v`.
+/// Caps at 15. Non-finite values contribute nothing.
 fn minimal_decimals(v: f64, from: usize) -> usize {
     if !v.is_finite() {
         return from;
     }
-    let tol = f64::EPSILON.sqrt() * v.abs().max(1.0);
+    let tol = 4.0 * f64::EPSILON * v.abs();
     // Past 15 decimals an f64 carries no real information
     (from..=15)
         .find(|&d| {
@@ -506,7 +505,14 @@ mod tests {
     #[test]
     fn display_decimals_trims_binary_float_noise() {
         assert_eq!(display_decimals(&floats(&[0.1 + 0.2, 1.5])), 1);
-        assert_eq!(display_decimals(&floats(&[std::f64::consts::PI])), 7);
+        // An irrational value rounds at no decimal count: full precision.
+        assert_eq!(display_decimals(&floats(&[std::f64::consts::PI])), 15);
+    }
+
+    #[test]
+    fn display_decimals_keeps_real_low_order_digits() {
+        assert_eq!(display_decimals(&floats(&[1234567.01])), 2);
+        assert_eq!(display_decimals(&floats(&[1e-8])), 8);
     }
 
     #[test]

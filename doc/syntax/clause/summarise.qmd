@@ -112,7 +112,7 @@ It currently takes the following parameters:
 Can be `'top'` to place the summary rows at the top of each group or table, or `'bottom'` (default) to place the summary rows after the body rows.
 * `rowlabel`: A string for the label of the summary row. The default `null` falls back to printing the operation, where string expression operations are displayed without formatting details.
 * `missing`: A string option for how to treat `null` values in the table. 
-The default `'propagate'` will list any non-counting operation as `null`, and counting operations include null-rows. 
+The default `'propagate'` will list any non-counting operation as `null`, while the tallies `count` and `n_missing` include null-rows — note that `n_distinct` is not a tally and comes out `null` when the column contains any.
 Can be set to `'drop'` to explicitly ignore `null` values in aggregates and ignore these rows in counting operations.
 * `blank`: A string displayed in cells of the summary row whose column are not summarised.
 The default is an em dash (`'—'`); set it to `''` for empty cells.

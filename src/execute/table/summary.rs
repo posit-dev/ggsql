@@ -358,7 +358,8 @@ fn render_template(
                 let Some(value) = eval_stat_expr(expr, slice, drop_nulls, &mut cache)? else {
                     return Ok(None);
                 };
-                text.push_str(&template.format(&value, None).unwrap_or_default())
+                // format() returns None only for Value::Null, excluded above
+                text.push_str(&template.format(&value, None).expect("value is non-null"))
             }
         }
     }
