@@ -1,6 +1,6 @@
 //! `SUMMARISE` execution: `setup_summaries` validates the clauses against the
-//! data and prepares the frame for summary rows, `compute_summaries` runs
-//! the aggregate operations on it.
+//! data, resolves their settings and prepares the frame for summary rows,
+//! `compute_summaries` runs the aggregate operations on it.
 //!
 //! Most of `SUMMARY_OPERATIONS` are folds over a column's numeric values.
 //! The tallies `count`, `n_distinct` and `n_missing` are type-free, and
@@ -28,27 +28,31 @@ use crate::table::{
 };
 use crate::{ColumnSection, DataFrame, GgsqlError, Result};
 
-/// Validate `summaries` against the data and prepare the frame for summary
-/// rows. Every summarised column must exist. Summary row labels need a stub
+/// Validate `summaries` against the data, resolve each clause's settings and
+/// prepare the frame for summary rows; returns the resolved clauses.
+/// Every summarised column must exist. Summary row labels need a stub
 /// column to live in, so a table with summaries but no `STUB` column gets a
 /// synthetic, empty one ([`naming::SUMMARY_LABEL_COLUMN`]).
 pub(super) fn setup_summaries(
     df: &mut DataFrame,
     formats: &HashMap<String, Format>,
     summaries: &[Summary],
-) -> Result<()> {
+) -> Result<Vec<Summary>> {
     if summaries.is_empty() {
-        return Ok(());
+        return Ok(Vec::new());
     }
+    let mut resolved = Vec::with_capacity(summaries.len());
+    let column_names = df.get_column_names();
     for summary in summaries {
-        for column in &summary.columns {
-            if df.column(column).is_err() {
-                return Err(GgsqlError::ValidationError(format!(
-                    "SUMMARISE {}: no column '{column}' in the query result",
-                    summary.operation
-                )));
-            }
-        }
+        summary
+            .validate_columns(&column_names)
+            .map_err(GgsqlError::ValidationError)?;
+        resolved.push(Summary {
+            settings: summary
+                .resolve_settings()
+                .map_err(GgsqlError::ValidationError)?,
+            ..summary.clone()
+        });
     }
     if !formats
         .values()
@@ -59,7 +63,7 @@ pub(super) fn setup_summaries(
             Arc::new(StringArray::from(vec![""; df.height()])),
         )?;
     }
-    Ok(())
+    Ok(resolved)
 }
 
 /// One `SUMMARISE` row, ready for weaving into the table's grid: placement,
@@ -189,6 +193,7 @@ pub(super) type SummaryChunk = (Option<Vec<usize>>, Vec<SummaryRow>);
 /// Compute every `SUMMARISE` clause against the (unformatted) data: one
 /// chunk per group, in display order (`setup_rows` leaves rows
 /// group-contiguous), then one `None`-keyed `GRAND` chunk over all rows.
+/// The clauses arrive with settings resolved by [`setup_summaries`].
 /// An empty table errors: there is nothing to summarise. Chunks with no
 /// matching clauses are omitted. Placement within a chunk is the weavers'
 /// concern; they read each row's `top`.
@@ -266,7 +271,7 @@ pub(super) fn compute_summaries(
             .settings
             .get("blank")
             .and_then(ParameterValue::as_str)
-            .unwrap_or("—");
+            .expect("setup_summaries resolves every clause's settings");
         let targets = match summary.scope {
             SummaryScope::Group => 0..chunks.len() - 1,
             SummaryScope::Grand => chunks.len() - 1..chunks.len(),
@@ -308,6 +313,8 @@ fn summary_frame(
         .columns
         .iter()
         .map(|column| {
+            // setup_summaries' validate_columns guarantees presence; this
+            // guards direct callers.
             let array = df.column(column).map_err(|_| {
                 GgsqlError::ValidationError(format!(
                     "SUMMARISE {}: no column '{column}' in the query result",
@@ -1081,11 +1088,19 @@ mod tests {
     }
 
     fn summary(operation: &str, scope: SummaryScope, columns: &[&str]) -> Summary {
-        Summary {
+        resolved(Summary {
             operation: SummaryOperation::Stat(operation.to_string()),
             scope,
             columns: columns.iter().map(|c| c.to_string()).collect(),
             settings: Parameters::new(),
+        })
+    }
+
+    /// `compute_summaries` expects clauses with resolved settings.
+    fn resolved(summary: Summary) -> Summary {
+        Summary {
+            settings: summary.resolve_settings().unwrap(),
+            ..summary
         }
     }
 
@@ -1164,10 +1179,10 @@ mod tests {
         }
         .unwrap();
         let rows = body_rows(&[&[0], &[1]]);
-        let above = Summary {
+        let above = resolved(Summary {
             settings: crate::params! { "place" => "top" },
             ..summary("mean", SummaryScope::Group, &["x"])
-        };
+        });
         let below = summary("median", SummaryScope::Group, &["x"]);
 
         let computed = compute_summaries(&df, &rows, &[below, above], &HashMap::new()).unwrap();
@@ -1200,10 +1215,10 @@ mod tests {
         }
         .unwrap();
         let rows = body_rows(&[&[]]);
-        let labelled = Summary {
+        let labelled = resolved(Summary {
             settings: crate::params! { "rowlabel" => "Average" },
             ..summary("mean", SummaryScope::Grand, &["x"])
-        };
+        });
 
         let computed = compute_summaries(&df, &rows, &[labelled], &HashMap::new()).unwrap();
 
@@ -1239,10 +1254,10 @@ mod tests {
         .unwrap();
         let rows = body_rows(&[&[], &[], &[]]);
 
-        let drop = Summary {
+        let drop = resolved(Summary {
             settings: crate::params! { "missing" => "drop" },
             ..summary("mean", SummaryScope::Grand, &["x"])
-        };
+        });
 
         let computed = compute_summaries(
             &df,

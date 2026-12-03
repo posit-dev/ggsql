@@ -550,9 +550,9 @@ mod tests {
             .resolve_spanners(&labels, Some(&column_names))
             .map_err(GgsqlError::ValidationError)?;
         let formats = setup_formats(&df, &table.formats, &spans)?;
-        setup_summaries(&mut df, &formats, &table.summaries)?;
+        let summaries = setup_summaries(&mut df, &formats, &table.summaries)?;
         let columns = setup_columns(&df, &spans, &labels, &formats, facet);
-        let computed = compute_summaries(&df, &rows, &table.summaries, &formats)?;
+        let computed = compute_summaries(&df, &rows, &summaries, &formats)?;
         let df = apply_formatting(&df, &formats)?;
         build_cells(&df, columns, rows, &spans, &titles, facet, &computed)
     }

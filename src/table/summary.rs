@@ -430,8 +430,7 @@ pub const SUMMARY_OPERATIONS: &[&str] = &[
 const SUMMARY_PARAMS: &[ParamDefinition] = &[
     ParamDefinition {
         name: "place",
-        // No default: an unset place resolves at execution time.
-        default: DefaultParamValue::Null,
+        default: DefaultParamValue::String("bottom"),
         constraint: ParamConstraint::string_option(&["top", "bottom"]),
     },
     ParamDefinition {
@@ -461,6 +460,21 @@ impl Summary {
     /// definition's default.
     pub fn resolve_settings(&self) -> Result<Parameters, String> {
         crate::params::resolve_parameters(&self.settings, SUMMARY_PARAMS, "SUMMARISE setting")
+    }
+
+    /// Check this clause's columns against the real query result's column
+    /// names.
+    pub fn validate_columns(&self, column_names: &[String]) -> Result<(), String> {
+        for column in &self.columns {
+            if !column_names.contains(column) {
+                return Err(format!(
+                    "SUMMARISE {}: no column '{column}' in the query result",
+                    self.operation
+                ));
+            }
+        }
+
+        Ok(())
     }
 }
 

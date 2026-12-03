@@ -78,7 +78,7 @@ pub fn resolve_table_with_reader(query: &str, reader: &dyn Reader) -> Result<Res
     // (RENAMING) read from. Resolved after spans so a FORMAT column entry
     // can name a SPAN id in place of the columns it covers.
     let formats = setup_formats(&df, &table.formats, &spans)?;
-    setup_summaries(&mut df, &formats, &table.summaries)?;
+    let summaries = setup_summaries(&mut df, &formats, &table.summaries)?;
     let columns = setup_columns(&df, &spans, &labels, &formats, facet.as_ref());
     // A `place => 'left'` facet keeps its columns as group stubs, so check
     // for body columns rather than emptiness.
@@ -88,7 +88,7 @@ pub fn resolve_table_with_reader(query: &str, reader: &dyn Reader) -> Result<Res
         ));
     }
     // Summaries compute on the raw values, before FORMAT stringifies them.
-    let computed = compute_summaries(&df, &rows, &table.summaries, &formats)?;
+    let computed = compute_summaries(&df, &rows, &summaries, &formats)?;
     let df = apply_formatting(&df, &formats)?;
     // A separated facet collapses to one variable once its labels are
     // formatted; everything downstream sees a single-level facet.
