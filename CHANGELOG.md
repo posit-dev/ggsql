@@ -36,6 +36,10 @@ determines whether text boxes get drawn and additional settings `padding`,
 
 ### Changed
 
+- **Breaking**: The `SCALE ... RENAMING` sub clause is renamed to 
+  `SCALE ... LABEL`.
+- **Breaking**: The `LABEL` clause is renamed to `TITLE`. The keyword `title`
+  is now `main` and the `subtitle` keyword is now `sub`.
 - Registering a DataFrame of more than 2,048 rows with the DuckDB reader
   appends it with DuckDB's Arrow appender rather than one `INSERT` per
   2,048-row chunk, about twice as fast on large frames (#617).
