@@ -474,6 +474,17 @@ impl Summary {
         crate::params::resolve_parameters(&self.settings, SUMMARY_PARAMS, "SUMMARISE setting")
     }
 
+    /// Check this summary's columns against `off_limits`, columns claimed
+    /// by another feature — `context` names that feature in the error
+    /// (e.g. `"stub"`, `"facet"`).
+    pub fn validate_boundary(&self, off_limits: &[String], context: &str) -> Result<(), String> {
+        if let Some(name) = self.columns.iter().find(|name| off_limits.contains(name)) {
+            return Err(format!("cannot summarise {context} column '{name}'"));
+        }
+
+        Ok(())
+    }
+
     /// Check this clause's columns against the real query result's column
     /// names.
     pub fn validate_columns(&self, column_names: &[String]) -> Result<(), String> {

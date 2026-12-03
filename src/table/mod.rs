@@ -161,7 +161,8 @@ impl Table {
     }
 
     /// Reject columns claimed by two table features at once: a SPAN over a
-    /// STUB or FACET column, or a FORMAT STUB over a FACET column. Takes
+    /// STUB or FACET column, a FORMAT STUB over a FACET column, or a
+    /// SUMMARISE of a STUB or FACET column. Takes
     /// already-`resolve_spanner_ids`-resolved spans, so every check compares
     /// real column names, never a SPAN id. Needs no DataFrame, so this runs
     /// from both `validate()` and real execution (`setup_spanners`).
@@ -183,6 +184,11 @@ impl Table {
             span.validate_boundary(&stub_columns, "stub")
                 .map_err(|e| format!("SPAN {}: {}", idx + 1, e))?;
         }
+        for (idx, summary) in self.summaries.iter().enumerate() {
+            summary
+                .validate_boundary(&stub_columns, "stub")
+                .map_err(|e| format!("SUMMARISE {}: {}", idx + 1, e))?;
+        }
 
         let Some(facet) = &self.facet else {
             return Ok(());
@@ -194,6 +200,11 @@ impl Table {
         }
         if let Some(name) = facet_variables.iter().find(|v| stub_columns.contains(v)) {
             return Err(format!("FORMAT STUB cannot target FACET group '{name}'"));
+        }
+        for (idx, summary) in self.summaries.iter().enumerate() {
+            summary
+                .validate_boundary(&facet_variables, "facet")
+                .map_err(|e| format!("SUMMARISE {}: {}", idx + 1, e))?;
         }
 
         Ok(())
@@ -543,6 +554,47 @@ mod tests {
         let resolved = table.resolve_spanner_ids().unwrap();
         let error = table.validate_boundaries(&resolved).unwrap_err();
         assert!(error.contains("cannot include stub column"));
+    }
+
+    #[test]
+    fn validate_boundaries_rejects_a_summary_of_a_stub_column() {
+        let table = Table {
+            formats: vec![Format {
+                columns: vec!["a".to_string()],
+                wildcard: false,
+                target: Some(ColumnSection::Stub),
+                ..format_with_settings(Parameters::new())
+            }],
+            summaries: vec![Summary {
+                operation: SummaryOperation::Stat("mean".to_string()),
+                columns: vec!["a".to_string()],
+                scope: SummaryScope::Grand,
+                settings: Parameters::new(),
+            }],
+            ..Table::new()
+        };
+
+        let resolved = table.resolve_spanner_ids().unwrap();
+        let error = table.validate_boundaries(&resolved).unwrap_err();
+        assert!(error.contains("SUMMARISE 1: cannot summarise stub column 'a'"));
+    }
+
+    #[test]
+    fn validate_boundaries_rejects_a_summary_of_a_facet_column() {
+        let table = Table {
+            facet: Some(table_facet(&["a"])),
+            summaries: vec![Summary {
+                operation: SummaryOperation::Stat("mean".to_string()),
+                columns: vec!["a".to_string()],
+                scope: SummaryScope::Group,
+                settings: Parameters::new(),
+            }],
+            ..Table::new()
+        };
+
+        let resolved = table.resolve_spanner_ids().unwrap();
+        let error = table.validate_boundaries(&resolved).unwrap_err();
+        assert!(error.contains("SUMMARISE 1: cannot summarise facet column 'a'"));
     }
 
     fn table_facet(variables: &[&str]) -> crate::plot::facet::Facet {
