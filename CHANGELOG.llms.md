@@ -14,11 +14,14 @@
 - The Positron extension now registers a ggsql data importer, so dragging a csv/tsv/parquet/json file into Positron offers to generate the ggsql code that loads it into a table, including any filters and sorts shown in the Data Explorer (#536).
 - The Positron extension now registers a bundled agent skill, so agents automatically discover how to write and run ggsql queries (#536).
 - In a Positron console, a query result can be opened in the Data Explorer from an “Open in Data Explorer” link under its table, with sorting, filtering, profiles, export and Convert to Code. The kernel serves this through a frontend-neutral results API, reached with `call_method` on the UI comm and turned on by the frontend (`--keep-results`), which keeps results in an in-memory cache of its own within one byte budget (`--results-max-bytes`, default 1 GB, or the `ggsql.resultsMemory` setting) and never changes the session’s reader or dialect (#595).
+- ODBC connections to Databricks now pick up Posit Workbench managed credentials, as Snowflake ones already did: when a connection string names the Workbench workspace in `Host=` and has no credentials of its own, the Workbench OAuth token is added. These tokens last about an hour; when a statement, a catalog lookup for the Connections pane, or registering or unregistering a table fails because its token has expired, ggsql reconnects with the current Workbench token and tries once more. Tables registered before the reconnect are gone after it.
 
 ### Changed
 
 - **Breaking**: The `SCALE ... RENAMING` sub clause is renamed to `SCALE ... LABEL`.
 - **Breaking**: The `LABEL` clause is renamed to `TITLE`. The keyword `title` is now `main` and the `subtitle` keyword is now `sub`.
+- On Posit Workbench, ODBC connections to Snowflake get the Workbench OAuth token only when `Server=` names the Workbench account (its public or PrivateLink hostname, or the host Workbench names) and the string sets no `Token=`, `UID=` with `PWD=`, or `Authenticator=` other than `oauth`. A string for another account no longer receives the token.
+- ODBC connection strings are read with braced values (`{...}`) kept whole and keys matched exactly, so `ProxyUID=` is no longer read as `UID=`.
 - Registering a DataFrame of more than 2,048 rows with the DuckDB reader appends it with DuckDB’s Arrow appender rather than one `INSERT` per 2,048-row chunk, about twice as fast on large frames (#617).
 - **Breaking**: `TABULATE` is now a reserved word after `VISUALISE`/`TABULATE`, like `VISUALISE`. Reference a column named `tabulate` there quoted (`'tabulate'`); the SQL part of a query is unaffected.
 - The reader/dialect layer was refactored around a central dialect registry with per-database dialect implementations (#569). As part of this, some previously-public items changed: the `CacheBackend` trait moved to a test-support module, `CachingReader::new` is now test-only, and `Spec::layer_sql`/`Spec::stat_sql` were removed.
