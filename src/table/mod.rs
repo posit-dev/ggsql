@@ -162,10 +162,12 @@ impl Table {
 
     /// Reject columns claimed by two table features at once: a SPAN over a
     /// STUB or FACET column, a FORMAT STUB over a FACET column, or a
-    /// SUMMARISE of a STUB or FACET column. Takes
-    /// already-`resolve_spanner_ids`-resolved spans, so every check compares
-    /// real column names, never a SPAN id. Needs no DataFrame, so this runs
-    /// from both `validate()` and real execution (`setup_spanners`).
+    /// SUMMARISE of a STUB or FACET column.
+    ///
+    /// `resolved_spans` must come from `resolve_spanner_ids`, so every check
+    /// compares real column names, never a SPAN id. Needs no DataFrame, so
+    /// this runs from both `validate()` and real execution
+    /// (`setup_spanners`).
     pub fn validate_boundaries(&self, resolved_spans: &[Spanner]) -> Result<(), String> {
         let stub_columns: Vec<String> = self
             .formats
