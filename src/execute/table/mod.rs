@@ -49,8 +49,8 @@ pub fn resolve_table_with_reader(query: &str, reader: &dyn Reader) -> Result<Res
 
     let facet =
         crate::table::resolve_facet_settings(&table.facet).map_err(GgsqlError::ValidationError)?;
-    let mut labels = table.labels.clone();
-    let titles = extract_table_titles(&mut labels);
+    let mut titles_map = table.titles.clone();
+    let titles = extract_table_titles(&mut titles_map);
 
     super::execute_setup_statements(&source_tree, reader)?;
 
@@ -73,14 +73,14 @@ pub fn resolve_table_with_reader(query: &str, reader: &dyn Reader) -> Result<Res
 
     let column_names = df.get_column_names();
     let spans = table
-        .setup_spanners(&labels, &column_names)
+        .setup_spanners(&titles_map, &column_names)
         .map_err(GgsqlError::ValidationError)?;
     // The shape both create_table_columns (SETTING) and apply_formatting
-    // (RENAMING) read from. Resolved after spans so a FORMAT column entry
+    // (LABEL) read from. Resolved after spans so a FORMAT column entry
     // can name a SPAN id in place of the columns it covers.
     let formats = setup_formats(&df, &table.formats, &spans)?;
     let summaries = setup_summaries(&mut df, &formats, &table.summaries)?;
-    let columns = setup_columns(&df, &spans, &labels, &formats, facet.as_ref());
+    let columns = setup_columns(&df, &spans, &titles_map, &formats, facet.as_ref());
     // A `place => 'left'` facet keeps its columns as group stubs, so check
     // for body columns rather than emptiness.
     if columns.iter().all(|c| c.is_group_stub()) {
@@ -430,13 +430,13 @@ mod integration_tests {
     }
 
     #[test]
-    fn test_tabulate_label_applies_under_the_tab_clause_wrapper() {
-        // label_clause is nested under tab_clause in the grammar (so LABEL
+    fn test_tabulate_title_applies_under_the_tab_clause_wrapper() {
+        // title_clause is nested under tab_clause in the grammar (so TITLE
         // and SPAN can appear in any order) — build_tabulate_statement must
-        // unwrap it, not match "label_clause" as a direct child.
+        // unwrap it, not match "title_clause" as a direct child.
         let reader = reader_with_sales();
         let resolved =
-            resolve_table_with_reader("TABULATE * FROM sales LABEL id => 'ID'", &reader).unwrap();
+            resolve_table_with_reader("TABULATE * FROM sales TITLE id => 'ID'", &reader).unwrap();
 
         let label_cell = resolved
             .cells()
@@ -449,11 +449,9 @@ mod integration_tests {
     #[test]
     fn test_tabulate_format_wildcard_formats_every_column() {
         let reader = reader_with_sales();
-        let resolved = resolve_table_with_reader(
-            "TABULATE * FROM sales FORMAT * RENAMING * => '[{}]'",
-            &reader,
-        )
-        .unwrap();
+        let resolved =
+            resolve_table_with_reader("TABULATE * FROM sales FORMAT * LABEL * => '[{}]'", &reader)
+                .unwrap();
 
         let mut body: Vec<_> = resolved
             .cells()
@@ -504,7 +502,7 @@ mod integration_tests {
         assert_eq!(stub_head.content, "");
 
         let resolved = resolve_table_with_reader(
-            "TABULATE * FROM sales FORMAT STUB name LABEL name => 'Name'",
+            "TABULATE * FROM sales FORMAT STUB name TITLE name => 'Name'",
             &reader,
         )
         .unwrap();
@@ -1024,12 +1022,12 @@ mod integration_tests {
     fn test_tabulate_summarise_template_ignores_the_column_format() {
         let reader = reader_with_sales();
         let resolved = resolve_table_with_reader(
-            "TABULATE * FROM sales FORMAT id RENAMING * => '[{}]' SUMMARISE '{mean}' OF id",
+            "TABULATE * FROM sales FORMAT id LABEL * => '[{}]' SUMMARISE '{mean}' OF id",
             &reader,
         )
         .unwrap();
 
-        // Templates self-format; a naked operation would take the renaming
+        // Templates self-format; a naked operation would take the label
         // and render "[2]".
         let value = resolved
             .cells()
@@ -1040,13 +1038,13 @@ mod integration_tests {
     }
 
     #[test]
-    fn test_tabulate_summarise_template_null_is_targetable_by_a_direct_renaming() {
+    fn test_tabulate_summarise_template_null_is_targetable_by_a_direct_label() {
         let reader = DuckDBReader::from_connection_string("duckdb://memory").unwrap();
         reader
             .execute_sql("CREATE TABLE t AS SELECT * FROM (VALUES (1.0), (NULL)) AS t(x)")
             .unwrap();
         let resolved = resolve_table_with_reader(
-            "TABULATE * FROM t SUMMARISE '{mean} of {count}' OF x FORMAT x RENAMING null => ''",
+            "TABULATE * FROM t SUMMARISE '{mean} of {count}' OF x FORMAT x LABEL null => ''",
             &reader,
         )
         .unwrap();
@@ -1060,13 +1058,13 @@ mod integration_tests {
     }
 
     #[test]
-    fn test_tabulate_summarise_template_ignores_a_wildcard_renaming() {
+    fn test_tabulate_summarise_template_ignores_a_wildcard_label() {
         let reader = DuckDBReader::from_connection_string("duckdb://memory").unwrap();
         reader
             .execute_sql("CREATE TABLE t AS SELECT * FROM (VALUES (1.0), (2.0)) AS t(x)")
             .unwrap();
         let resolved = resolve_table_with_reader(
-            "TABULATE * FROM t SUMMARISE '{mean} of {count}' OF x FORMAT x RENAMING * => '{:num %.2f}'",
+            "TABULATE * FROM t SUMMARISE '{mean} of {count}' OF x FORMAT x LABEL * => '{:num %.2f}'",
             &reader,
         )
         .unwrap();
@@ -1215,9 +1213,9 @@ mod integration_tests {
     }
 
     #[test]
-    fn test_tabulate_format_renaming_overrides_inferred_precision() {
+    fn test_tabulate_format_label_overrides_inferred_precision() {
         let resolved = resolve_doubles(
-            "TABULATE * FROM t FORMAT x RENAMING * => '{:num %.3f}'",
+            "TABULATE * FROM t FORMAT x LABEL * => '{:num %.3f}'",
             "(1.5), (2.0)",
         );
         assert_eq!(body_contents(&resolved), ["1.500", "2.000"]);

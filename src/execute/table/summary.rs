@@ -84,7 +84,7 @@ pub(super) struct SummaryRow {
     /// One-row frame of the computed values; its schema names the
     /// summarised columns. Numeric for a bare operation — the column's
     /// temporal type for a date-valued statistic on a date/timestamp
-    /// column — string for a template. A `FORMAT` renaming may stringify
+    /// column — string for a template. A `FORMAT` `LABEL` may stringify
     /// any of these.
     pub frame: DataFrame,
 }
@@ -198,9 +198,9 @@ pub(super) type SummaryChunk = (Option<Vec<usize>>, Vec<SummaryRow>);
 /// matching clauses are omitted. Placement within a chunk is the weavers'
 /// concern; they read each row's `top`.
 ///
-/// A bare operation's summary value takes its column's `FORMAT` renaming
+/// A bare operation's summary value takes its column's `FORMAT` `LABEL`
 /// just like the body cells; a template self-formats via zygos, honouring
-/// only direct renamings from the column's `FORMAT`.
+/// only direct labels from the column's `FORMAT`.
 pub(super) fn compute_summaries(
     df: &DataFrame,
     rows: &[TableRow],
@@ -279,8 +279,8 @@ pub(super) fn compute_summaries(
         for index in targets {
             let chunk = &mut chunks[index];
             let mut frame = summary_frame(df, summary, template.as_deref(), &chunk.range)?;
-            // The frame is made display-ready here (renaming, display
-            // decimals); a template's cells take direct renamings only.
+            // The frame is made display-ready here (labels, display
+            // decimals); a template's cells take direct labels only.
             format_summary_frame(&mut frame, summary, formats, &decimals)?;
             chunk.rows.push(SummaryRow {
                 scope: summary.scope,
@@ -423,9 +423,9 @@ fn leaf_f64(value: &Value) -> Option<f64> {
 }
 
 /// Make a summary frame display-ready, per column: an explicit `FORMAT`
-/// renaming (mapping or template) becomes the display text; an un-renamed
+/// `LABEL` (mapping or template) becomes the display text; an un-labelled
 /// float column pads to its body column's display decimals. A template's
-/// cells are already-rendered strings, so they honour only direct renamings
+/// cells are already-rendered strings, so they honour only direct labels
 /// (including `null`), never the wildcard template, and never pad.
 /// `decimals` covers every summarised column.
 fn format_summary_frame(
@@ -445,18 +445,19 @@ fn format_summary_frame(
         SummaryOperation::Template(_) => false,
     };
     for column in &summary.columns {
-        let renaming = formats
-            .get(column)
-            .map(|format| &format.renaming)
-            .filter(|renaming| {
-                !renaming.rename_is_empty() || (!template && renaming.template().is_some())
-            });
+        let label_spec =
+            formats
+                .get(column)
+                .map(|format| &format.label_spec)
+                .filter(|label_spec| {
+                    !label_spec.rename_is_empty() || (!template && label_spec.template().is_some())
+                });
         let array = frame.column(column)?.clone();
-        let text = if let Some(renaming) = renaming {
+        let text = if let Some(label_spec) = label_spec {
             let mut resolved = if template {
-                crate::format::resolve_column_values_direct(&array, renaming)
+                crate::format::resolve_column_values_direct(&array, label_spec)
             } else {
-                crate::format::resolve_column_values(&array, renaming)
+                crate::format::resolve_column_values(&array, label_spec)
             }
             .map_err(GgsqlError::ValidationError)?;
             resolved
@@ -1280,17 +1281,17 @@ mod tests {
             wildcard: false,
             target: Some(ColumnSection::Stub),
             settings: Parameters::new(),
-            renaming: Default::default(),
+            label_spec: Default::default(),
         }
     }
 
-    fn renaming_format(renaming: zygos::LabelSpec) -> Format {
+    fn label_format(label_spec: zygos::LabelSpec) -> Format {
         Format {
             columns: Vec::new(),
             wildcard: false,
             target: None,
             settings: Parameters::new(),
-            renaming,
+            label_spec,
         }
     }
 
@@ -1301,9 +1302,9 @@ mod tests {
         }
         .unwrap();
         let rows = body_rows(&[&[], &[]]);
-        let mut renaming = zygos::LabelSpec::new();
-        renaming.set_template("${:num %.2f}");
-        let formats = HashMap::from([("x".to_string(), renaming_format(renaming))]);
+        let mut label_spec = zygos::LabelSpec::new();
+        label_spec.set_template("${:num %.2f}");
+        let formats = HashMap::from([("x".to_string(), label_format(label_spec))]);
 
         let computed = compute_summaries(
             &df,
@@ -1320,15 +1321,15 @@ mod tests {
     }
 
     #[test]
-    fn a_rename_applies_to_a_summary_value() {
+    fn a_label_applies_to_a_summary_value() {
         let df = crate::df! {
             "x" => vec![0.0, 0.0],
         }
         .unwrap();
         let rows = body_rows(&[&[], &[]]);
-        let mut renaming = zygos::LabelSpec::new();
-        renaming.rename(zygos::Value::String("0".into()), "-");
-        let formats = HashMap::from([("x".to_string(), renaming_format(renaming))]);
+        let mut label_spec = zygos::LabelSpec::new();
+        label_spec.rename(zygos::Value::String("0".into()), "-");
+        let formats = HashMap::from([("x".to_string(), label_format(label_spec))]);
 
         let computed = compute_summaries(
             &df,
@@ -1345,15 +1346,15 @@ mod tests {
     }
 
     #[test]
-    fn a_renaming_formats_a_count_of_a_non_numeric_column() {
+    fn a_label_formats_a_count_of_a_non_numeric_column() {
         let df = crate::df! {
             "text" => vec!["a", "b"],
         }
         .unwrap();
         let rows = body_rows(&[&[], &[]]);
-        let mut renaming = zygos::LabelSpec::new();
-        renaming.set_template("[{}]");
-        let formats = HashMap::from([("text".to_string(), renaming_format(renaming))]);
+        let mut label_spec = zygos::LabelSpec::new();
+        label_spec.set_template("[{}]");
+        let formats = HashMap::from([("text".to_string(), label_format(label_spec))]);
 
         let computed = compute_summaries(
             &df,

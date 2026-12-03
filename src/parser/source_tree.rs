@@ -84,6 +84,7 @@ impl<'a> SourceTree<'a> {
                     .to_string(),
             ));
         }
+        check_dead_clauses(self, &root)?;
         Err(GgsqlError::ParseError(
             "Parse tree contains errors".to_string(),
         ))
@@ -286,9 +287,103 @@ impl<'a> SourceTree<'a> {
     }
 }
 
+/// Recognise pre-rename spellings in an error tree and name their
+/// replacements. Called from `SourceTree::validate()`.
+fn check_dead_clauses(source: &SourceTree, root: &Node) -> Result<()> {
+    // `LABEL ...` as a clause (now TITLE) and `RENAMING` as a SCALE/FORMAT
+    // subclause (now LABEL) each land in an ERROR node headed by the old
+    // keyword.
+    for node in source.find_nodes(root, "(ERROR . (bare_identifier) @kw)") {
+        let text = source.get_text(&node);
+        if text.eq_ignore_ascii_case("label") {
+            return Err(GgsqlError::ParseError(
+                "The LABEL clause is now TITLE — use `TITLE main => '...'`".to_string(),
+            ));
+        }
+        if text.eq_ignore_ascii_case("renaming") {
+            return Err(GgsqlError::ParseError(
+                "The RENAMING subclause is now LABEL — use `LABEL 'value' => 'display'`"
+                    .to_string(),
+            ));
+        }
+    }
+    // `TITLE title => ...`: `title` lexes as a second TITLE keyword, so the
+    // assignment it heads has a missing name.
+    if source
+        .find_nodes(
+            root,
+            "(title_assignment name: (title_type (identifier (bare_identifier) @b)))",
+        )
+        .iter()
+        .any(|n| n.is_missing())
+    {
+        return Err(GgsqlError::ParseError(
+            "TITLE assignment is missing a name — the old `title` key is now `main`".to_string(),
+        ));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    mod dead_clauses {
+        use super::*;
+
+        fn validate_error(query: &str) -> String {
+            match SourceTree::new(query).unwrap().validate() {
+                Err(GgsqlError::ParseError(msg)) => msg,
+                other => panic!("expected ParseError, got: {:?}", other.is_ok()),
+            }
+        }
+
+        #[test]
+        fn test_old_label_clause() {
+            let msg =
+                validate_error("SELECT a FROM t VISUALISE a AS x DRAW point LABEL main => 'hi'");
+            assert!(msg.contains("LABEL clause is now TITLE"), "got: {}", msg);
+
+            let msg =
+                validate_error("SELECT a FROM t VISUALISE a AS x DRAW point label main => 'hi'");
+            assert!(msg.contains("LABEL clause is now TITLE"), "got: {}", msg);
+        }
+
+        #[test]
+        fn test_old_renaming_subclause() {
+            let msg = validate_error(
+                "SELECT a FROM t VISUALISE a AS x DRAW point SCALE y RENAMING 'a' => 'A'",
+            );
+            assert!(
+                msg.contains("RENAMING subclause is now LABEL"),
+                "got: {}",
+                msg
+            );
+
+            let msg = validate_error(
+                "SELECT a FROM t VISUALISE a AS x DRAW point SCALE CONTINUOUS y TO viridis RENAMING 'a' => 'A'",
+            );
+            assert!(
+                msg.contains("RENAMING subclause is now LABEL"),
+                "got: {}",
+                msg
+            );
+
+            let msg = validate_error("SELECT a FROM t TABULATE a FORMAT a RENAMING 'x' => 'y'");
+            assert!(
+                msg.contains("RENAMING subclause is now LABEL"),
+                "got: {}",
+                msg
+            );
+        }
+
+        #[test]
+        fn test_old_title_key() {
+            let msg =
+                validate_error("SELECT a FROM t VISUALISE a AS x DRAW point TITLE title => 'hi'");
+            assert!(msg.contains("`title` key is now `main`"), "got: {}", msg);
+        }
+    }
 
     #[test]
     fn test_extract_sql_simple() {

@@ -4,7 +4,7 @@
 //! any SQL. Use this for IDE integration, syntax checking, and query inspection.
 
 use crate::parser;
-use crate::{Result, Spec};
+use crate::{GgsqlError, Result, Spec};
 
 // ============================================================================
 // Core Types
@@ -147,6 +147,10 @@ pub fn validate(query: &str) -> Result<Validated> {
             Some(node) => node.has_error() || has_error_ancestor(node),
             None => kw_pos.is_some(),
         };
+        // A specific message from SourceTree::validate() (anything but the
+        // generic fallback) is more useful than the VISUALISE-side guess.
+        let visualise_side_failed = visualise_side_failed
+            && matches!(&e, GgsqlError::ParseError(m) if m == "Parse tree contains errors");
         let (message, location) = if visualise_side_failed {
             (
                 "VISUALISE clause was not recognized. Mappings accept column \

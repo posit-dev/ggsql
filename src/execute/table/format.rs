@@ -1,7 +1,7 @@
 //! `TABULATE FORMAT` resolution: `setup_formats` validates `SETTING`
 //! parameters and reshapes the per-clause formats into one `Format` per
 //! column, `apply_formatting` replaces a column's values with their display
-//! text (`RENAMING`, or the float display precision from `display_decimals`),
+//! text (`LABEL`, or the float display precision from `display_decimals`),
 //! and `resolve_column_properties` resolves a column's `SETTING` display
 //! properties.
 
@@ -90,7 +90,7 @@ fn expand_format_columns(
 }
 
 /// Replace display-affecting columns in `df` with their display text. A
-/// column named in `formats` with a `RENAMING` (mapping or template) gets
+/// column named in `formats` with a `LABEL` (mapping or template) gets
 /// its resolved labels; a float column gets padded to its display decimals
 /// (see `display_decimals`). Everything else is left untouched.
 pub(super) fn apply_formatting(
@@ -100,18 +100,18 @@ pub(super) fn apply_formatting(
     let mut df = df.clone();
     for name in df.get_column_names() {
         let format = formats.get(&name);
-        // A column whose format carries no renaming — the common
-        // `FORMAT ... SETTING ...` case — skips the renaming pass.
-        let has_renaming = format
-            .is_some_and(|f| !f.renaming.rename_is_empty() || f.renaming.template().is_some());
+        // A column whose format carries no labels — the common
+        // `FORMAT ... SETTING ...` case — skips the labelling pass.
+        let has_labels = format
+            .is_some_and(|f| !f.label_spec.rename_is_empty() || f.label_spec.template().is_some());
         let array = df
             .column(&name)
             .expect("the names come from this frame")
             .clone();
 
-        if has_renaming {
-            let format = format.expect("has_renaming implies a format");
-            let resolved = crate::format::resolve_column_values(&array, &format.renaming)
+        if has_labels {
+            let format = format.expect("has_labels implies a format");
+            let resolved = crate::format::resolve_column_values(&array, &format.label_spec)
                 .map_err(|e| GgsqlError::ValidationError(format!("FORMAT column '{name}': {e}")))?;
 
             let display: Vec<Option<String>> = resolved
@@ -125,7 +125,7 @@ pub(super) fn apply_formatting(
             continue;
         }
 
-        // A renamed column's labels are its display, so only un-renamed
+        // A labelled column's labels are its display, so only un-labelled
         // columns reach the padding pass. Needing no decimals keeps the
         // bare integer display.
         let d = crate::format::display_decimals(&array);
@@ -184,14 +184,14 @@ mod tests {
     use crate::df;
 
     fn format_with(template: &str, mapping: Option<HashMap<String, Option<String>>>) -> Format {
-        let mut renaming = zygos::LabelSpec::new();
+        let mut label_spec = zygos::LabelSpec::new();
         if template != "{}" {
-            renaming.set_template(template);
+            label_spec.set_template(template);
         }
         for (key, value) in mapping.into_iter().flatten() {
             match value {
-                Some(label) => renaming.rename(zygos::Value::String(key.into()), label),
-                None => renaming.suppress(zygos::Value::String(key.into())),
+                Some(label) => label_spec.rename(zygos::Value::String(key.into()), label),
+                None => label_spec.suppress(zygos::Value::String(key.into())),
             };
         }
         Format {
@@ -199,7 +199,7 @@ mod tests {
             wildcard: false,
             target: None,
             settings: Parameters::new(),
-            renaming,
+            label_spec,
         }
     }
 
@@ -234,7 +234,7 @@ mod tests {
         // the earlier template survives; its settings are added.
         let price = resolved.get("price").unwrap();
         assert_eq!(
-            price.renaming.template().map(|t| t.source()),
+            price.label_spec.template().map(|t| t.source()),
             Some("{:num %.2f}")
         );
         assert_eq!(
@@ -244,13 +244,13 @@ mod tests {
 
         let amount = resolved.get("amount").unwrap();
         assert_eq!(
-            amount.renaming.template().map(|t| t.source()),
+            amount.label_spec.template().map(|t| t.source()),
             Some("{:num %.2f}")
         );
         assert!(!amount.settings.contains_key("hjust"));
 
         let currency = resolved.get("currency").unwrap();
-        assert!(currency.renaming.template().is_none());
+        assert!(currency.label_spec.template().is_none());
         assert_eq!(
             currency.settings.get("hjust"),
             Some(&ParameterValue::String("left".to_string()))
@@ -278,7 +278,7 @@ mod tests {
             resolved
                 .get("a")
                 .unwrap()
-                .renaming
+                .label_spec
                 .template()
                 .map(|t| t.source()),
             Some("{:num %.2f}")
@@ -287,7 +287,7 @@ mod tests {
             resolved
                 .get("b")
                 .unwrap()
-                .renaming
+                .label_spec
                 .template()
                 .map(|t| t.source()),
             Some("{:num %.2f}")
@@ -309,7 +309,7 @@ mod tests {
             resolved
                 .get("a")
                 .unwrap()
-                .renaming
+                .label_spec
                 .template()
                 .map(|t| t.source()),
             Some("{:num %.2f}")
@@ -318,7 +318,7 @@ mod tests {
             resolved
                 .get("b")
                 .unwrap()
-                .renaming
+                .label_spec
                 .template()
                 .map(|t| t.source()),
             Some("{:num %.2f}")
@@ -340,7 +340,7 @@ mod tests {
     }
 
     #[test]
-    fn leaves_a_column_untouched_when_its_format_has_no_renaming() {
+    fn leaves_a_column_untouched_when_its_format_has_no_labels() {
         let frame = df! { "price" => vec![1.0f64, 2.0] }.unwrap();
         let formats = HashMap::from([("price".to_string(), format_with("{}", None))]);
 
@@ -387,7 +387,7 @@ mod tests {
             wildcard: false,
             target: None,
             settings,
-            renaming: zygos::LabelSpec::new(),
+            label_spec: zygos::LabelSpec::new(),
         }
     }
 
@@ -410,7 +410,7 @@ mod tests {
             wildcard: false,
             target: Some(crate::ColumnSection::Stub),
             settings: Parameters::new(),
-            renaming: zygos::LabelSpec::new(),
+            label_spec: zygos::LabelSpec::new(),
         };
 
         assert_eq!(

@@ -78,7 +78,7 @@ If any placeholder in a string expression comes out `null` (see `missing` below)
 
 For the naked, non-string identifiers the formatting of the cell values is applied externally via `FORMAT` clauses.
 The string expressions can be self-formatting via the same syntax as [scale breaks](scale.qmd#break-formatting).
-A string-expression cell ignores a `FORMAT` wildcard renaming, but direct renamings still apply — including `null => …` to replace a null result.
+A string-expression cell ignores a `FORMAT` wildcard label, but direct labels still apply — including `null => …` to replace a null result.
 All summary metrics are assumed to be numeric.
 As such, the `:num` formatter is implied and does not need to be written out in full.
 The expression `'{mean:%.2f}'` will display the mean with two decimal points in printf-style.
@@ -178,7 +178,7 @@ The summary cells are subject to `FORMAT` when using plain identifiers, along wi
 ```{ggsql}
 TABULATE * FROM my_data
 FACET species
-FORMAT bill_len, bill_dep RENAMING * => '{:num %.2f}'
+FORMAT bill_len, bill_dep LABEL * => '{:num %.2f}'
 SUMMARISE mean OF bill_len, bill_dep
 ```
 

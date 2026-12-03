@@ -34,13 +34,13 @@ SCALE DISCRETE color TO viridis
 SCALE y VIA log10
 --          ^^^^^ constant.language.scale-type.ggsql
 
-LABEL title => 'Sales by Region', x => 'Date', y => 'Revenue'
+TITLE main => 'Sales by Region', x => 'Date', y => 'Revenue'
 -- <---- keyword.other.ggsql
---    ^^^^^ support.type.property.ggsql
---          ^^ keyword.operator.fatarrow.ggsql
---             ^^^^^^^^^^^^^^^^^ string.quoted.single.ggsql
---                                ^ support.type.property.ggsql
---                                             ^ support.type.property.ggsql
+--    ^^^^ support.type.property.ggsql
+--         ^^ keyword.operator.fatarrow.ggsql
+--            ^^^^^^^^^^^^^^^^^ string.quoted.single.ggsql
+--                               ^ support.type.property.ggsql
+--                                            ^ support.type.property.ggsql
 
 FACET region SETTING free => 'y', missing => 'repeat'
 -- <---- keyword.other.ggsql

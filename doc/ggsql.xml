@@ -98,7 +98,7 @@
       <item>FILTER</item>
       <item>ORDER</item>
       <item>PARTITION</item>
-      <item>RENAMING</item>
+      <item>LABEL</item>
       <item>TO</item>
       <item>VIA</item>
       <item>OVER</item>
@@ -247,10 +247,10 @@
       <item>clip</item>
     </list>
 
-    <!-- Label Properties -->
-    <list name="label_properties">
-      <item>title</item>
-      <item>subtitle</item>
+    <!-- Title Properties -->
+    <list name="title_properties">
+      <item>main</item>
+      <item>sub</item>
       <item>caption</item>
       <item>tag</item>
     </list>
@@ -389,7 +389,7 @@
         <WordDetect attribute="Keyword" context="ScaleClause" String="SCALE" insensitive="true"/>
         <WordDetect attribute="Keyword" context="ProjectClause" String="PROJECT" insensitive="true"/>
         <WordDetect attribute="Keyword" context="FacetClause" String="FACET" insensitive="true"/>
-        <WordDetect attribute="Keyword" context="LabelClause" String="LABEL" insensitive="true"/>
+        <WordDetect attribute="Keyword" context="TitleClause" String="TITLE" insensitive="true"/>
         <WordDetect attribute="Keyword" context="TabulateClause" String="TABULATE" insensitive="true"/>
         <WordDetect attribute="Keyword" context="SummariseClause" String="SUMMARISE" insensitive="true"/>
         <WordDetect attribute="Keyword" context="SummariseClause" String="SUMMARIZE" insensitive="true"/>
@@ -439,7 +439,7 @@
         <WordDetect attribute="Keyword" context="ScaleClause" String="SCALE" insensitive="true"/>
         <WordDetect attribute="Keyword" context="ProjectClause" String="PROJECT" insensitive="true"/>
         <WordDetect attribute="Keyword" context="FacetClause" String="FACET" insensitive="true"/>
-        <WordDetect attribute="Keyword" context="LabelClause" String="LABEL" insensitive="true"/>
+        <WordDetect attribute="Keyword" context="TitleClause" String="TITLE" insensitive="true"/>
         <WordDetect attribute="Keyword" context="TabulateClause" String="TABULATE" insensitive="true"/>
         <WordDetect attribute="Keyword" context="SummariseClause" String="SUMMARISE" insensitive="true"/>
         <WordDetect attribute="Keyword" context="SummariseClause" String="SUMMARIZE" insensitive="true"/>
@@ -482,7 +482,7 @@
         <WordDetect attribute="Keyword" context="ScaleClause" String="SCALE" insensitive="true"/>
         <WordDetect attribute="Keyword" context="ProjectClause" String="PROJECT" insensitive="true"/>
         <WordDetect attribute="Keyword" context="FacetClause" String="FACET" insensitive="true"/>
-        <WordDetect attribute="Keyword" context="LabelClause" String="LABEL" insensitive="true"/>
+        <WordDetect attribute="Keyword" context="TitleClause" String="TITLE" insensitive="true"/>
         <WordDetect attribute="Keyword" context="TabulateClause" String="TABULATE" insensitive="true"/>
         <WordDetect attribute="Keyword" context="SummariseClause" String="SUMMARISE" insensitive="true"/>
         <WordDetect attribute="Keyword" context="SummariseClause" String="SUMMARIZE" insensitive="true"/>
@@ -524,7 +524,7 @@
         <WordDetect attribute="Keyword" context="ScaleClause" String="SCALE" insensitive="true"/>
         <WordDetect attribute="Keyword" context="ProjectClause" String="PROJECT" insensitive="true"/>
         <WordDetect attribute="Keyword" context="FacetClause" String="FACET" insensitive="true"/>
-        <WordDetect attribute="Keyword" context="LabelClause" String="LABEL" insensitive="true"/>
+        <WordDetect attribute="Keyword" context="TitleClause" String="TITLE" insensitive="true"/>
         <WordDetect attribute="Keyword" context="TabulateClause" String="TABULATE" insensitive="true"/>
         <WordDetect attribute="Keyword" context="SummariseClause" String="SUMMARISE" insensitive="true"/>
         <WordDetect attribute="Keyword" context="SummariseClause" String="SUMMARIZE" insensitive="true"/>
@@ -544,11 +544,12 @@
         <!-- Scale properties -->
         <keyword attribute="Attribute" context="#stay" String="scale_properties"/>
 
+        <!-- Sub-keywords. Above aesthetics: LABEL is both, and in this
+             position the keyword reading wins, as in the VS Code grammar. -->
+        <keyword attribute="Keyword" context="#stay" String="viz_subkeywords"/>
+
         <!-- Aesthetics (for scale aesthetic name) -->
         <keyword attribute="Attribute" context="#stay" String="aesthetics"/>
-
-        <!-- Sub-keywords -->
-        <keyword attribute="Keyword" context="#stay" String="viz_subkeywords"/>
 
         <StringDetect attribute="Operator" context="#stay" String="=&gt;"/>
         <AnyChar attribute="Operator" context="#stay" String="=!&lt;&gt;+-*/%"/>
@@ -573,7 +574,7 @@
         <WordDetect attribute="Keyword" context="ScaleClause" String="SCALE" insensitive="true"/>
         <WordDetect attribute="Keyword" context="ProjectClause" String="PROJECT" insensitive="true"/>
         <WordDetect attribute="Keyword" context="FacetClause" String="FACET" insensitive="true"/>
-        <WordDetect attribute="Keyword" context="LabelClause" String="LABEL" insensitive="true"/>
+        <WordDetect attribute="Keyword" context="TitleClause" String="TITLE" insensitive="true"/>
         <WordDetect attribute="Keyword" context="TabulateClause" String="TABULATE" insensitive="true"/>
         <WordDetect attribute="Keyword" context="SummariseClause" String="SUMMARISE" insensitive="true"/>
         <WordDetect attribute="Keyword" context="SummariseClause" String="SUMMARIZE" insensitive="true"/>
@@ -619,7 +620,7 @@
         <WordDetect attribute="Keyword" context="ScaleClause" String="SCALE" insensitive="true"/>
         <WordDetect attribute="Keyword" context="ProjectClause" String="PROJECT" insensitive="true"/>
         <WordDetect attribute="Keyword" context="FacetClause" String="FACET" insensitive="true"/>
-        <WordDetect attribute="Keyword" context="LabelClause" String="LABEL" insensitive="true"/>
+        <WordDetect attribute="Keyword" context="TitleClause" String="TITLE" insensitive="true"/>
         <WordDetect attribute="Keyword" context="TabulateClause" String="TABULATE" insensitive="true"/>
         <WordDetect attribute="Keyword" context="SummariseClause" String="SUMMARISE" insensitive="true"/>
         <WordDetect attribute="Keyword" context="SummariseClause" String="SUMMARIZE" insensitive="true"/>
@@ -635,7 +636,7 @@
         <WordDetect attribute="Attribute" context="#stay" String="ncol" insensitive="true"/>
         <WordDetect attribute="Attribute" context="#stay" String="missing" insensitive="true"/>
 
-        <!-- Wildcard for RENAMING -->
+        <!-- Wildcard for LABEL -->
         <DetectChar char="*" attribute="Operator" context="#stay"/>
 
         <!-- Sub-keywords -->
@@ -650,8 +651,8 @@
         <DetectChar char="," attribute="Symbol" context="#stay"/>
       </context>
 
-      <!-- LABEL clause context -->
-      <context name="LabelClause" attribute="Normal Text" lineEndContext="#stay">
+      <!-- TITLE clause context -->
+      <context name="TitleClause" attribute="Normal Text" lineEndContext="#stay">
         <Detect2Chars char="-" char1="-" attribute="Comment" context="Comment"/>
         <Detect2Chars char="/" char1="*" attribute="Comment" context="CommentMulti" beginRegion="comment"/>
         <DetectChar char="'" attribute="String" context="StringSingle"/>
@@ -664,7 +665,7 @@
         <WordDetect attribute="Keyword" context="ScaleClause" String="SCALE" insensitive="true"/>
         <WordDetect attribute="Keyword" context="ProjectClause" String="PROJECT" insensitive="true"/>
         <WordDetect attribute="Keyword" context="FacetClause" String="FACET" insensitive="true"/>
-        <WordDetect attribute="Keyword" context="LabelClause" String="LABEL" insensitive="true"/>
+        <WordDetect attribute="Keyword" context="TitleClause" String="TITLE" insensitive="true"/>
         <WordDetect attribute="Keyword" context="TabulateClause" String="TABULATE" insensitive="true"/>
         <WordDetect attribute="Keyword" context="SummariseClause" String="SUMMARISE" insensitive="true"/>
         <WordDetect attribute="Keyword" context="SummariseClause" String="SUMMARIZE" insensitive="true"/>
@@ -677,8 +678,8 @@
         <WordDetect attribute="Keyword" context="Normal" String="WHERE" insensitive="true"/>
         <WordDetect attribute="Keyword" context="Normal" String="WITH" insensitive="true"/>
 
-        <!-- Label properties -->
-        <keyword attribute="Attribute" context="#stay" String="label_properties"/>
+        <!-- Title properties -->
+        <keyword attribute="Attribute" context="#stay" String="title_properties"/>
 
         <!-- Aesthetics (for legend labels) -->
         <keyword attribute="Attribute" context="#stay" String="aesthetics"/>
@@ -701,7 +702,7 @@
         <RegExpr attribute="Number" context="#stay" String="-?[0-9]+\.?[0-9]*([eE][+-]?[0-9]+)?"/>
 
         <!-- Exit to other clause contexts -->
-        <WordDetect attribute="Keyword" context="LabelClause" String="LABEL" insensitive="true"/>
+        <WordDetect attribute="Keyword" context="TitleClause" String="TITLE" insensitive="true"/>
         <WordDetect attribute="Keyword" context="TabulateClause" String="TABULATE" insensitive="true"/>
         <WordDetect attribute="Keyword" context="SummariseClause" String="SUMMARISE" insensitive="true"/>
         <WordDetect attribute="Keyword" context="SummariseClause" String="SUMMARIZE" insensitive="true"/>
@@ -741,7 +742,7 @@
         <RegExpr attribute="Number" context="#stay" String="-?[0-9]+\.?[0-9]*([eE][+-]?[0-9]+)?"/>
 
         <!-- Exit to other clause contexts -->
-        <WordDetect attribute="Keyword" context="LabelClause" String="LABEL" insensitive="true"/>
+        <WordDetect attribute="Keyword" context="TitleClause" String="TITLE" insensitive="true"/>
         <WordDetect attribute="Keyword" context="TabulateClause" String="TABULATE" insensitive="true"/>
         <WordDetect attribute="Keyword" context="SummariseClause" String="SUMMARISE" insensitive="true"/>
         <WordDetect attribute="Keyword" context="SummariseClause" String="SUMMARIZE" insensitive="true"/>
@@ -784,7 +785,7 @@
         <RegExpr attribute="Number" context="#stay" String="-?[0-9]+\.?[0-9]*([eE][+-]?[0-9]+)?"/>
 
         <!-- Exit to other clause contexts -->
-        <WordDetect attribute="Keyword" context="LabelClause" String="LABEL" insensitive="true"/>
+        <WordDetect attribute="Keyword" context="TitleClause" String="TITLE" insensitive="true"/>
         <WordDetect attribute="Keyword" context="TabulateClause" String="TABULATE" insensitive="true"/>
         <WordDetect attribute="Keyword" context="SummariseClause" String="SUMMARISE" insensitive="true"/>
         <WordDetect attribute="Keyword" context="SummariseClause" String="SUMMARIZE" insensitive="true"/>
@@ -797,9 +798,9 @@
         <WordDetect attribute="Keyword" context="Normal" String="WHERE" insensitive="true"/>
         <WordDetect attribute="Keyword" context="Normal" String="WITH" insensitive="true"/>
 
-        <!-- SETTING and RENAMING (only these two supported here) -->
+        <!-- SETTING and LABEL (only these two supported here) -->
         <WordDetect attribute="Keyword" context="#stay" String="SETTING" insensitive="true"/>
-        <WordDetect attribute="Keyword" context="#stay" String="RENAMING" insensitive="true"/>
+        <WordDetect attribute="Keyword" context="#stay" String="LABEL" insensitive="true"/>
 
         <!-- FORMAT target identifiers (default BODY) -->
         <WordDetect attribute="Keyword" context="#stay" String="BODY" insensitive="true"/>
@@ -812,7 +813,7 @@
         <WordDetect attribute="Attribute" context="#stay" String="hjust" insensitive="true"/>
         <WordDetect attribute="Attribute" context="#stay" String="width" insensitive="true"/>
 
-        <!-- Wildcard for RENAMING -->
+        <!-- Wildcard for LABEL -->
         <DetectChar char="*" attribute="Operator" context="#stay"/>
 
         <StringDetect attribute="Operator" context="#stay" String="=&gt;"/>
@@ -879,7 +880,7 @@
         <WordDetect attribute="Keyword" context="ScaleClause" String="SCALE" insensitive="true"/>
         <WordDetect attribute="Keyword" context="ProjectClause" String="PROJECT" insensitive="true"/>
         <WordDetect attribute="Keyword" context="FacetClause" String="FACET" insensitive="true"/>
-        <WordDetect attribute="Keyword" context="LabelClause" String="LABEL" insensitive="true"/>
+        <WordDetect attribute="Keyword" context="TitleClause" String="TITLE" insensitive="true"/>
         <WordDetect attribute="Keyword" context="TabulateClause" String="TABULATE" insensitive="true"/>
         <WordDetect attribute="Keyword" context="SummariseClause" String="SUMMARISE" insensitive="true"/>
         <WordDetect attribute="Keyword" context="SummariseClause" String="SUMMARIZE" insensitive="true"/>
