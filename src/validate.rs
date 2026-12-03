@@ -56,6 +56,21 @@ impl Validated {
     pub fn warnings(&self) -> &[ValidationWarning] {
         &self.warnings
     }
+
+    /// The validation errors joined into one message, when the query is invalid.
+    pub fn invalid_reason(&self) -> Option<String> {
+        if self.valid {
+            None
+        } else {
+            Some(
+                self.errors
+                    .iter()
+                    .map(|e| e.message.as_str())
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            )
+        }
+    }
 }
 
 /// A validation error (fatal).
