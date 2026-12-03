@@ -4,10 +4,35 @@
 //! ODBC bindings via `libloading`. The ODBC driver manager (`libodbc`) is
 //! loaded on first use.
 
+pub(crate) mod databricks;
 #[allow(dead_code)]
 pub(crate) mod ffi;
 pub(crate) mod snowflake;
 mod wrapper;
+
+/// Whether an ODBC connection string sets `key` at all, even to an empty
+/// value. Credential hooks use presence, not value, to decide whether the
+/// caller already chose how to authenticate.
+pub(super) fn has_odbc_key(conn_str: &str, key: &str) -> bool {
+    !super::connection::odbc_values(conn_str, key).is_empty()
+}
+
+/// A host without its scheme, port or trailing slash, lowercased, for
+/// comparing where a connection goes with where a credential is for.
+pub(super) fn normalize_host(host: &str) -> String {
+    let lower = host.trim().to_lowercase();
+    let bare = lower
+        .strip_prefix("https://")
+        .or_else(|| lower.strip_prefix("http://"))
+        .unwrap_or(&lower);
+    let bare = bare.split('/').next().unwrap_or(bare);
+    match bare.rsplit_once(':') {
+        Some((name, port)) if !port.is_empty() && port.chars().all(|c| c.is_ascii_digit()) => {
+            name.to_string()
+        }
+        _ => bare.to_string(),
+    }
+}
 
 use crate::reader::Reader;
 use crate::{DataFrame, GgsqlError, Result};
@@ -15,6 +40,7 @@ use arrow::array::*;
 #[cfg(test)]
 use arrow::datatypes::DataType;
 use ffi::*;
+use std::cell::RefCell;
 use std::sync::Arc;
 use wrapper::{Connection, Statement};
 
@@ -26,9 +52,57 @@ fn take_dialect_override(conn_str: &str) -> (String, Option<String>) {
     (conn_str, ggsql.dialect)
 }
 
+/// Whether a driver error means the credential the registry hook supplied
+/// has expired, by the entry's `odbc_expired_credential_errors`.
+fn is_expired_credential(entry: &super::registry::DatabaseEntry, error: &str) -> bool {
+    let error = error.to_lowercase();
+    entry
+        .odbc_expired_credential_errors
+        .iter()
+        .any(|needle| error.contains(needle))
+}
+
+/// Run `attempt`; if it fails with an expired credential for `entry`, run
+/// `reconnect` and then `attempt` once more. A second failure, or a failure
+/// to reconnect, is returned as is.
+fn retry_after_expired_credential<T>(
+    entry: Option<&super::registry::DatabaseEntry>,
+    attempt: impl Fn() -> Result<T>,
+    reconnect: impl FnOnce() -> Result<()>,
+) -> Result<T> {
+    match attempt() {
+        Err(e) if entry.is_some_and(|entry| is_expired_credential(entry, &e.to_string())) => {
+            reconnect()?;
+            attempt()
+        }
+        result => result,
+    }
+}
+
+/// Run `drop` for registered table `name` and forget it. A table that is no
+/// longer registered, because a reconnect dropped it, needs no `drop`.
+fn drop_registered_table(
+    tables: &crate::reader::RegisteredTables,
+    name: &str,
+    drop: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    if !tables.is_registered(name) {
+        return Ok(());
+    }
+    drop()?;
+    tables.note_unregistered(name);
+    Ok(())
+}
+
 /// Generic ODBC reader implementing the `Reader` trait.
 pub struct OdbcReader {
-    connection: Connection,
+    /// Replaced by `reconnect` after a credential expires.
+    connection: RefCell<Connection>,
+    /// The connection string before the credential hook ran, so a reconnect
+    /// can run the hook again and pick up a refreshed credential.
+    unresolved_conn_str: String,
+    /// The registry entry for the connected backend, when one matched.
+    entry: Option<&'static super::registry::DatabaseEntry>,
     dialect: super::DialectRef,
     registered_tables: crate::reader::RegisteredTables,
     batch_size: usize,
@@ -73,32 +147,8 @@ impl OdbcReader {
             (None, None) => None,
         };
 
-        // Backend-specific credential resolution (Snowflake Workbench OAuth
-        // tokens, `ConnectionName=` lookup), dispatched through the registry
-        // on the `Driver=` value — the DBMS name isn't known until after
-        // connecting, which is too late to supply credentials.
-        let driver = super::connection::extract_odbc_value(&conn_str, "driver");
-        if let Some(apply) = super::registry::detect(None, driver.as_deref())
-            .ok()
-            .and_then(|e| e.odbc_credential_provider)
-        {
-            apply(&mut conn_str);
-        }
-
-        let connection = match Connection::connect(wrapper::odbc_env()?, &conn_str) {
-            Ok(c) => c,
-            Err(e) => {
-                // unixODBC IM005 ("Driver's SQLAllocHandle on
-                // SQL_HANDLE_DBC failed"): some drivers (MonetDB) refuse
-                // DBC allocation under an ODBC 3.80 environment. Retry once
-                // under 3.0 semantics before giving up.
-                if e.to_string().contains("IM005") {
-                    Connection::connect(wrapper::odbc_env_legacy()?, &conn_str)?
-                } else {
-                    return Err(e);
-                }
-            }
-        };
+        let unresolved_conn_str = conn_str;
+        let (connection, conn_str) = Self::connect(&unresolved_conn_str)?;
 
         let dbms_name = connection.dbms_name();
         let driver = super::connection::extract_odbc_value(&conn_str, "driver");
@@ -128,18 +178,69 @@ impl OdbcReader {
         let numeric_as_double = entry.is_some_and(|e| e.odbc_numeric_as_double);
 
         Ok(Self {
-            connection,
+            connection: RefCell::new(connection),
+            unresolved_conn_str,
+            entry,
             dialect,
             registered_tables: crate::reader::RegisteredTables::new(),
             batch_size,
             numeric_as_double,
         })
     }
-}
 
-impl Reader for OdbcReader {
-    fn execute_sql(&self, sql: &str) -> Result<DataFrame> {
-        let cursor = self.connection.execute(sql)?;
+    /// Run the backend's credential hook on `unresolved_conn_str` and
+    /// connect. Returns the connection and the connection string it used.
+    fn connect(unresolved_conn_str: &str) -> Result<(Connection, String)> {
+        let mut conn_str = unresolved_conn_str.to_string();
+
+        // Backend-specific credential resolution (Snowflake and Databricks
+        // Workbench OAuth tokens, Snowflake `ConnectionName=` lookup),
+        // dispatched through the registry
+        // on the `Driver=` value — the DBMS name isn't known until after
+        // connecting, which is too late to supply credentials.
+        let driver = super::connection::extract_odbc_value(&conn_str, "driver");
+        if let Some(apply) = super::registry::detect(None, driver.as_deref())
+            .ok()
+            .and_then(|e| e.odbc_credential_provider)
+        {
+            apply(&mut conn_str);
+        }
+
+        let connection = match Connection::connect(wrapper::odbc_env()?, &conn_str) {
+            Ok(c) => c,
+            Err(e) => {
+                // unixODBC IM005 ("Driver's SQLAllocHandle on
+                // SQL_HANDLE_DBC failed"): some drivers (MonetDB) refuse
+                // DBC allocation under an ODBC 3.80 environment. Retry once
+                // under 3.0 semantics before giving up.
+                if e.to_string().contains("IM005") {
+                    Connection::connect(wrapper::odbc_env_legacy()?, &conn_str)?
+                } else {
+                    return Err(e);
+                }
+            }
+        };
+        Ok((connection, conn_str))
+    }
+
+    /// Replace the connection with a new one, re-running the credential
+    /// hook. Temp tables registered on the old connection are gone, so the
+    /// reader forgets their names.
+    fn reconnect(&self) -> Result<()> {
+        let (connection, _) = Self::connect(&self.unresolved_conn_str)?;
+        *self.connection.borrow_mut() = connection;
+        self.registered_tables.clear();
+        Ok(())
+    }
+
+    /// Run `attempt`; if the credential the hook supplied has expired,
+    /// reconnect and run it once more.
+    fn with_credential_retry<T>(&self, attempt: impl Fn() -> Result<T>) -> Result<T> {
+        retry_after_expired_credential(self.entry, attempt, || self.reconnect())
+    }
+
+    fn execute_sql_once(&self, sql: &str) -> Result<DataFrame> {
+        let cursor = self.connection.borrow().execute(sql)?;
 
         let Some(cursor) = cursor else {
             return Ok(DataFrame::empty());
@@ -151,12 +252,11 @@ impl Reader for OdbcReader {
         })
     }
 
-    fn register(&self, name: &str, df: DataFrame, replace: bool) -> Result<()> {
-        super::validate_table_name(name)?;
-
+    /// Create temp table `name` from `df` on the current connection.
+    fn register_once(&self, name: &str, df: &DataFrame, replace: bool) -> Result<()> {
         if replace {
             let drop_sql = self.dialect.drop_table_sql(name);
-            let _ = self.connection.execute(&drop_sql);
+            let _ = self.connection.borrow().execute(&drop_sql);
         }
 
         let schema = df.schema();
@@ -170,7 +270,7 @@ impl Reader for OdbcReader {
             })
             .collect();
         for create_sql in self.dialect.sql_create_empty_temp_table(name, &col_defs) {
-            self.connection.execute(&create_sql).map_err(|e| {
+            self.connection.borrow().execute(&create_sql).map_err(|e| {
                 GgsqlError::ReaderError(format!("Failed to create temp table '{}': {}", name, e))
             })?;
         }
@@ -201,7 +301,7 @@ impl Reader for OdbcReader {
                 })
                 .collect();
 
-            let prepared = self.connection.prepare(&insert_sql).map_err(|e| {
+            let prepared = self.connection.borrow().prepare(&insert_sql).map_err(|e| {
                 GgsqlError::ReaderError(format!("Failed to prepare INSERT for '{}': {}", name, e))
             })?;
 
@@ -248,6 +348,17 @@ impl Reader for OdbcReader {
         self.registered_tables.note_registered(name);
         Ok(())
     }
+}
+
+impl Reader for OdbcReader {
+    fn execute_sql(&self, sql: &str) -> Result<DataFrame> {
+        self.with_credential_retry(|| self.execute_sql_once(sql))
+    }
+
+    fn register(&self, name: &str, df: DataFrame, replace: bool) -> Result<()> {
+        super::validate_table_name(name)?;
+        self.with_credential_retry(|| self.register_once(name, &df, replace))
+    }
 
     fn unregister(&self, name: &str) -> Result<()> {
         if !self.registered_tables.is_registered(name) {
@@ -258,12 +369,20 @@ impl Reader for OdbcReader {
         }
 
         let sql = self.dialect.drop_table_sql(name);
-        self.connection.execute(&sql).map_err(|e| {
-            GgsqlError::ReaderError(format!("Failed to unregister table '{}': {}", name, e))
-        })?;
-
-        self.registered_tables.note_unregistered(name);
-        Ok(())
+        self.with_credential_retry(|| {
+            drop_registered_table(&self.registered_tables, name, || {
+                self.connection
+                    .borrow()
+                    .execute(&sql)
+                    .map(|_| ())
+                    .map_err(|e| {
+                        GgsqlError::ReaderError(format!(
+                            "Failed to unregister table '{}': {}",
+                            name, e
+                        ))
+                    })
+            })
+        })
     }
 
     fn execute(&self, query: &str) -> Result<super::ResolvedSpec> {
@@ -275,23 +394,39 @@ impl Reader for OdbcReader {
     }
 
     fn list_catalogs(&self) -> Result<Vec<String>> {
-        // ODBC spec: CatalogName="%", SchemaName="", TableName=""
-        let stmt = wrapper::sql_tables(&self.connection, Some("%"), Some(""), Some(""), None)?;
-        let df = cursor_to_dataframe(stmt, self.batch_size, self.numeric_as_double)?;
-        let mut catalogs = extract_string_column_ci(&df, "TABLE_CAT")?;
-        catalogs.sort();
-        catalogs.dedup();
-        Ok(catalogs)
+        self.with_credential_retry(|| {
+            // ODBC spec: CatalogName="%", SchemaName="", TableName=""
+            let stmt = wrapper::sql_tables(
+                &self.connection.borrow(),
+                Some("%"),
+                Some(""),
+                Some(""),
+                None,
+            )?;
+            let df = cursor_to_dataframe(stmt, self.batch_size, self.numeric_as_double)?;
+            let mut catalogs = extract_string_column_ci(&df, "TABLE_CAT")?;
+            catalogs.sort();
+            catalogs.dedup();
+            Ok(catalogs)
+        })
     }
 
     fn list_schemas(&self, _catalog: &str) -> Result<Vec<String>> {
-        // ODBC spec: CatalogName="", SchemaName="%", TableName=""
-        let stmt = wrapper::sql_tables(&self.connection, Some(""), Some("%"), Some(""), None)?;
-        let df = cursor_to_dataframe(stmt, self.batch_size, self.numeric_as_double)?;
-        let mut schemas = extract_string_column_ci(&df, "TABLE_SCHEM")?;
-        schemas.sort();
-        schemas.dedup();
-        Ok(schemas)
+        self.with_credential_retry(|| {
+            // ODBC spec: CatalogName="", SchemaName="%", TableName=""
+            let stmt = wrapper::sql_tables(
+                &self.connection.borrow(),
+                Some(""),
+                Some("%"),
+                Some(""),
+                None,
+            )?;
+            let df = cursor_to_dataframe(stmt, self.batch_size, self.numeric_as_double)?;
+            let mut schemas = extract_string_column_ci(&df, "TABLE_SCHEM")?;
+            schemas.sort();
+            schemas.dedup();
+            Ok(schemas)
+        })
     }
 
     fn list_tables(&self, catalog: &str, schema: &str) -> Result<Vec<super::TableInfo>> {
@@ -305,9 +440,17 @@ impl Reader for OdbcReader {
         } else {
             Some(schema)
         };
-        let stmt = wrapper::sql_tables(&self.connection, cat, sch, Some("%"), Some("TABLE,VIEW"))?;
-        let df = cursor_to_dataframe(stmt, self.batch_size, self.numeric_as_double)?;
-        extract_table_infos_ci(&df)
+        self.with_credential_retry(|| {
+            let stmt = wrapper::sql_tables(
+                &self.connection.borrow(),
+                cat,
+                sch,
+                Some("%"),
+                Some("TABLE,VIEW"),
+            )?;
+            let df = cursor_to_dataframe(stmt, self.batch_size, self.numeric_as_double)?;
+            extract_table_infos_ci(&df)
+        })
     }
 
     fn list_columns(
@@ -326,9 +469,12 @@ impl Reader for OdbcReader {
         } else {
             Some(schema)
         };
-        let stmt = wrapper::sql_columns(&self.connection, cat, sch, Some(table), None)?;
-        let df = cursor_to_dataframe(stmt, self.batch_size, self.numeric_as_double)?;
-        extract_column_infos_ci(&df)
+        self.with_credential_retry(|| {
+            let stmt =
+                wrapper::sql_columns(&self.connection.borrow(), cat, sch, Some(table), None)?;
+            let df = cursor_to_dataframe(stmt, self.batch_size, self.numeric_as_double)?;
+            extract_column_infos_ci(&df)
+        })
     }
 }
 
@@ -1157,7 +1303,10 @@ mod tests {
     #[ignore]
     fn pg_connect_and_detect_dialect() {
         let reader = try_connect(PG_DSN).expect("Cannot connect to PostgreSQL ODBC DSN");
-        assert_eq!(reader.connection.dbms_name().as_deref(), Some("PostgreSQL"));
+        assert_eq!(
+            reader.connection.borrow().dbms_name().as_deref(),
+            Some("PostgreSQL")
+        );
     }
 
     #[test]
@@ -1663,7 +1812,7 @@ mod tests {
     #[ignore]
     fn sqlite_connect_and_detect_dialect() {
         let reader = try_connect(SQLITE_DSN).expect("Cannot connect to SQLite ODBC DSN");
-        let dbms = reader.connection.dbms_name().unwrap_or_default();
+        let dbms = reader.connection.borrow().dbms_name().unwrap_or_default();
         assert!(
             dbms.to_lowercase().contains("sqlite"),
             "Expected SQLite, got: {}",
@@ -1781,5 +1930,173 @@ mod tests {
         assert_eq!(result.height(), 3);
 
         reader.unregister("__ggsql_test_reg").unwrap();
+    }
+
+    /// The error a Databricks statement returned after its Workbench token
+    /// expired, as recorded on Workbench (Simba Spark ODBC, SQLSTATE 08006).
+    const DATABRICKS_EXPIRED: &str = "ODBC execute failed: [08006] [RStudio][ThriftExtension] (10) Access token expired:  Bearer error=\"invalid_token\", error_description=\"The access token expired\"";
+
+    fn entry(scheme: &str) -> &'static crate::reader::registry::DatabaseEntry {
+        crate::reader::registry::detect(Some(scheme), None).unwrap()
+    }
+
+    #[test]
+    fn test_databricks_expired_token_is_expired_credential() {
+        assert!(is_expired_credential(
+            entry("databricks"),
+            DATABRICKS_EXPIRED
+        ));
+    }
+
+    #[test]
+    fn test_expired_credential_match_ignores_case() {
+        assert!(is_expired_credential(
+            entry("databricks"),
+            "ACCESS TOKEN EXPIRED"
+        ));
+    }
+
+    #[test]
+    fn test_syntax_error_is_not_expired_credential() {
+        let syntax =
+            "ODBC execute failed: [42000] [RStudio][Hardy] (80) Syntax or semantic analysis error";
+        assert!(!is_expired_credential(entry("databricks"), syntax));
+    }
+
+    #[test]
+    fn test_generic_08006_is_not_expired_credential() {
+        let dropped = "ODBC execute failed: [08006] Communication link failure";
+        assert!(!is_expired_credential(entry("databricks"), dropped));
+    }
+
+    #[test]
+    fn test_snowflake_entry_does_not_match_databricks_expiry() {
+        assert!(!is_expired_credential(
+            entry("snowflake"),
+            DATABRICKS_EXPIRED
+        ));
+    }
+
+    #[test]
+    fn test_retry_reconnects_once_after_expired_credential() {
+        let attempts = std::cell::Cell::new(0);
+        let reconnects = std::cell::Cell::new(0);
+        let result = retry_after_expired_credential(
+            Some(entry("databricks")),
+            || {
+                attempts.set(attempts.get() + 1);
+                if attempts.get() == 1 {
+                    Err(GgsqlError::ReaderError(DATABRICKS_EXPIRED.into()))
+                } else {
+                    Ok(42)
+                }
+            },
+            || {
+                reconnects.set(reconnects.get() + 1);
+                Ok(())
+            },
+        );
+        assert_eq!(result.unwrap(), 42);
+        assert_eq!(attempts.get(), 2);
+        assert_eq!(reconnects.get(), 1);
+    }
+
+    #[test]
+    fn test_retry_returns_second_failure_without_reconnecting_again() {
+        let attempts = std::cell::Cell::new(0);
+        let reconnects = std::cell::Cell::new(0);
+        let result: Result<i32> = retry_after_expired_credential(
+            Some(entry("databricks")),
+            || {
+                attempts.set(attempts.get() + 1);
+                Err(GgsqlError::ReaderError(DATABRICKS_EXPIRED.into()))
+            },
+            || {
+                reconnects.set(reconnects.get() + 1);
+                Ok(())
+            },
+        );
+        assert!(result
+            .unwrap_err()
+            .to_string()
+            .contains("Access token expired"));
+        assert_eq!(attempts.get(), 2);
+        assert_eq!(reconnects.get(), 1);
+    }
+
+    #[test]
+    fn test_retry_leaves_other_errors_alone() {
+        let attempts = std::cell::Cell::new(0);
+        let reconnects = std::cell::Cell::new(0);
+        let result: Result<i32> = retry_after_expired_credential(
+            Some(entry("databricks")),
+            || {
+                attempts.set(attempts.get() + 1);
+                Err(GgsqlError::ReaderError("[42000] Syntax error".into()))
+            },
+            || {
+                reconnects.set(reconnects.get() + 1);
+                Ok(())
+            },
+        );
+        assert!(result.is_err());
+        assert_eq!(attempts.get(), 1);
+        assert_eq!(reconnects.get(), 0);
+    }
+
+    #[test]
+    fn test_retry_returns_reconnect_failure() {
+        let result: Result<i32> = retry_after_expired_credential(
+            Some(entry("databricks")),
+            || Err(GgsqlError::ReaderError(DATABRICKS_EXPIRED.into())),
+            || {
+                Err(GgsqlError::ReaderError(
+                    "ODBC connect failed: no token".into(),
+                ))
+            },
+        );
+        assert!(result.unwrap_err().to_string().contains("no token"));
+    }
+
+    #[test]
+    fn test_unregister_retry_succeeds_when_reconnect_dropped_the_table() {
+        let tables = crate::reader::RegisteredTables::new();
+        tables.note_registered("t");
+        let drops = std::cell::Cell::new(0);
+        let result = retry_after_expired_credential(
+            Some(entry("databricks")),
+            || {
+                drop_registered_table(&tables, "t", || {
+                    drops.set(drops.get() + 1);
+                    Err(GgsqlError::ReaderError(DATABRICKS_EXPIRED.into()))
+                })
+            },
+            || {
+                tables.clear();
+                Ok(())
+            },
+        );
+        assert!(result.is_ok());
+        assert_eq!(drops.get(), 1);
+        assert!(!tables.is_registered("t"));
+    }
+
+    #[test]
+    fn test_drop_registered_table_keeps_name_when_drop_fails() {
+        let tables = crate::reader::RegisteredTables::new();
+        tables.note_registered("t");
+        let result = drop_registered_table(&tables, "t", || {
+            Err(GgsqlError::ReaderError("[42000] Syntax error".into()))
+        });
+        assert!(result.is_err());
+        assert!(tables.is_registered("t"));
+    }
+
+    #[test]
+    fn test_drop_registered_table_forgets_name_after_drop() {
+        let tables = crate::reader::RegisteredTables::new();
+        tables.note_registered("t");
+        drop_registered_table(&tables, "t", || Ok(())).unwrap();
+        assert!(!tables.is_registered("t"));
     }
 }

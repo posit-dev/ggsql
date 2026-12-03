@@ -33,6 +33,14 @@ determines whether text boxes get drawn and additional settings `padding`,
   results in an in-memory cache of its own within one byte budget
   (`--results-max-bytes`, default 1 GB, or the `ggsql.resultsMemory`
   setting) and never changes the session's reader or dialect (#595).
+- ODBC connections to Databricks now pick up Posit Workbench managed
+  credentials, as Snowflake ones already did: when a connection string names
+  the Workbench workspace in `Host=` and has no credentials of its own, the
+  Workbench OAuth token is added.
+  These tokens last about an hour; when a statement, a catalog lookup for the
+  Connections pane, or registering or unregistering a table fails because its
+  token has expired, ggsql reconnects with the current Workbench token and
+  tries once more. Tables registered before the reconnect are gone after it.
 
 ### Changed
 
@@ -40,6 +48,13 @@ determines whether text boxes get drawn and additional settings `padding`,
   `SCALE ... LABEL`.
 - **Breaking**: The `LABEL` clause is renamed to `TITLE`. The keyword `title`
   is now `main` and the `subtitle` keyword is now `sub`.
+- On Posit Workbench, ODBC connections to Snowflake get the Workbench OAuth
+  token only when `Server=` names the Workbench account (its public or
+  PrivateLink hostname, or the host Workbench names) and the string sets no
+  `Token=`, `UID=` with `PWD=`, or `Authenticator=` other than `oauth`. A
+  string for another account no longer receives the token.
+- ODBC connection strings are read with braced values (`{...}`) kept whole
+  and keys matched exactly, so `ProxyUID=` is no longer read as `UID=`.
 - Registering a DataFrame of more than 2,048 rows with the DuckDB reader
   appends it with DuckDB's Arrow appender rather than one `INSERT` per
   2,048-row chunk, about twice as fast on large frames (#617).
