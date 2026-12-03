@@ -455,6 +455,18 @@ const SUMMARY_PARAMS: &[ParamDefinition] = &[
 ];
 
 impl Summary {
+    /// Validate everything checkable without the query result's schema: the
+    /// operation and `settings`.
+    pub fn validate(&self) -> Result<(), String> {
+        self.operation.validate()?;
+        self.validate_settings()
+    }
+
+    /// Validate `settings` against `SUMMARY_PARAMS`.
+    pub fn validate_settings(&self) -> Result<(), String> {
+        crate::params::validate_parameters(&self.settings, SUMMARY_PARAMS, "SUMMARISE setting")
+    }
+
     /// Validate `settings` against `SUMMARY_PARAMS` and resolve each to its
     /// effective value: the user's value if present, otherwise the
     /// definition's default.
@@ -492,34 +504,34 @@ mod tests {
     }
 
     #[test]
-    fn summary_resolve_settings_accepts_place_and_rowlabel() {
+    fn summary_validate_settings_accepts_place_and_rowlabel() {
         let settings = crate::params! { "place" => "top", "rowlabel" => "Average" };
 
-        assert!(summary_with_settings(settings).resolve_settings().is_ok());
+        assert!(summary_with_settings(settings).validate_settings().is_ok());
     }
 
     #[test]
-    fn summary_resolve_settings_accepts_missing_options() {
+    fn summary_validate_settings_accepts_missing_options() {
         for value in ["propagate", "drop"] {
             let settings = crate::params! { "missing" => value };
-            assert!(summary_with_settings(settings).resolve_settings().is_ok());
+            assert!(summary_with_settings(settings).validate_settings().is_ok());
         }
         let settings = crate::params! { "missing" => "ignore" };
-        assert!(summary_with_settings(settings).resolve_settings().is_err());
+        assert!(summary_with_settings(settings).validate_settings().is_err());
     }
 
     #[test]
-    fn summary_resolve_settings_rejects_a_non_string_rowlabel() {
+    fn summary_validate_settings_rejects_a_non_string_rowlabel() {
         let settings = crate::params! { "rowlabel" => 1.0 };
 
-        assert!(summary_with_settings(settings).resolve_settings().is_err());
+        assert!(summary_with_settings(settings).validate_settings().is_err());
     }
 
     #[test]
-    fn summary_resolve_settings_rejects_an_unknown_setting() {
+    fn summary_validate_settings_rejects_an_unknown_setting() {
         let settings = crate::params! { "colour" => "red" };
 
-        assert!(summary_with_settings(settings).resolve_settings().is_err());
+        assert!(summary_with_settings(settings).validate_settings().is_err());
     }
 
     #[test]

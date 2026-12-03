@@ -24,7 +24,7 @@ use crate::{ColumnSection, DataFrame, Format, GgsqlError, Result, Spanner};
 /// any `gather`-ing spanner and then for stub columns. A `place => 'top'`
 /// facet consumes its columns as group labels; a `place => 'left'` facet
 /// keeps them as group stub columns. `spans` must already be resolved
-/// (`Table::resolve_spanners`).
+/// (`Table::setup_spanners`).
 pub(super) fn setup_columns(
     df: &DataFrame,
     spans: &[Spanner],
@@ -522,7 +522,7 @@ mod tests {
         let titles = extract_table_titles(&mut labels);
         let column_names = df.get_column_names();
         let spans = table
-            .resolve_spanners(&labels, Some(&column_names))
+            .setup_spanners(&labels, &column_names)
             .map_err(GgsqlError::ValidationError)?;
         let formats = setup_formats(df, &table.formats, &spans)?;
         let columns = setup_columns(df, &spans, &labels, &formats, None);
@@ -547,7 +547,7 @@ mod tests {
         let (mut df, rows) = setup_rows(df.clone(), facet)?;
         let column_names = df.get_column_names();
         let spans = table
-            .resolve_spanners(&labels, Some(&column_names))
+            .setup_spanners(&labels, &column_names)
             .map_err(GgsqlError::ValidationError)?;
         let formats = setup_formats(&df, &table.formats, &spans)?;
         let summaries = setup_summaries(&mut df, &formats, &table.summaries)?;

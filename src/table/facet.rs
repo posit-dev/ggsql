@@ -32,9 +32,18 @@ const TABLE_FACET_PARAMS: &[ParamDefinition] = &[
     },
 ];
 
+/// Validate a table facet's settings: no unknown keys, every present value
+/// within its constraint. Passes `None` straight through.
+pub(crate) fn validate_settings(facet: &Option<Facet>) -> Result<(), String> {
+    if let Some(facet) = facet {
+        crate::params::validate_parameters(&facet.properties, TABLE_FACET_PARAMS, "FACET setting")?;
+    }
+    Ok(())
+}
+
 /// Validate a table facet's settings, apply defaults, and return the
 /// resolved facet. Passes `None` straight through.
-pub(crate) fn setup_facet(facet: &Option<Facet>) -> Result<Option<Facet>, String> {
+pub(crate) fn resolve_settings(facet: &Option<Facet>) -> Result<Option<Facet>, String> {
     let Some(facet) = facet else {
         return Ok(None);
     };
@@ -71,10 +80,10 @@ mod tests {
     }
 
     #[test]
-    fn setup_materializes_default_settings() {
+    fn resolve_settings_materializes_default_settings() {
         let facet = table_facet(Parameters::new());
 
-        let resolved = setup_facet(&Some(facet)).unwrap().unwrap();
+        let resolved = resolve_settings(&Some(facet)).unwrap().unwrap();
 
         assert_eq!(resolved.properties.get("place"), Some(&"left".into()));
         assert_eq!(resolved.properties.get("missing"), Some(&"last".into()));
@@ -82,23 +91,31 @@ mod tests {
     }
 
     #[test]
-    fn setup_passes_none_through() {
-        assert_eq!(setup_facet(&None).unwrap(), None);
+    fn resolve_settings_passes_none_through() {
+        assert_eq!(resolve_settings(&None).unwrap(), None);
     }
 
     #[test]
-    fn setup_rejects_an_invalid_place_value() {
+    fn validate_settings_rejects_an_invalid_place_value() {
         let settings = crate::params! { "place" => "bottom" };
-        assert!(setup_facet(&Some(table_facet(settings))).is_err());
+        assert!(validate_settings(&Some(table_facet(settings))).is_err());
+    }
+
+    #[test]
+    fn validate_settings_accepts_none_and_defaults() {
+        assert!(validate_settings(&None).is_ok());
+        assert!(validate_settings(&Some(table_facet(Parameters::new()))).is_ok());
     }
 
     #[test]
     fn groups_are_woven_only_when_place_is_top() {
         let settings = crate::params! { "place" => "top" };
-        let woven = setup_facet(&Some(table_facet(settings))).unwrap().unwrap();
+        let woven = resolve_settings(&Some(table_facet(settings)))
+            .unwrap()
+            .unwrap();
         assert!(groups_are_woven(&woven));
 
-        let left = setup_facet(&Some(table_facet(Parameters::new())))
+        let left = resolve_settings(&Some(table_facet(Parameters::new())))
             .unwrap()
             .unwrap();
         assert!(!groups_are_woven(&left));

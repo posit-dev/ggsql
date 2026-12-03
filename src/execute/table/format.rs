@@ -17,7 +17,7 @@ use crate::{ColumnSection, DataFrame, Format, GgsqlError, Result, Spanner};
 
 /// Validate every FORMAT's `SETTING` parameters, then reshape `formats`
 /// into one `Format` per column it covers. `spans` must already be resolved
-/// (`Table::resolve_spanners`) — a name matching a SPAN id expands to that
+/// (`Table::setup_spanners`) — a name matching a SPAN id expands to that
 /// span's columns.
 pub(super) fn setup_formats(
     df: &DataFrame,
@@ -26,7 +26,7 @@ pub(super) fn setup_formats(
 ) -> Result<HashMap<String, Format>> {
     for (idx, format) in formats.iter().enumerate() {
         format
-            .resolve_settings()
+            .validate_settings()
             .map_err(|e| GgsqlError::ValidationError(format!("FORMAT {}: {}", idx + 1, e)))?;
     }
 
@@ -49,12 +49,10 @@ pub(super) fn setup_formats(
     }
 
     // A column no clause claimed a section for resolves to the body.
-    // Settings were validated per clause above; resolving again post-merge
-    // only fills defaults.
+    // Settings were validated per clause above, so post-merge only fills
+    // defaults.
     for format in resolved.values_mut() {
-        format.settings = format
-            .resolve_settings()
-            .map_err(GgsqlError::ValidationError)?;
+        format.settings = format.with_default_settings();
         format.target.get_or_insert(ColumnSection::Body);
     }
     Ok(resolved)

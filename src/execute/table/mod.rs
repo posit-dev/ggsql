@@ -47,7 +47,8 @@ pub fn resolve_table_with_reader(query: &str, reader: &dyn Reader) -> Result<Res
         .find_map(Spec::into_table)
         .ok_or_else(|| GgsqlError::ValidationError("No table specification found".to_string()))?;
 
-    let facet = crate::table::setup_facet(&table.facet).map_err(GgsqlError::ValidationError)?;
+    let facet =
+        crate::table::resolve_facet_settings(&table.facet).map_err(GgsqlError::ValidationError)?;
     let mut labels = table.labels.clone();
     let titles = extract_table_titles(&mut labels);
 
@@ -72,7 +73,7 @@ pub fn resolve_table_with_reader(query: &str, reader: &dyn Reader) -> Result<Res
 
     let column_names = df.get_column_names();
     let spans = table
-        .resolve_spanners(&labels, Some(&column_names))
+        .setup_spanners(&labels, &column_names)
         .map_err(GgsqlError::ValidationError)?;
     // The shape both create_table_columns (SETTING) and apply_formatting
     // (RENAMING) read from. Resolved after spans so a FORMAT column entry
@@ -810,7 +811,7 @@ mod integration_tests {
 
     #[test]
     fn test_tabulate_span_unknown_column_errors_even_with_gather_disabled() {
-        // Table::resolve_spanners checks every OVER entry regardless of
+        // Table::setup_spanners checks every OVER entry regardless of
         // gather, so this errors even though gather_columns itself (the
         // only place that also checks column existence) is skipped here.
         let reader = reader_with_sales();

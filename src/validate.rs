@@ -312,58 +312,14 @@ pub fn validate(query: &str) -> Result<Validated> {
         });
     }
 
-    // Validate each SPAN's SETTING parameters (unknown key, or wrong shape
-    // for a recognized one) — mirrors the per-layer settings validation
-    // above.
+    // Validate the table's clauses (settings, spanner ids, boundaries,
+    // operations) — mirrors the per-layer settings validation above.
     if let Some(table) = first_table {
-        for (idx, spanner) in table.spans.iter().enumerate() {
-            if let Err(e) = spanner.resolve_settings() {
-                errors.push(ValidationError {
-                    message: format!("SPAN {}: {}", idx + 1, e),
-                    location: None,
-                });
-            }
-        }
-
-        match table.resolve_spanner_ids() {
-            Ok(resolved_spans) => {
-                if let Err(e) = table.validate_boundaries(&resolved_spans) {
-                    errors.push(ValidationError {
-                        message: e,
-                        location: None,
-                    });
-                }
-            }
-            Err(e) => errors.push(ValidationError {
-                message: e,
+        for message in table.validate() {
+            errors.push(ValidationError {
+                message,
                 location: None,
-            }),
-        }
-
-        // Validate each FORMAT's SETTING parameters the same way.
-        for (idx, format) in table.formats.iter().enumerate() {
-            if let Err(e) = format.resolve_settings() {
-                errors.push(ValidationError {
-                    message: format!("FORMAT {}: {}", idx + 1, e),
-                    location: None,
-                });
-            }
-        }
-
-        // And each SUMMARISE's operation and SETTING parameters.
-        for (idx, summary) in table.summaries.iter().enumerate() {
-            if let Err(e) = summary.operation.validate() {
-                errors.push(ValidationError {
-                    message: format!("SUMMARISE {}: {}", idx + 1, e),
-                    location: None,
-                });
-            }
-            if let Err(e) = summary.resolve_settings() {
-                errors.push(ValidationError {
-                    message: format!("SUMMARISE {}: {}", idx + 1, e),
-                    location: None,
-                });
-            }
+            });
         }
     }
 
@@ -439,6 +395,13 @@ mod tests {
             validate("SELECT 1 AS x TABULATE * FORMAT x SETTING bogus => 1 VISUALISE x DRAW point")
                 .unwrap();
         assert!(!validated.valid());
+    }
+
+    #[test]
+    fn test_validate_table_facet_rejects_an_unknown_setting() {
+        let validated = validate("TABULATE * FROM sales FACET region SETTING bogus => 1").unwrap();
+        assert!(!validated.valid());
+        assert!(validated.errors()[0].message.starts_with("FACET: "));
     }
 
     #[test]
