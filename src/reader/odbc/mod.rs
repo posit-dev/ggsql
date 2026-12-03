@@ -79,6 +79,21 @@ fn retry_after_expired_credential<T>(
     }
 }
 
+/// Run `drop` for registered table `name` and forget it. A table that is no
+/// longer registered, because a reconnect dropped it, needs no `drop`.
+fn drop_registered_table(
+    tables: &crate::reader::RegisteredTables,
+    name: &str,
+    drop: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    if !tables.is_registered(name) {
+        return Ok(());
+    }
+    drop()?;
+    tables.note_unregistered(name);
+    Ok(())
+}
+
 /// Generic ODBC reader implementing the `Reader` trait.
 pub struct OdbcReader {
     /// Replaced by `reconnect` after a credential expires.
@@ -236,16 +251,9 @@ impl OdbcReader {
             GgsqlError::ReaderError(format!("{e} [statement: {snippet}]"))
         })
     }
-}
 
-impl Reader for OdbcReader {
-    fn execute_sql(&self, sql: &str) -> Result<DataFrame> {
-        self.with_credential_retry(|| self.execute_sql_once(sql))
-    }
-
-    fn register(&self, name: &str, df: DataFrame, replace: bool) -> Result<()> {
-        super::validate_table_name(name)?;
-
+    /// Create temp table `name` from `df` on the current connection.
+    fn register_once(&self, name: &str, df: &DataFrame, replace: bool) -> Result<()> {
         if replace {
             let drop_sql = self.dialect.drop_table_sql(name);
             let _ = self.connection.borrow().execute(&drop_sql);
@@ -340,6 +348,17 @@ impl Reader for OdbcReader {
         self.registered_tables.note_registered(name);
         Ok(())
     }
+}
+
+impl Reader for OdbcReader {
+    fn execute_sql(&self, sql: &str) -> Result<DataFrame> {
+        self.with_credential_retry(|| self.execute_sql_once(sql))
+    }
+
+    fn register(&self, name: &str, df: DataFrame, replace: bool) -> Result<()> {
+        super::validate_table_name(name)?;
+        self.with_credential_retry(|| self.register_once(name, &df, replace))
+    }
 
     fn unregister(&self, name: &str) -> Result<()> {
         if !self.registered_tables.is_registered(name) {
@@ -350,12 +369,20 @@ impl Reader for OdbcReader {
         }
 
         let sql = self.dialect.drop_table_sql(name);
-        self.connection.borrow().execute(&sql).map_err(|e| {
-            GgsqlError::ReaderError(format!("Failed to unregister table '{}': {}", name, e))
-        })?;
-
-        self.registered_tables.note_unregistered(name);
-        Ok(())
+        self.with_credential_retry(|| {
+            drop_registered_table(&self.registered_tables, name, || {
+                self.connection
+                    .borrow()
+                    .execute(&sql)
+                    .map(|_| ())
+                    .map_err(|e| {
+                        GgsqlError::ReaderError(format!(
+                            "Failed to unregister table '{}': {}",
+                            name, e
+                        ))
+                    })
+            })
+        })
     }
 
     fn execute(&self, query: &str) -> Result<super::ResolvedSpec> {
@@ -2029,5 +2056,47 @@ mod tests {
             },
         );
         assert!(result.unwrap_err().to_string().contains("no token"));
+    }
+
+    #[test]
+    fn test_unregister_retry_succeeds_when_reconnect_dropped_the_table() {
+        let tables = crate::reader::RegisteredTables::new();
+        tables.note_registered("t");
+        let drops = std::cell::Cell::new(0);
+        let result = retry_after_expired_credential(
+            Some(entry("databricks")),
+            || {
+                drop_registered_table(&tables, "t", || {
+                    drops.set(drops.get() + 1);
+                    Err(GgsqlError::ReaderError(DATABRICKS_EXPIRED.into()))
+                })
+            },
+            || {
+                tables.clear();
+                Ok(())
+            },
+        );
+        assert!(result.is_ok());
+        assert_eq!(drops.get(), 1);
+        assert!(!tables.is_registered("t"));
+    }
+
+    #[test]
+    fn test_drop_registered_table_keeps_name_when_drop_fails() {
+        let tables = crate::reader::RegisteredTables::new();
+        tables.note_registered("t");
+        let result = drop_registered_table(&tables, "t", || {
+            Err(GgsqlError::ReaderError("[42000] Syntax error".into()))
+        });
+        assert!(result.is_err());
+        assert!(tables.is_registered("t"));
+    }
+
+    #[test]
+    fn test_drop_registered_table_forgets_name_after_drop() {
+        let tables = crate::reader::RegisteredTables::new();
+        tables.note_registered("t");
+        drop_registered_table(&tables, "t", || Ok(())).unwrap();
+        assert!(!tables.is_registered("t"));
     }
 }
