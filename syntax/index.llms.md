@@ -10,12 +10,12 @@ ggsql augments the standard SQL syntax with a number of new clauses to describe 
 - [`SCALE`](../syntax/clause/scale.llms.md) specifies how an aesthetic should be scaled
 - [`FACET`](../syntax/clause/facet.llms.md) describes how data should be split into small multiples
 - [`PROJECT`](../syntax/clause/project.llms.md) is used for selecting the coordinate system to use
-- [`LABEL`](../syntax/clause/label.llms.md) is used to manually add titles to the plot or the various axes and legends
+- [`TITLE`](../syntax/clause/title.llms.md) is used to manually add titles to the plot or the various axes and legends
 
 ## Table clauses
 
 - [`TABULATE`](../syntax/clause/tabulate.llms.md) initialises the table part of the query
-- [`LABEL`](../syntax/clause/label-tabulate.llms.md) is used to manually change column labels and titles
+- [`TITLE`](../syntax/clause/title-tabulate.llms.md) is used to manually change column labels and titles
 - [`SPAN`](../syntax/clause/span.llms.md) can be used to group columns and display a label across them
 - [`FORMAT`](../syntax/clause/format.llms.md) declares formatting for columns
 - [`FACET`](../syntax/clause/facet-tabulate.llms.md) enables row-grouping operations on tables

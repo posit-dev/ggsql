@@ -211,8 +211,8 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
  <span class="dropdown-text"><code>PROJECT</code></span></a>
   </li>  
         <li>
-    <a class="dropdown-item" href="../../../syntax/clause/label.html">
- <span class="dropdown-text"><code>LABEL</code></span></a>
+    <a class="dropdown-item" href="../../../syntax/clause/title.html">
+ <span class="dropdown-text"><code>TITLE</code></span></a>
   </li>  
         <li><hr class="dropdown-divider"></li>
         <li>
@@ -220,8 +220,8 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
  <span class="dropdown-text"><code>TABULATE</code></span></a>
   </li>  
         <li>
-    <a class="dropdown-item" href="../../../syntax/clause/label-tabulate.html">
- <span class="dropdown-text"><code>LABEL</code></span></a>
+    <a class="dropdown-item" href="../../../syntax/clause/title-tabulate.html">
+ <span class="dropdown-text"><code>TITLE</code></span></a>
   </li>  
         <li>
     <a class="dropdown-item" href="../../../syntax/clause/span.html">
@@ -384,8 +384,8 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 </li>
           <li class="sidebar-item">
   <div class="sidebar-item-container"> 
-  <a href="../../../syntax/clause/label.html" class="sidebar-item-text sidebar-link">
- <span class="menu-text"><code>LABEL</code></span></a>
+  <a href="../../../syntax/clause/title.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text"><code>TITLE</code></span></a>
   </div>
 </li>
       </ul>
@@ -404,8 +404,8 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 </li>
           <li class="sidebar-item">
   <div class="sidebar-item-container"> 
-  <a href="../../../syntax/clause/label-tabulate.html" class="sidebar-item-text sidebar-link">
- <span class="menu-text"><code>LABEL</code></span></a>
+  <a href="../../../syntax/clause/title-tabulate.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text"><code>TITLE</code></span></a>
   </div>
 </li>
           <li class="sidebar-item">
@@ -812,7 +812,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <section id="examples" class="level2">
 <h2 class="anchored" data-anchor-id="examples">Examples</h2>
 <p>Segments are useful when you have known start and end points of the data. For example in a graph</p>
-<div id="f8d55423" class="cell" data-execution_count="1">
+<div id="1f949dc8" class="cell" data-execution_count="1">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb1"><pre class="sourceCode ggsql code-with-copy"><code class="sourceCode ggsql"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="kw">WITH</span> edges(x, y, xend, yend, type) <span class="kw">AS</span> (<span class="kw">VALUES</span></span>
 <span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a>    (<span class="dv">0</span>, <span class="dv">0</span>, <span class="dv">1</span>, <span class="dv">1</span>, <span class="st">'A'</span>),</span>
 <span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a>    (<span class="dv">1</span>, <span class="dv">1</span>, <span class="dv">2</span>, <span class="dv">1</span>, <span class="st">'A'</span>),</span>
@@ -835,15 +835,15 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 </div>
 </div>
 <p>Segments can also draw arbitrary diagonal connections between points. For example, marking a delta between two measurements:</p>
-<div id="73e49f77" class="cell" data-execution_count="2">
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb2"><pre class="sourceCode ggsql code-with-copy"><code class="sourceCode ggsql"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="kw">WITH</span> deltas(start_x, start_y, end_x, end_y, <span class="kw">label</span>) AS (VALUES</span>
+<div id="144cc632" class="cell" data-execution_count="2">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb2"><pre class="sourceCode ggsql code-with-copy"><code class="sourceCode ggsql"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="kw">WITH</span> deltas(start_x, start_y, end_x, end_y, <span class="kw">label</span>) <span class="kw">AS</span> (<span class="kw">VALUES</span></span>
 <span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a>    (<span class="dv">1</span>, <span class="dv">1</span>, <span class="dv">4</span>, <span class="dv">3</span>, <span class="st">'A → B'</span>),</span>
 <span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a>    (<span class="dv">2</span>, <span class="dv">4</span>, <span class="dv">5</span>, <span class="dv">2</span>, <span class="st">'C → D'</span>),</span>
 <span id="cb2-4"><a href="#cb2-4" aria-hidden="true" tabindex="-1"></a>    (<span class="dv">1</span>, <span class="dv">3</span>, <span class="dv">3</span>, <span class="dv">4</span>, <span class="st">'E → F'</span>)</span>
 <span id="cb2-5"><a href="#cb2-5" aria-hidden="true" tabindex="-1"></a>)</span>
-<span id="cb2-6"><a href="#cb2-6" aria-hidden="true" tabindex="-1"></a><span class="kw">VISUALISE</span> start_x <span class="kw">AS</span> x, start_y <span class="kw">AS</span> y, end_x <span class="kw">AS</span> xend, end_y <span class="kw">AS</span> yend <span class="kw">FROM</span> deltas</span>
+<span id="cb2-6"><a href="#cb2-6" aria-hidden="true" tabindex="-1"></a><span class="kw">VISUALISE</span> start_x <span class="kw">AS</span> <span class="at">x</span>, start_y <span class="kw">AS</span> <span class="at">y</span>, end_x <span class="kw">AS</span> <span class="at">xend</span>, end_y <span class="kw">AS</span> <span class="at">yend</span> <span class="kw">FROM</span> deltas</span>
 <span id="cb2-7"><a href="#cb2-7" aria-hidden="true" tabindex="-1"></a><span class="kw">DRAW</span> <span class="dt">segment</span></span>
-<span id="cb2-8"><a href="#cb2-8" aria-hidden="true" tabindex="-1"></a>  <span class="kw">MAPPING</span> <span class="kw">label</span> AS <span class="at">stroke</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<span id="cb2-8"><a href="#cb2-8" aria-hidden="true" tabindex="-1"></a>  <span class="kw">MAPPING</span> <span class="dt">label</span> AS <span class="at">stroke</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <div class="cell-output cell-output-display" data-execution_count="2">
 <div>
 <figure class="figure">

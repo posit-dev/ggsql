@@ -218,8 +218,8 @@ gradient teal.
  <span class="dropdown-text"><code>PROJECT</code></span></a>
   </li>  
         <li>
-    <a class="dropdown-item" href="../../syntax/clause/label.html">
- <span class="dropdown-text"><code>LABEL</code></span></a>
+    <a class="dropdown-item" href="../../syntax/clause/title.html">
+ <span class="dropdown-text"><code>TITLE</code></span></a>
   </li>  
         <li><hr class="dropdown-divider"></li>
         <li>
@@ -227,8 +227,8 @@ gradient teal.
  <span class="dropdown-text"><code>TABULATE</code></span></a>
   </li>  
         <li>
-    <a class="dropdown-item" href="../../syntax/clause/label-tabulate.html">
- <span class="dropdown-text"><code>LABEL</code></span></a>
+    <a class="dropdown-item" href="../../syntax/clause/title-tabulate.html">
+ <span class="dropdown-text"><code>TITLE</code></span></a>
   </li>  
         <li>
     <a class="dropdown-item" href="../../syntax/clause/span.html">
@@ -391,8 +391,8 @@ gradient teal.
 </li>
           <li class="sidebar-item">
   <div class="sidebar-item-container"> 
-  <a href="../../syntax/clause/label.html" class="sidebar-item-text sidebar-link">
- <span class="menu-text"><code>LABEL</code></span></a>
+  <a href="../../syntax/clause/title.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text"><code>TITLE</code></span></a>
   </div>
 </li>
       </ul>
@@ -411,8 +411,8 @@ gradient teal.
 </li>
           <li class="sidebar-item">
   <div class="sidebar-item-container"> 
-  <a href="../../syntax/clause/label-tabulate.html" class="sidebar-item-text sidebar-link">
- <span class="menu-text"><code>LABEL</code></span></a>
+  <a href="../../syntax/clause/title-tabulate.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text"><code>TITLE</code></span></a>
   </div>
 </li>
           <li class="sidebar-item">
@@ -741,7 +741,7 @@ gradient teal.
   <li><a href="#to" id="toc-to" class="nav-link" data-scroll-target="#to"><code>TO</code></a></li>
   <li><a href="#via" id="toc-via" class="nav-link" data-scroll-target="#via"><code>VIA</code></a></li>
   <li><a href="#setting" id="toc-setting" class="nav-link" data-scroll-target="#setting"><code>SETTING</code></a></li>
-  <li><a href="#renaming" id="toc-renaming" class="nav-link" data-scroll-target="#renaming"><code>RENAMING</code></a></li>
+  <li><a href="#label" id="toc-label" class="nav-link" data-scroll-target="#label"><code>LABEL</code></a></li>
   </ul></li>
   </ul>
 <div class="toc-actions"><ul><li><a href="https://github.com/posit-dev/ggsql/issues" class="toc-action"><i class="bi bi-github"></i>Report an issue</a></li></ul></div></nav>
@@ -772,7 +772,7 @@ gradient teal.
 <section id="clause-syntax" class="level2">
 <h2 class="anchored" data-anchor-id="clause-syntax">Clause syntax</h2>
 <p>The <code>SCALE</code> clause takes a number of subclauses, all of them optional:</p>
-<p><code>ggsql SCALE &lt;type&gt; &lt;aesthetic&gt; FROM &lt;input-range&gt; TO &lt;output-range&gt; VIA &lt;transform&gt; SETTING &lt;parameter&gt; =&gt; &lt;value&gt;, ... RENAMING &lt;break-value&gt; =&gt; &lt;string&gt;, ...</code></p>
+<p><code>ggsql SCALE &lt;type&gt; &lt;aesthetic&gt; FROM &lt;input-range&gt; TO &lt;output-range&gt; VIA &lt;transform&gt; SETTING &lt;parameter&gt; =&gt; &lt;value&gt;, ... LABEL &lt;break-value&gt; =&gt; &lt;string&gt;, ...</code></p>
 <p>The <code>type</code> defines the class of scale to use. It can be one of five different types:</p>
 <ul>
 <li><code>CONTINUOUS</code> to interpret and treat data as continuous</li>
@@ -803,10 +803,10 @@ gradient teal.
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb4"><pre class="sourceCode ggsql code-with-copy"><code class="sourceCode ggsql"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="kw">SETTING</span> <span class="op">&lt;</span>parameter<span class="op">&gt;</span> <span class="op">=&gt;</span> <span class="op">&lt;</span>value<span class="op">&gt;</span>, ...</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>This clause behaves much like the <code>SETTINGS</code> clause in <code>DRAW</code>, in that it allows you to fine-tune specific behavior of the scale. Permissible settings depends on the scale type and are documented there.</p>
 </section>
-<section id="renaming" class="level3">
-<h3 class="anchored" data-anchor-id="renaming"><code>RENAMING</code></h3>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb5"><pre class="sourceCode ggsql code-with-copy"><code class="sourceCode ggsql"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a><span class="kw">RENAMING</span> <span class="op">&lt;</span>break<span class="op">-</span>value<span class="op">&gt;</span> <span class="op">=&gt;</span> <span class="op">&lt;</span>string<span class="op">&gt;</span>, ...</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<p>This clause works much like the <code>LABEL</code> clause but works on the break names of the scale. The general syntax is that you provide the name of the break on the left and what it should appear as on the right, e.g <code>'adelie' =&gt; 'Pygoscelis adeliae'</code>. The clause is understood as a look-up table in the sense that if you provide a renaming for a break that doesn’t appear in the scale then nothing will happen and if a break exists but doesn’t have a renaming defined it will go through unaltered. To suppress the label of a specific break you can rename it to <code>null</code>, e.g.&nbsp;<code>'adelie' =&gt; null</code>. This will not remove the break, only the label.</p>
+<section id="label" class="level3">
+<h3 class="anchored" data-anchor-id="label"><code>LABEL</code></h3>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb5"><pre class="sourceCode ggsql code-with-copy"><code class="sourceCode ggsql"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a><span class="kw">LABEL</span> <span class="op">&lt;</span>break<span class="op">-</span>value<span class="op">&gt;</span> <span class="op">=&gt;</span> <span class="op">&lt;</span>string<span class="op">&gt;</span>, ...</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>This clause works much like the <code>TITLE</code> clause but works on the break names of the scale. The general syntax is that you provide the name of the break on the left and what it should appear as on the right, e.g <code>'adelie' =&gt; 'Pygoscelis adeliae'</code>. The subclause is understood as a look-up table in the sense that if you provide a renaming for a break that doesn’t appear in the scale then nothing will happen and if a break exists but doesn’t have a renaming defined it will go through unaltered. To suppress the label of a specific break you can rename it to <code>null</code>, e.g.&nbsp;<code>'adelie' =&gt; null</code>. This will not remove the break, only the label.</p>
 <section id="break-formatting" class="level4">
 <h4 class="anchored" data-anchor-id="break-formatting">Break formatting</h4>
 <p>Apart from the direct renaming described above it is also possible to provide a formatting function to be applied to all breaks. The syntax for this is <code>* =&gt; '...'</code> with the content of the string on the right being a string interpolation format. The basic syntax for this is that the break value will be inserted into any place where <code>{}</code> appears. This means that e.g.&nbsp;<code>* =&gt; '{} species'</code> will result in the label “adelie species” for the break “adelie”. Besides simply inserting the value as-is, it is also possible to apply a formatter to the label before insertion by naming a formatter inside the curly braces prefixed with <code>:</code>. Known formatters are:</p>

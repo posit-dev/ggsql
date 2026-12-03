@@ -211,8 +211,8 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
  <span class="dropdown-text"><code>PROJECT</code></span></a>
   </li>  
         <li>
-    <a class="dropdown-item" href="../../../syntax/clause/label.html">
- <span class="dropdown-text"><code>LABEL</code></span></a>
+    <a class="dropdown-item" href="../../../syntax/clause/title.html">
+ <span class="dropdown-text"><code>TITLE</code></span></a>
   </li>  
         <li><hr class="dropdown-divider"></li>
         <li>
@@ -220,8 +220,8 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
  <span class="dropdown-text"><code>TABULATE</code></span></a>
   </li>  
         <li>
-    <a class="dropdown-item" href="../../../syntax/clause/label-tabulate.html">
- <span class="dropdown-text"><code>LABEL</code></span></a>
+    <a class="dropdown-item" href="../../../syntax/clause/title-tabulate.html">
+ <span class="dropdown-text"><code>TITLE</code></span></a>
   </li>  
         <li>
     <a class="dropdown-item" href="../../../syntax/clause/span.html">
@@ -384,8 +384,8 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 </li>
           <li class="sidebar-item">
   <div class="sidebar-item-container"> 
-  <a href="../../../syntax/clause/label.html" class="sidebar-item-text sidebar-link">
- <span class="menu-text"><code>LABEL</code></span></a>
+  <a href="../../../syntax/clause/title.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text"><code>TITLE</code></span></a>
   </div>
 </li>
       </ul>
@@ -404,8 +404,8 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 </li>
           <li class="sidebar-item">
   <div class="sidebar-item-container"> 
-  <a href="../../../syntax/clause/label-tabulate.html" class="sidebar-item-text sidebar-link">
- <span class="menu-text"><code>LABEL</code></span></a>
+  <a href="../../../syntax/clause/title-tabulate.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text"><code>TITLE</code></span></a>
   </div>
 </li>
           <li class="sidebar-item">
@@ -783,7 +783,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <h3 class="anchored" data-anchor-id="examples">Examples</h3>
 <section id="set-order-of-bars-using-input-range" class="level4">
 <h4 class="anchored" data-anchor-id="set-order-of-bars-using-input-range">Set order of bars using input range</h4>
-<div id="489d9cb2" class="cell" data-execution_count="1">
+<div id="2a37fdcc" class="cell" data-execution_count="1">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb1"><pre class="sourceCode ggsql code-with-copy"><code class="sourceCode ggsql"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="kw">VISUALISE</span> species <span class="kw">AS</span> <span class="at">x</span> <span class="kw">FROM</span> ggsql:penguins</span>
 <span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a><span class="kw">DRAW</span> <span class="dt">bar</span></span>
 <span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a><span class="kw">SCALE</span> <span class="at">x</span> <span class="kw">FROM</span> (<span class="st">'Chinstrap'</span>, <span class="st">'Gentoo'</span>, <span class="st">'Adelie'</span>)</span>
@@ -799,7 +799,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 </section>
 <section id="remove-a-category-by-omitting-it" class="level4">
 <h4 class="anchored" data-anchor-id="remove-a-category-by-omitting-it">Remove a category by omitting it</h4>
-<div id="c7c31b47" class="cell" data-execution_count="2">
+<div id="1c8ec7bc" class="cell" data-execution_count="2">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb2"><pre class="sourceCode ggsql code-with-copy"><code class="sourceCode ggsql"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="kw">VISUALISE</span> species <span class="kw">AS</span> <span class="at">x</span> <span class="kw">FROM</span> ggsql:penguins</span>
 <span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a><span class="kw">DRAW</span> <span class="dt">bar</span></span>
 <span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a><span class="kw">SCALE</span> <span class="at">x</span> <span class="kw">FROM</span> (<span class="st">'Adelie'</span>, <span class="st">'Chinstrap'</span>)</span>
@@ -815,7 +815,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 </section>
 <section id="explicitly-include-null-in-range-to-show-removed-data" class="level4">
 <h4 class="anchored" data-anchor-id="explicitly-include-null-in-range-to-show-removed-data">Explicitly include null in range to show removed data</h4>
-<div id="b689882a" class="cell" data-execution_count="3">
+<div id="20c91114" class="cell" data-execution_count="3">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb3"><pre class="sourceCode ggsql code-with-copy"><code class="sourceCode ggsql"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="kw">VISUALISE</span> island <span class="kw">AS</span> <span class="at">x</span> <span class="kw">FROM</span> ggsql:penguins</span>
 <span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a><span class="kw">DRAW</span> <span class="dt">bar</span></span>
 <span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a><span class="kw">SCALE</span> <span class="at">x</span> <span class="kw">FROM</span> (<span class="st">'Torgersen'</span>, <span class="st">'Biscoe'</span>, null)</span>
@@ -846,7 +846,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <h3 class="anchored" data-anchor-id="examples-1">Examples</h3>
 <section id="choose-a-different-color-palette" class="level4">
 <h4 class="anchored" data-anchor-id="choose-a-different-color-palette">Choose a different color palette</h4>
-<div id="44ff1769" class="cell" data-execution_count="4">
+<div id="a9fb3e61" class="cell" data-execution_count="4">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb4"><pre class="sourceCode ggsql code-with-copy"><code class="sourceCode ggsql"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="kw">VISUALISE</span> bill_len <span class="kw">AS</span> <span class="at">x</span>, bill_dep <span class="kw">AS</span> <span class="at">y</span>, island <span class="kw">AS</span> <span class="at">color</span> <span class="kw">FROM</span> ggsql:penguins</span>
 <span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a><span class="kw">DRAW</span> <span class="dt">point</span></span>
 <span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a><span class="kw">SCALE</span> <span class="at">color</span> <span class="kw">TO</span> tableau</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
@@ -861,7 +861,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 </section>
 <section id="construct-a-manual-output-range" class="level4">
 <h4 class="anchored" data-anchor-id="construct-a-manual-output-range">Construct a manual output range</h4>
-<div id="27045194" class="cell" data-execution_count="5">
+<div id="ae78b135" class="cell" data-execution_count="5">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb5"><pre class="sourceCode ggsql code-with-copy"><code class="sourceCode ggsql"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a><span class="kw">VISUALISE</span> bill_len <span class="kw">AS</span> <span class="at">x</span>, bill_dep <span class="kw">AS</span> <span class="at">y</span>, island <span class="kw">AS</span> <span class="at">shape</span> <span class="kw">FROM</span> ggsql:penguins</span>
 <span id="cb5-2"><a href="#cb5-2" aria-hidden="true" tabindex="-1"></a><span class="kw">DRAW</span> <span class="dt">point</span></span>
 <span id="cb5-3"><a href="#cb5-3" aria-hidden="true" tabindex="-1"></a><span class="kw">SCALE</span> <span class="at">shape</span> <span class="kw">TO</span> (<span class="st">'star'</span>, <span class="st">'circle'</span>, <span class="st">'diamond'</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
@@ -890,7 +890,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <h3 class="anchored" data-anchor-id="examples-2">Examples</h3>
 <section id="reverse-the-color-legend" class="level4">
 <h4 class="anchored" data-anchor-id="reverse-the-color-legend">Reverse the color legend</h4>
-<div id="8f8f24be" class="cell" data-execution_count="6">
+<div id="74e1d2c4" class="cell" data-execution_count="6">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb6"><pre class="sourceCode ggsql code-with-copy"><code class="sourceCode ggsql"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a><span class="kw">VISUALISE</span> bill_len <span class="kw">AS</span> <span class="at">x</span>, bill_dep <span class="kw">AS</span> <span class="at">y</span>, species <span class="kw">AS</span> <span class="at">color</span> <span class="kw">FROM</span> ggsql:penguins</span>
 <span id="cb6-2"><a href="#cb6-2" aria-hidden="true" tabindex="-1"></a><span class="kw">DRAW</span> <span class="dt">point</span></span>
 <span id="cb6-3"><a href="#cb6-3" aria-hidden="true" tabindex="-1"></a><span class="kw">SCALE</span> <span class="at">color</span> <span class="kw">FROM</span> (<span class="st">'Adelie'</span>, <span class="st">'Chinstrap'</span>, <span class="st">'Gentoo'</span>)</span>
@@ -908,25 +908,25 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 </section>
 <section id="renaming" class="level2">
 <h2 class="anchored" data-anchor-id="renaming">Renaming</h2>
-<p>Breaks are generally named by their value. However, you may wish to rename one, several, or all of these. The <code>RENAMING</code> clause allows you to do that both by directly renaming a specific break or by providing a formatting function.</p>
+<p>Breaks are generally named by their value. However, you may wish to rename one, several, or all of these. The <code>LABEL</code> subclause allows you to do that both by directly renaming a specific break or by providing a formatting function.</p>
 <section id="direct-renaming" class="level3">
 <h3 class="anchored" data-anchor-id="direct-renaming">Direct renaming</h3>
-<p>When you provide a break value on the left and a break exists at that value then it will take on the label specified on the right. For example adding RENAMING ‘Adelie’ =&gt; ‘Adélie’ will ensure that the species name will get the correct diacrit in the label.</p>
+<p>When you provide a break value on the left and a break exists at that value then it will take on the label specified on the right. For example adding LABEL ‘Adelie’ =&gt; ‘Adélie’ will ensure that the species name will get the correct diacrit in the label.</p>
 </section>
 <section id="label-formatting" class="level3">
 <h3 class="anchored" data-anchor-id="label-formatting">Label formatting</h3>
-<p>Besides direct renaming you can also provide a formatting string if you want the same to happen to all labels, e.g.&nbsp;add a prefix or suffix. The syntax for this is <code>RENAMING * =&gt; '... {} ...'</code>. The current label will be inserted into the <code>{}</code> to produce the new label. Besides simply inserting the break value into the string, we can also provide a formatter. Of special interest to discrete scales are the <code>:Title</code>, <code>:lower</code>, and <code>:UPPER</code> formatters which lets you control the casing of strings. You can read more about these formatters in <a href="../../../syntax/clause/scale.html#break-formatting">the break formatting section of the <code>SCALE</code> documentation</a></p>
+<p>Besides direct renaming you can also provide a formatting string if you want the same to happen to all labels, e.g.&nbsp;add a prefix or suffix. The syntax for this is <code>LABEL * =&gt; '... {} ...'</code>. The current label will be inserted into the <code>{}</code> to produce the new label. Besides simply inserting the break value into the string, we can also provide a formatter. Of special interest to discrete scales are the <code>:Title</code>, <code>:lower</code>, and <code>:UPPER</code> formatters which lets you control the casing of strings. You can read more about these formatters in <a href="../../../syntax/clause/scale.html#break-formatting">the break formatting section of the <code>SCALE</code> documentation</a></p>
 <p>You can combine formatting with direct renaming in which case the direct renaming has priority over the formatting.</p>
 </section>
 <section id="examples-3" class="level3">
 <h3 class="anchored" data-anchor-id="examples-3">Examples</h3>
 <section id="rename-null" class="level4">
 <h4 class="anchored" data-anchor-id="rename-null">Rename null</h4>
-<div id="ade6d0cd" class="cell" data-execution_count="7">
+<div id="9b51a6e0" class="cell" data-execution_count="7">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb7"><pre class="sourceCode ggsql code-with-copy"><code class="sourceCode ggsql"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a><span class="kw">VISUALISE</span> sex <span class="kw">AS</span> <span class="at">x</span> <span class="kw">FROM</span> ggsql:penguins</span>
 <span id="cb7-2"><a href="#cb7-2" aria-hidden="true" tabindex="-1"></a><span class="kw">DRAW</span> <span class="dt">bar</span></span>
 <span id="cb7-3"><a href="#cb7-3" aria-hidden="true" tabindex="-1"></a><span class="kw">SCALE</span> <span class="at">x</span></span>
-<span id="cb7-4"><a href="#cb7-4" aria-hidden="true" tabindex="-1"></a>  <span class="kw">RENAMING</span> <span class="st">'null'</span> <span class="op">=&gt;</span> <span class="st">'missing'</span></span>
+<span id="cb7-4"><a href="#cb7-4" aria-hidden="true" tabindex="-1"></a>  <span class="kw">LABEL</span> <span class="st">'null'</span> <span class="op">=&gt;</span> <span class="st">'missing'</span></span>
 <span id="cb7-5"><a href="#cb7-5" aria-hidden="true" tabindex="-1"></a><span class="kw">SCALE</span> <span class="at">y</span> <span class="kw">FROM</span> (<span class="dv">0</span>, null)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <div class="cell-output cell-output-display" data-execution_count="7">
 <div>
@@ -939,11 +939,11 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 </section>
 <section id="add-prefix" class="level4">
 <h4 class="anchored" data-anchor-id="add-prefix">Add prefix</h4>
-<div id="b6be9a95" class="cell" data-execution_count="8">
+<div id="6c4b1d04" class="cell" data-execution_count="8">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb8"><pre class="sourceCode ggsql code-with-copy"><code class="sourceCode ggsql"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a><span class="kw">VISUALISE</span> species <span class="kw">AS</span> <span class="at">x</span> <span class="kw">FROM</span> ggsql:penguins</span>
 <span id="cb8-2"><a href="#cb8-2" aria-hidden="true" tabindex="-1"></a><span class="kw">DRAW</span> <span class="dt">bar</span></span>
 <span id="cb8-3"><a href="#cb8-3" aria-hidden="true" tabindex="-1"></a><span class="kw">SCALE</span> <span class="at">x</span></span>
-<span id="cb8-4"><a href="#cb8-4" aria-hidden="true" tabindex="-1"></a>  <span class="kw">RENAMING</span> <span class="op">*</span> <span class="op">=&gt;</span> <span class="st">'Species: {}'</span></span>
+<span id="cb8-4"><a href="#cb8-4" aria-hidden="true" tabindex="-1"></a>  <span class="kw">LABEL</span> <span class="op">*</span> <span class="op">=&gt;</span> <span class="st">'Species: {}'</span></span>
 <span id="cb8-5"><a href="#cb8-5" aria-hidden="true" tabindex="-1"></a><span class="kw">SCALE</span> <span class="at">y</span> <span class="kw">FROM</span> (<span class="dv">0</span>, null)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <div class="cell-output cell-output-display" data-execution_count="8">
 <div>
@@ -956,11 +956,11 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 </section>
 <section id="apply-formatting" class="level4">
 <h4 class="anchored" data-anchor-id="apply-formatting">Apply formatting</h4>
-<div id="5ccb946a" class="cell" data-execution_count="9">
+<div id="21508bb8" class="cell" data-execution_count="9">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb9"><pre class="sourceCode ggsql code-with-copy"><code class="sourceCode ggsql"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a><span class="kw">VISUALISE</span> bill_len <span class="kw">AS</span> <span class="at">x</span>, bill_dep <span class="kw">AS</span> <span class="at">y</span>, sex <span class="kw">AS</span> <span class="at">color</span> <span class="kw">FROM</span> ggsql:penguins</span>
 <span id="cb9-2"><a href="#cb9-2" aria-hidden="true" tabindex="-1"></a><span class="kw">DRAW</span> <span class="dt">point</span></span>
 <span id="cb9-3"><a href="#cb9-3" aria-hidden="true" tabindex="-1"></a><span class="kw">SCALE</span> <span class="at">color</span></span>
-<span id="cb9-4"><a href="#cb9-4" aria-hidden="true" tabindex="-1"></a>  <span class="kw">RENAMING</span> <span class="op">*</span> <span class="op">=&gt;</span> <span class="st">'{:Title}'</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<span id="cb9-4"><a href="#cb9-4" aria-hidden="true" tabindex="-1"></a>  <span class="kw">LABEL</span> <span class="op">*</span> <span class="op">=&gt;</span> <span class="st">'{:Title}'</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <div class="cell-output cell-output-display" data-execution_count="9">
 <div>
 <figure class="figure">

@@ -8,7 +8,7 @@ The `FORMAT` clause is used to tweak the formatting and structure of one or more
 FORMAT [ANY | BODY | STUB] 
   (* | <column>, ...)
   SETTING <parameter> => <value>, ...
-  RENAMING <value> => <string>, ...
+  LABEL <value> => <string>, ...
 ```
 
 ## Target
@@ -66,20 +66,20 @@ It takes a typical `SETTING` clause with key-value pairs. It currently takes the
 ## Renaming
 
 ```ggsql
-RENAMING <value> => <string>, ...
+LABEL <value> => <string>, ...
 ```
 
-The `RENAMING` clause is *the* place to format the cell contents. It works the same as the namesake in the [`SCALE`](../../syntax/clause/scale.llms.md#renaming) clause. Generally, it works not unlike the [`LABEL`](../../syntax/clause/label-tabulate.llms.md) clause in the sense that you specify a cell’s content on the left and a replacement value on the right. Alternatively, you can use a formatter with the `* => '...'` syntax. Specifically see the [break formatting](../../syntax/clause/scale.llms.md#break-formatting) section for a list of formatters.
+The `LABEL` subclause is *the* place to format the cell contents. It works the same as the namesake in the [`SCALE`](../../syntax/clause/scale.llms.md#label) clause. Generally, it works not unlike the [`TITLE`](../../syntax/clause/title-tabulate.llms.md) clause in the sense that you specify a cell’s content on the left and a replacement value on the right. Alternatively, you can use a formatter with the `* => '...'` syntax. Specifically see the [break formatting](../../syntax/clause/scale.llms.md#break-formatting) section for a list of formatters.
 
 ```ggsql
 -- Replace a specific piece of content
-FORMAT species RENAMING 'adelie' => 'Pygoscelis adeliae'
+FORMAT species LABEL 'adelie' => 'Pygoscelis adeliae'
 
 -- Suppress/hide a specific piece of content
-FORMAT species RENAMING 'adelie' => null
+FORMAT species LABEL 'adelie' => null
 
 -- Format all cells in the column as lower-case
-FORMAT species RENAMING * => '{:lower}'
+FORMAT species LABEL * => '{:lower}'
 ```
 
 ## Examples
@@ -101,12 +101,12 @@ TABULATE * FROM my_data
 | Torgersen | Adelie  |     null |     null |        null |      null | null   | 2007 |
 | Torgersen | Adelie  |     36.7 |     19.3 |         193 |      3450 | female | 2007 |
 
-Stubheads, the column labels for stub columns, are hidden by default. To display these, you can use the `LABEL` clause.
+Stubheads, the column labels for stub columns, are hidden by default. To display these, you can use the `TITLE` clause.
 
 ```ggsql
 TABULATE * FROM my_data
   FORMAT STUB island
-  LABEL island => 'Island'
+  TITLE island => 'Island'
 ```
 
 |    Island | species | bill_len | bill_dep | flipper_len | body_mass | sex    | year |
@@ -180,7 +180,7 @@ Replace null values everywhere by selecting all columns.
 
 ```ggsql
 TABULATE * FROM my_data
-  FORMAT * RENAMING null => '---'
+  FORMAT * LABEL null => '---'
 ```
 
 | species | island    | bill_len | bill_dep | flipper_len | body_mass | sex    | year |
@@ -196,7 +196,7 @@ Replacing specific pieces of content.
 ```ggsql
 TABULATE * FROM my_data
   FORMAT body_mass, sex
-    RENAMING 
+    LABEL 
       null => '?',
       'male' => '♂',
       'female' => '♀'
@@ -215,7 +215,7 @@ Using a formatter to target all cells in a column.
 ```ggsql
 TABULATE * FROM my_data
   FORMAT body_mass
-    RENAMING * => '{:num %.0f}g'
+    LABEL * => '{:num %.0f}g'
 ```
 
 | species | island    | bill_len | bill_dep | flipper_len | body_mass | sex    | year |

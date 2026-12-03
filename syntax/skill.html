@@ -219,8 +219,8 @@ gradient teal.
  <span class="dropdown-text"><code>PROJECT</code></span></a>
   </li>  
         <li>
-    <a class="dropdown-item" href="../syntax/clause/label.html">
- <span class="dropdown-text"><code>LABEL</code></span></a>
+    <a class="dropdown-item" href="../syntax/clause/title.html">
+ <span class="dropdown-text"><code>TITLE</code></span></a>
   </li>  
         <li><hr class="dropdown-divider"></li>
         <li>
@@ -228,8 +228,8 @@ gradient teal.
  <span class="dropdown-text"><code>TABULATE</code></span></a>
   </li>  
         <li>
-    <a class="dropdown-item" href="../syntax/clause/label-tabulate.html">
- <span class="dropdown-text"><code>LABEL</code></span></a>
+    <a class="dropdown-item" href="../syntax/clause/title-tabulate.html">
+ <span class="dropdown-text"><code>TITLE</code></span></a>
   </li>  
         <li>
     <a class="dropdown-item" href="../syntax/clause/span.html">
@@ -392,8 +392,8 @@ gradient teal.
 </li>
           <li class="sidebar-item">
   <div class="sidebar-item-container"> 
-  <a href="../syntax/clause/label.html" class="sidebar-item-text sidebar-link">
- <span class="menu-text"><code>LABEL</code></span></a>
+  <a href="../syntax/clause/title.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text"><code>TITLE</code></span></a>
   </div>
 </li>
       </ul>
@@ -412,8 +412,8 @@ gradient teal.
 </li>
           <li class="sidebar-item">
   <div class="sidebar-item-container"> 
-  <a href="../syntax/clause/label-tabulate.html" class="sidebar-item-text sidebar-link">
- <span class="menu-text"><code>LABEL</code></span></a>
+  <a href="../syntax/clause/title-tabulate.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text"><code>TITLE</code></span></a>
   </div>
 </li>
           <li class="sidebar-item">
@@ -748,11 +748,11 @@ gradient teal.
   <li><a href="#scale-clause" id="toc-scale-clause" class="nav-link" data-scroll-target="#scale-clause">SCALE clause</a></li>
   <li><a href="#facet-clause" id="toc-facet-clause" class="nav-link" data-scroll-target="#facet-clause">FACET clause</a></li>
   <li><a href="#project-clause" id="toc-project-clause" class="nav-link" data-scroll-target="#project-clause">PROJECT clause</a></li>
-  <li><a href="#label-clause" id="toc-label-clause" class="nav-link" data-scroll-target="#label-clause">LABEL clause</a></li>
+  <li><a href="#title-clause" id="toc-title-clause" class="nav-link" data-scroll-target="#title-clause">TITLE clause</a></li>
   <li><a href="#tabulate-clause" id="toc-tabulate-clause" class="nav-link" data-scroll-target="#tabulate-clause">TABULATE clause</a>
   <ul class="collapse">
   <li><a href="#column-selection" id="toc-column-selection" class="nav-link" data-scroll-target="#column-selection">Column selection</a></li>
-  <li><a href="#label-table" id="toc-label-table" class="nav-link" data-scroll-target="#label-table">LABEL (table)</a></li>
+  <li><a href="#title-table" id="toc-title-table" class="nav-link" data-scroll-target="#title-table">TITLE (table)</a></li>
   <li><a href="#span" id="toc-span" class="nav-link" data-scroll-target="#span">SPAN</a></li>
   <li><a href="#format" id="toc-format" class="nav-link" data-scroll-target="#format">FORMAT</a></li>
   </ul></li>
@@ -789,7 +789,7 @@ gradient teal.
 <li><p><strong>SELECT → VISUALISE</strong>: last statement is a SELECT (bare, <code>WITH...SELECT</code>, set ops); its result feeds VISUALISE, which has no <code>FROM</code>.</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb1"><pre class="sourceCode ggsql code-with-copy"><code class="sourceCode ggsql"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="kw">SELECT</span> name, score_a, score_b <span class="kw">FROM</span> <span class="st">'dataset.csv'</span> <span class="kw">WHERE</span> value <span class="op">&gt;</span> <span class="dv">50</span></span>
 <span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a><span class="kw">VISUALISE</span> score_a <span class="kw">AS</span> <span class="at">x</span>, score_b <span class="kw">AS</span> <span class="at">y</span></span>
-<span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a>[<span class="kw">DRAW</span> <span class="op">/</span> <span class="kw">PLACE</span> <span class="op">/</span> <span class="kw">SCALE</span> <span class="op">/</span> <span class="kw">FACET</span> <span class="op">/</span> <span class="kw">PROJECT</span> <span class="op">/</span> <span class="kw">LABEL</span> clauses]</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div></li>
+<span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a>[<span class="kw">DRAW</span> <span class="op">/</span> <span class="kw">PLACE</span> <span class="op">/</span> <span class="kw">SCALE</span> <span class="op">/</span> <span class="kw">FACET</span> <span class="op">/</span> <span class="kw">PROJECT</span> <span class="op">/</span> <span class="kw">TITLE</span> clauses]</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div></li>
 <li><p><strong>VISUALISE FROM</strong>: VISUALISE supplies its own source (table/file/CTE/built-in), no trailing SELECT.</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb2"><pre class="sourceCode ggsql code-with-copy"><code class="sourceCode ggsql"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="kw">WITH</span> summary <span class="kw">AS</span> (<span class="kw">SELECT</span> category, <span class="fu">COUNT</span>(<span class="op">*</span>) <span class="kw">AS</span> n <span class="kw">FROM</span> <span class="st">'dataset.csv'</span> <span class="kw">GROUP</span> <span class="kw">BY</span> category)</span>
 <span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a><span class="kw">VISUALISE</span> category <span class="kw">AS</span> <span class="at">x</span>, n <span class="kw">AS</span> <span class="at">y</span> <span class="kw">FROM</span> summary</span>
@@ -844,14 +844,14 @@ gradient teal.
 <h2 class="anchored" data-anchor-id="place-clause">PLACE clause</h2>
 <p>Annotation layer, literal values only, no data mapping; tuples for multiple annotations.</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb8"><pre class="sourceCode ggsql code-with-copy"><code class="sourceCode ggsql"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a><span class="kw">PLACE</span> <span class="dt">point</span> <span class="kw">SETTING</span> <span class="at">x</span> <span class="op">=&gt;</span> <span class="dv">5</span>, <span class="at">y</span> <span class="op">=&gt;</span> <span class="dv">10</span>, <span class="at">color</span> <span class="op">=&gt;</span> <span class="st">'red'</span></span>
-<span id="cb8-2"><a href="#cb8-2" aria-hidden="true" tabindex="-1"></a><span class="kw">PLACE</span> <span class="dt">text</span> <span class="kw">SETTING</span> <span class="at">x</span> <span class="op">=&gt;</span> (<span class="dv">34</span>, <span class="dv">44</span>), <span class="at">y</span> <span class="op">=&gt;</span> (<span class="dv">66</span>, <span class="dv">49</span>), <span class="kw">label</span> <span class="op">=&gt;</span> (<span class="st">'Mean = 34'</span>, <span class="st">'Mean = 44'</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<span id="cb8-2"><a href="#cb8-2" aria-hidden="true" tabindex="-1"></a><span class="kw">PLACE</span> <span class="dt">text</span> <span class="kw">SETTING</span> <span class="at">x</span> <span class="op">=&gt;</span> (<span class="dv">34</span>, <span class="dv">44</span>), <span class="at">y</span> <span class="op">=&gt;</span> (<span class="dv">66</span>, <span class="dv">49</span>), <span class="dt">label</span> <span class="op">=&gt;</span> (<span class="st">'Mean = 34'</span>, <span class="st">'Mean = 44'</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 </section>
 <section id="scale-clause" class="level2">
 <h2 class="anchored" data-anchor-id="scale-clause">SCALE clause</h2>
 <p>Maps data → aesthetic output; sensible defaults always apply. Only <code>aesthetic</code> is required.</p>
 <pre><code>SCALE &lt;type&gt; &lt;aesthetic&gt; FROM &lt;input-range&gt; TO &lt;output-range&gt; VIA &lt;transform&gt;
   SETTING &lt;param&gt; =&gt; &lt;value&gt;, ...
-  RENAMING &lt;value&gt; =&gt; &lt;label&gt;, ...</code></pre>
+  LABEL &lt;value&gt; =&gt; &lt;label&gt;, ...</code></pre>
 <ul>
 <li><strong>Type</strong> (before aesthetic; inferred if omitted): <code>CONTINUOUS</code>, <code>DISCRETE</code>, <code>BINNED</code> (bin continuous→discrete, never auto), <code>ORDINAL</code> (never auto), <code>IDENTITY</code> (pass through, no legend).</li>
 <li><strong>Aesthetic</strong> — base name only: <code>x y fill stroke color(=fill+stroke) opacity size linewidth linetype shape panel row column</code>. Position families (xmin/xmax/xend/ymin/ymax/yend) scale via base name (<code>SCALE x ...</code>).</li>
@@ -859,7 +859,7 @@ gradient teal.
 <li><strong>TO</strong> — value array (<code>('red','blue')</code>, <code>(1, 6)</code>) or named palette (<code>viridis</code>, <code>dark2</code>, <code>tableau10</code>).</li>
 <li><strong>VIA</strong> — continuous: <code>linear log log2 ln exp10 exp2 exp sqrt square asinh pseudo_log pseudo_log2 pseudo_ln integer</code>; temporal (auto for date/datetime/time cols): <code>date datetime time</code>; discrete: <code>string bool</code>.</li>
 <li><strong>SETTING</strong> — continuous/binned: <code>expand</code> (factor or <code>(mult,add)</code>, default 0.05, x/y only), <code>oob</code> (<code>'keep'</code> default x/y, <code>'censor'</code> default others, <code>'squish'</code>), <code>breaks</code> (count/array/interval string e.g.&nbsp;<code>'2 months'</code>), <code>pretty</code> (bool, default true), <code>reverse</code> (bool). Continuous only: <code>minor_breaks</code> (count/array/interval string; ignored by Vega-Lite). Binned only: <code>closed</code> (<code>'left'</code>/<code>'right'</code>). Discrete/ordinal: <code>reverse</code>.</li>
-<li><strong>RENAMING</strong> — direct + wildcard formatting (direct wins): <code>RENAMING 'Adelie' =&gt; 'Pygoscelis adeliae', 'adelie' =&gt; null</code> or <code>RENAMING * =&gt; '{:Title}'</code> (formatters: <code>Title UPPER lower</code>, time <code>%B %Y</code>, num <code>%.1f</code>).</li>
+<li><strong>LABEL</strong> — direct + wildcard formatting (direct wins): <code>LABEL 'Adelie' =&gt; 'Pygoscelis adeliae', 'adelie' =&gt; null</code> or <code>LABEL * =&gt; '{:Title}'</code> (formatters: <code>Title UPPER lower</code>, time <code>%B %Y</code>, num <code>%.1f</code>).</li>
 </ul>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb10"><pre class="sourceCode ggsql code-with-copy"><code class="sourceCode ggsql"><span id="cb10-1"><a href="#cb10-1" aria-hidden="true" tabindex="-1"></a><span class="kw">SCALE</span> <span class="at">x</span> <span class="kw">VIA</span> <span class="dt">date</span> <span class="kw">SETTING</span> <span class="at">breaks</span> <span class="op">=&gt;</span> <span class="st">'2 months'</span></span>
 <span id="cb10-2"><a href="#cb10-2" aria-hidden="true" tabindex="-1"></a><span class="kw">SCALE</span> <span class="at">y</span> <span class="kw">FROM</span> (<span class="dv">0</span>, <span class="dv">100</span>) <span class="kw">SETTING</span> oob <span class="op">=&gt;</span> <span class="st">'squish'</span></span>
@@ -869,7 +869,7 @@ gradient teal.
 <h2 class="anchored" data-anchor-id="facet-clause">FACET clause</h2>
 <p>Small multiples. 1D <code>FACET region</code> (wrap, aesthetic <code>panel</code>); 2D <code>FACET region BY category</code> (grid, aesthetics <code>row</code>/<code>column</code>). Settings: <code>free</code> (<code>null</code> default/fixed, <code>'x'</code>, <code>'y'</code>, <code>('x','y')</code>), <code>missing</code> (<code>'repeat'</code> default / <code>'null'</code>), <code>ncol</code>/<code>nrow</code> (1D only, pick one). Customize/filter via SCALE on the facet aesthetic:</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb11"><pre class="sourceCode ggsql code-with-copy"><code class="sourceCode ggsql"><span id="cb11-1"><a href="#cb11-1" aria-hidden="true" tabindex="-1"></a><span class="kw">FACET</span> region</span>
-<span id="cb11-2"><a href="#cb11-2" aria-hidden="true" tabindex="-1"></a><span class="kw">SCALE</span> <span class="at">panel</span> <span class="kw">RENAMING</span> <span class="st">'N'</span> <span class="op">=&gt;</span> <span class="st">'North'</span>, <span class="st">'S'</span> <span class="op">=&gt;</span> <span class="st">'South'</span></span>
+<span id="cb11-2"><a href="#cb11-2" aria-hidden="true" tabindex="-1"></a><span class="kw">SCALE</span> <span class="at">panel</span> <span class="kw">LABEL</span> <span class="st">'N'</span> <span class="op">=&gt;</span> <span class="st">'North'</span>, <span class="st">'S'</span> <span class="op">=&gt;</span> <span class="st">'South'</span></span>
 <span id="cb11-3"><a href="#cb11-3" aria-hidden="true" tabindex="-1"></a><span class="kw">FACET</span> island</span>
 <span id="cb11-4"><a href="#cb11-4" aria-hidden="true" tabindex="-1"></a><span class="kw">SCALE</span> <span class="at">panel</span> <span class="kw">FROM</span> (<span class="st">'Biscoe'</span>, <span class="st">'Dream'</span>)   <span class="co">-- filters panels shown</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 </section>
@@ -880,27 +880,27 @@ gradient teal.
 <p><code>cartesian</code> (default): aesthetics x/y; settings <code>clip</code> (bool, default true), <code>ratio</code> (number or null). <code>polar</code>: aesthetics <code>radius</code>(primary)/<code>angle</code>(secondary); settings <code>clip</code>, <code>start</code>/<code>end</code> (degrees, default 0/start+360), <code>inner</code> (0-1 donut hole, default 0). Swap order to flip axes (<code>PROJECT y, x TO cartesian</code>); without PROJECT, type is inferred from mappings.</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb13"><pre class="sourceCode ggsql code-with-copy"><code class="sourceCode ggsql"><span id="cb13-1"><a href="#cb13-1" aria-hidden="true" tabindex="-1"></a><span class="kw">PROJECT</span> <span class="kw">TO</span> <span class="dt">polar</span> <span class="kw">SETTING</span> inner <span class="op">=&gt;</span> <span class="dv">0.5</span>   <span class="co">-- donut chart</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 </section>
-<section id="label-clause" class="level2">
-<h2 class="anchored" data-anchor-id="label-clause">LABEL clause</h2>
-<p>Overrides axis/legend labels &amp; titles: <code>title</code>, <code>subtitle</code>, <code>caption</code>, or any aesthetic name; <code>null</code> suppresses.</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb14"><pre class="sourceCode ggsql code-with-copy"><code class="sourceCode ggsql"><span id="cb14-1"><a href="#cb14-1" aria-hidden="true" tabindex="-1"></a><span class="kw">LABEL</span> <span class="at">title</span> <span class="op">=&gt;</span> <span class="st">'Sales by Region'</span>, <span class="at">x</span> <span class="op">=&gt;</span> <span class="st">'Date'</span>, <span class="at">y</span> <span class="op">=&gt;</span> <span class="st">'Revenue (USD)'</span>, <span class="at">fill</span> <span class="op">=&gt;</span> null</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<section id="title-clause" class="level2">
+<h2 class="anchored" data-anchor-id="title-clause">TITLE clause</h2>
+<p>Overrides axis/legend labels &amp; titles: <code>main</code>, <code>sub</code>, <code>caption</code>, or any aesthetic name; <code>null</code> suppresses.</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb14"><pre class="sourceCode ggsql code-with-copy"><code class="sourceCode ggsql"><span id="cb14-1"><a href="#cb14-1" aria-hidden="true" tabindex="-1"></a><span class="kw">TITLE</span> <span class="at">main</span> <span class="op">=&gt;</span> <span class="st">'Sales by Region'</span>, <span class="at">x</span> <span class="op">=&gt;</span> <span class="st">'Date'</span>, <span class="at">y</span> <span class="op">=&gt;</span> <span class="st">'Revenue (USD)'</span>, <span class="at">fill</span> <span class="op">=&gt;</span> null</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <hr>
 </section>
 <section id="tabulate-clause" class="level2">
 <h2 class="anchored" data-anchor-id="tabulate-clause">TABULATE clause</h2>
 <p>Renders the query result as a table instead of a plot — the plain-table counterpart to VISUALISE. Only the HTML writer supports tables. Both data patterns from VISUALISE apply (<code>SELECT ... TABULATE *</code> or <code>TABULATE ... FROM &lt;source&gt;</code>).</p>
-<p><code>LABEL</code>, <code>SPAN</code> and <code>FORMAT</code> may each appear multiple times, in any order.</p>
+<p><code>TITLE</code>, <code>SPAN</code> and <code>FORMAT</code> may each appear multiple times, in any order.</p>
 <section id="column-selection" class="level3">
 <h3 class="anchored" data-anchor-id="column-selection">Column selection</h3>
 <ul>
 <li><code>&lt;column&gt;</code> — keep as-is; <code>&lt;column&gt; AS &lt;name&gt;</code> — rename; <code>*</code> — all columns in source order</li>
 <li>Order controls display order; <code>*</code> can be mixed with named columns: <code>TABULATE foo, *, baz</code></li>
-<li>A rename changes the actual column name, so <code>LABEL</code>/<code>SPAN</code>/<code>FORMAT</code> refer to the new name</li>
+<li>A rename changes the actual column name, so <code>TITLE</code>/<code>SPAN</code>/<code>FORMAT</code> refer to the new name</li>
 </ul>
 </section>
-<section id="label-table" class="level3">
-<h3 class="anchored" data-anchor-id="label-table">LABEL (table)</h3>
-<p>Keyed by column name, not aesthetic. Reserved keys: <code>title</code>, <code>subtitle</code>, <code>caption</code>. <code>null</code> blanks a header; if all headers are blank the header row is omitted. Also labels spanners via their SPAN id: <code>LABEL q1 =&gt; 'Q1 Totals'</code>. No automatic labelling and no markdown — a column without a <code>LABEL</code> keeps its name.</p>
+<section id="title-table" class="level3">
+<h3 class="anchored" data-anchor-id="title-table">TITLE (table)</h3>
+<p>Keyed by column name, not aesthetic. Reserved keys: <code>main</code>, <code>sub</code>, <code>caption</code>. <code>null</code> blanks a header; if all headers are blank the header row is omitted. Also labels spanners via their SPAN id: <code>TITLE q1 =&gt; 'Q1 Totals'</code>. No automatic labelling and no markdown — a column without a <code>TITLE</code> keeps its name.</p>
 </section>
 <section id="span" class="level3">
 <h3 class="anchored" data-anchor-id="span">SPAN</h3>
@@ -921,14 +921,14 @@ gradient teal.
 <li>Target: <code>BODY</code> (default) or <code>STUB</code> (move column to row-label position; stub headers are blank unless labelled). If two FORMAT clauses name the same column, the later one wins.</li>
 <li>A SPAN id may stand in for its columns: <code>FORMAT Q1, price SETTING hjust =&gt; 'right'</code></li>
 <li>Settings: <code>hjust</code> (<code>'left'</code>/<code>'right'</code>/<code>'centre'</code>/<code>'center'</code> or 0–1; default right for numeric/stub, left otherwise), <code>width</code> (<code>'100px'</code> or <code>'20%'</code>)</li>
-<li><code>RENAMING</code> works like SCALE’s: direct replacement (<code>'adelie' =&gt; 'Pygoscelis adeliae'</code>), <code>null</code> on the right suppresses the cell, unquoted <code>null</code> on the left matches missing values, and <code>* =&gt; '...'</code> formats every value with a template (<code>{:lower}</code>, <code>{:num %.0f}</code>, etc.)</li>
+<li><code>LABEL</code> works like SCALE’s: direct replacement (<code>'adelie' =&gt; 'Pygoscelis adeliae'</code>), <code>null</code> on the right suppresses the cell, unquoted <code>null</code> on the left matches missing values, and <code>* =&gt; '...'</code> formats every value with a template (<code>{:lower}</code>, <code>{:num %.0f}</code>, etc.)</li>
 </ul>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb16"><pre class="sourceCode ggsql code-with-copy"><code class="sourceCode ggsql"><span id="cb16-1"><a href="#cb16-1" aria-hidden="true" tabindex="-1"></a><span class="kw">SELECT</span> <span class="op">*</span> <span class="kw">FROM</span> ggsql:penguins <span class="kw">LIMIT</span> <span class="dv">5</span></span>
 <span id="cb16-2"><a href="#cb16-2" aria-hidden="true" tabindex="-1"></a><span class="kw">TABULATE</span> <span class="op">*</span></span>
-<span id="cb16-3"><a href="#cb16-3" aria-hidden="true" tabindex="-1"></a>  <span class="kw">LABEL</span> <span class="at">title</span> <span class="op">=&gt;</span> <span class="st">'Penguins!'</span>, bill_len <span class="op">=&gt;</span> <span class="st">'Length'</span>, bill_dep <span class="op">=&gt;</span> <span class="st">'Depth'</span></span>
+<span id="cb16-3"><a href="#cb16-3" aria-hidden="true" tabindex="-1"></a>  <span class="kw">TITLE</span> <span class="at">main</span> <span class="op">=&gt;</span> <span class="st">'Penguins!'</span>, bill_len <span class="op">=&gt;</span> <span class="st">'Length'</span>, bill_dep <span class="op">=&gt;</span> <span class="st">'Depth'</span></span>
 <span id="cb16-4"><a href="#cb16-4" aria-hidden="true" tabindex="-1"></a>  <span class="kw">SPAN</span> Bill <span class="kw">OVER</span> bill_len, bill_dep</span>
 <span id="cb16-5"><a href="#cb16-5" aria-hidden="true" tabindex="-1"></a>  <span class="kw">FORMAT</span> <span class="kw">STUB</span> species</span>
-<span id="cb16-6"><a href="#cb16-6" aria-hidden="true" tabindex="-1"></a>  <span class="kw">FORMAT</span> body_mass <span class="kw">SETTING</span> <span class="at">hjust</span> <span class="op">=&gt;</span> <span class="st">'right'</span> <span class="kw">RENAMING</span> <span class="cn">null</span> <span class="op">=&gt;</span> <span class="st">'-'</span>, <span class="op">*</span> <span class="op">=&gt;</span> <span class="st">'{:num %.0f}g'</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<span id="cb16-6"><a href="#cb16-6" aria-hidden="true" tabindex="-1"></a>  <span class="kw">FORMAT</span> body_mass <span class="kw">SETTING</span> <span class="at">hjust</span> <span class="op">=&gt;</span> <span class="st">'right'</span> <span class="kw">LABEL</span> <span class="cn">null</span> <span class="op">=&gt;</span> <span class="st">'-'</span>, <span class="op">*</span> <span class="op">=&gt;</span> <span class="st">'{:num %.0f}g'</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <hr>
 </section>
 </section>
@@ -948,7 +948,7 @@ gradient teal.
 <li><strong>ribbon</strong> — like area but explicit ymin/ymax, unanchored.</li>
 <li><strong>segment</strong> — required x, y, xend, yend; use <code>range</code> instead when one coord is shared between start/end.</li>
 <li><strong>rule</strong> — required x or y (full-panel reference line); optional <code>slope</code> (diagonal: <code>y = a + slope*x</code>).</li>
-<li><strong>text</strong> — required x, y, label; settings <code>offset</code> (number or <code>(h,v)</code>), <code>format</code> (RENAMING-style interpolation), <code>parse</code> (bool, default true: markdown <code>**bold**</code>/<code>*italic*</code>/<code>~~strike~~</code>/<code>`code`</code>/<code>{.red span}</code>; not in Vega-Lite), <code>hjust</code> (<code>'left' 'right' 'centre'</code> or 0-1), <code>vjust</code> (<code>'top' 'bottom' 'middle'</code> or 0-1).</li>
+<li><strong>text</strong> — required x, y, label; settings <code>offset</code> (number or <code>(h,v)</code>), <code>format</code> (LABEL-style interpolation), <code>parse</code> (bool, default true: markdown <code>**bold**</code>/<code>*italic*</code>/<code>~~strike~~</code>/<code>`code`</code>/<code>{.red span}</code>; not in Vega-Lite), <code>hjust</code> (<code>'left' 'right' 'centre'</code> or 0-1), <code>vjust</code> (<code>'top' 'bottom' 'middle'</code> or 0-1).</li>
 <li><strong>rect</strong> — pick 2 per axis from center/min/max/width/height, or just center (defaults size to 1).</li>
 <li><strong>polygon</strong> — required x, y; ordered coords; PARTITION BY separates distinct polygons.</li>
 <li><strong>range</strong> — required x, ymin, ymax; setting <code>hinge</code> (points, default 10, null hides).</li>
@@ -1007,7 +1007,7 @@ gradient teal.
 <h2 class="anchored" data-anchor-id="instructions-for-responding">Instructions for responding</h2>
 <ol type="1">
 <li>Write a complete, valid ggsql query for the request; use SQL/CTEs before VISUALISE for data shaping.</li>
-<li>Choose the simplest layer types/settings that work; add SCALE for formatting/palettes/ranges and LABEL for titles when warranted.</li>
+<li>Choose the simplest layer types/settings that work; add SCALE for formatting/palettes/ranges and TITLE for titles when warranted.</li>
 <li>Briefly explain your choices after the query. Never invent syntax — say so if unsure.</li>
 <li>Default to <code>ggsql:penguins</code>/<code>ggsql:airquality</code> when no data is specified.</li>
 <li>Use <code>ggsql validate "&lt;query&gt;"</code> to validate, <code>ggsql exec "&lt;query&gt;" -v</code> to run and show output.</li>

@@ -59,14 +59,14 @@ FACET sex
 |        | Adelie    | Dream     |     39.5 |     16.7 |         178 |      3250 | 2007 |
 |        | Chinstrap | Dream     |     46.5 |     17.9 |         192 |      3500 | 2007 |
 |        | Gentoo    | Biscoe    |     46.1 |     13.2 |         211 |      4500 | 2007 |
-| male   | Gentoo    | Biscoe    |       50 |     16.3 |         230 |      5700 | 2007 |
+| male   | Adelie    | Torgersen |     39.1 |     18.7 |         181 |      3750 | 2007 |
+|        | Adelie    | Biscoe    |     37.7 |     18.7 |         180 |      3600 | 2007 |
+|        | Gentoo    | Biscoe    |       50 |     16.3 |         230 |      5700 | 2007 |
 |        | Adelie    | Dream     |     37.2 |     18.1 |         178 |      3900 | 2007 |
 |        | Chinstrap | Dream     |       50 |     19.5 |         196 |      3900 | 2007 |
-|        | Adelie    | Torgersen |     39.1 |     18.7 |         181 |      3750 | 2007 |
-|        | Adelie    | Biscoe    |     37.7 |     18.7 |         180 |      3600 | 2007 |
 | null   | Adelie    | Dream     |     37.5 |     18.9 |         179 |      2975 | 2007 |
-|        | Adelie    | Torgersen |     null |     null |        null |      null | 2007 |
 |        | Gentoo    | Biscoe    |     44.5 |     14.3 |         216 |      4100 | 2007 |
+|        | Adelie    | Torgersen |     null |     null |        null |      null | 2007 |
 
 Omit missing group variables from the table.
 
@@ -82,18 +82,18 @@ FACET sex SETTING missing => 'drop'
 |        | Adelie    | Dream     |     39.5 |     16.7 |         178 |      3250 | 2007 |
 |        | Chinstrap | Dream     |     46.5 |     17.9 |         192 |      3500 | 2007 |
 |        | Gentoo    | Biscoe    |     46.1 |     13.2 |         211 |      4500 | 2007 |
-| male   | Gentoo    | Biscoe    |       50 |     16.3 |         230 |      5700 | 2007 |
+| male   | Adelie    | Torgersen |     39.1 |     18.7 |         181 |      3750 | 2007 |
+|        | Adelie    | Biscoe    |     37.7 |     18.7 |         180 |      3600 | 2007 |
+|        | Gentoo    | Biscoe    |       50 |     16.3 |         230 |      5700 | 2007 |
 |        | Adelie    | Dream     |     37.2 |     18.1 |         178 |      3900 | 2007 |
 |        | Chinstrap | Dream     |       50 |     19.5 |         196 |      3900 | 2007 |
-|        | Adelie    | Torgersen |     39.1 |     18.7 |         181 |      3750 | 2007 |
-|        | Adelie    | Biscoe    |     37.7 |     18.7 |         180 |      3600 | 2007 |
 
 Alternatively, missing group variables can be given a proper label using `FORMAT`. Note that `missing => 'drop'` has priority over any relabeling in `FORMAT`.
 
 ```ggsql
 TABULATE * FROM my_data
 FACET sex
-FORMAT sex RENAMING null => 'unknown'
+FORMAT sex LABEL null => 'unknown'
 ```
 
 |         | species   | island    | bill_len | bill_dep | flipper_len | body_mass | year |
@@ -103,14 +103,14 @@ FORMAT sex RENAMING null => 'unknown'
 |         | Adelie    | Dream     |     39.5 |     16.7 |         178 |      3250 | 2007 |
 |         | Chinstrap | Dream     |     46.5 |     17.9 |         192 |      3500 | 2007 |
 |         | Gentoo    | Biscoe    |     46.1 |     13.2 |         211 |      4500 | 2007 |
-| male    | Gentoo    | Biscoe    |       50 |     16.3 |         230 |      5700 | 2007 |
+| male    | Adelie    | Torgersen |     39.1 |     18.7 |         181 |      3750 | 2007 |
+|         | Adelie    | Biscoe    |     37.7 |     18.7 |         180 |      3600 | 2007 |
+|         | Gentoo    | Biscoe    |       50 |     16.3 |         230 |      5700 | 2007 |
 |         | Adelie    | Dream     |     37.2 |     18.1 |         178 |      3900 | 2007 |
 |         | Chinstrap | Dream     |       50 |     19.5 |         196 |      3900 | 2007 |
-|         | Adelie    | Torgersen |     39.1 |     18.7 |         181 |      3750 | 2007 |
-|         | Adelie    | Biscoe    |     37.7 |     18.7 |         180 |      3600 | 2007 |
 | unknown | Adelie    | Dream     |     37.5 |     18.9 |         179 |      2975 | 2007 |
-|         | Adelie    | Torgersen |     null |     null |        null |      null | 2007 |
 |         | Gentoo    | Biscoe    |     44.5 |     14.3 |         216 |      4100 | 2007 |
+|         | Adelie    | Torgersen |     null |     null |        null |      null | 2007 |
 
 Place grouping labels in rows above their members.
 
@@ -128,15 +128,15 @@ FACET sex SETTING place => 'top'
 | Chinstrap | Dream     | 46.5     | 17.9     | 192         | 3500      | 2007 |
 | Gentoo    | Biscoe    | 46.1     | 13.2     | 211         | 4500      | 2007 |
 | male      |           |          |          |             |           |      |
+| Adelie    | Torgersen | 39.1     | 18.7     | 181         | 3750      | 2007 |
+| Adelie    | Biscoe    | 37.7     | 18.7     | 180         | 3600      | 2007 |
 | Gentoo    | Biscoe    | 50       | 16.3     | 230         | 5700      | 2007 |
 | Adelie    | Dream     | 37.2     | 18.1     | 178         | 3900      | 2007 |
 | Chinstrap | Dream     | 50       | 19.5     | 196         | 3900      | 2007 |
-| Adelie    | Torgersen | 39.1     | 18.7     | 181         | 3750      | 2007 |
-| Adelie    | Biscoe    | 37.7     | 18.7     | 180         | 3600      | 2007 |
 | null      |           |          |          |             |           |      |
 | Adelie    | Dream     | 37.5     | 18.9     | 179         | 2975      | 2007 |
-| Adelie    | Torgersen | null     | null     | null        | null      | 2007 |
 | Gentoo    | Biscoe    | 44.5     | 14.3     | 216         | 4100      | 2007 |
+| Adelie    | Torgersen | null     | null     | null        | null      | 2007 |
 
 Using multiple group columns to group gives nested labels.
 
@@ -153,15 +153,15 @@ FACET species, island
 |           |           |     39.5 |     16.7 |         178 |      3250 | female | 2007 |
 |           |           |     37.2 |     18.1 |         178 |      3900 | male   | 2007 |
 |           | Torgersen |     39.5 |     17.4 |         186 |      3800 | female | 2007 |
-|           |           |     null |     null |        null |      null | null   | 2007 |
 |           |           |     39.1 |     18.7 |         181 |      3750 | male   | 2007 |
+|           |           |     null |     null |        null |      null | null   | 2007 |
 | Chinstrap | Dream     |     46.5 |     17.9 |         192 |      3500 | female | 2007 |
 |           |           |       50 |     19.5 |         196 |      3900 | male   | 2007 |
-| Gentoo    | Biscoe    |       50 |     16.3 |         230 |      5700 | male   | 2007 |
+| Gentoo    | Biscoe    |     44.5 |     14.3 |         216 |      4100 | null   | 2007 |
+|           |           |       50 |     16.3 |         230 |      5700 | male   | 2007 |
 |           |           |     46.1 |     13.2 |         211 |      4500 | female | 2007 |
-|           |           |     44.5 |     14.3 |         216 |      4100 | null   | 2007 |
 
-The labels from multiple groups can be collapsed to a single stub column (or single rows) by using the `separator` setting to join the labels. Labels are joined after `FORMAT RENAMING` is applied.
+The labels from multiple groups can be collapsed to a single stub column (or single rows) by using the `separator` setting to join the labels. Labels are joined after `FORMAT LABEL` is applied.
 
 ```ggsql
 TABULATE * FROM my_data
@@ -177,20 +177,20 @@ FACET species, island
 |                    |     39.5 |     16.7 |         178 |      3250 | female | 2007 |
 |                    |     37.2 |     18.1 |         178 |      3900 | male   | 2007 |
 | Adelie - Torgersen |     39.5 |     17.4 |         186 |      3800 | female | 2007 |
-|                    |     null |     null |        null |      null | null   | 2007 |
 |                    |     39.1 |     18.7 |         181 |      3750 | male   | 2007 |
+|                    |     null |     null |        null |      null | null   | 2007 |
 | Chinstrap - Dream  |     46.5 |     17.9 |         192 |      3500 | female | 2007 |
 |                    |       50 |     19.5 |         196 |      3900 | male   | 2007 |
-| Gentoo - Biscoe    |       50 |     16.3 |         230 |      5700 | male   | 2007 |
+| Gentoo - Biscoe    |     44.5 |     14.3 |         216 |      4100 | null   | 2007 |
+|                    |       50 |     16.3 |         230 |      5700 | male   | 2007 |
 |                    |     46.1 |     13.2 |         211 |      4500 | female | 2007 |
-|                    |     44.5 |     14.3 |         216 |      4100 | null   | 2007 |
 
-When group labels are placed in the stub, the labels can be controlled by `LABEL`. In case of `separator`-joined labels, the first variable (`species` in the example) displays the label.
+When group labels are placed in the stub, the labels can be controlled by `TITLE`. In case of `separator`-joined labels, the first variable (`species` in the example) displays the label.
 
 ```ggsql
 TABULATE * FROM my_data
 FACET species, island
-LABEL island => 'Place', species => 'Type'
+TITLE island => 'Place', species => 'Type'
 ```
 
 | Type      | Place     | bill_len | bill_dep | flipper_len | body_mass | sex    | year |
@@ -201,10 +201,10 @@ LABEL island => 'Place', species => 'Type'
 |           |           |     39.5 |     16.7 |         178 |      3250 | female | 2007 |
 |           |           |     37.2 |     18.1 |         178 |      3900 | male   | 2007 |
 |           | Torgersen |     39.5 |     17.4 |         186 |      3800 | female | 2007 |
-|           |           |     null |     null |        null |      null | null   | 2007 |
 |           |           |     39.1 |     18.7 |         181 |      3750 | male   | 2007 |
+|           |           |     null |     null |        null |      null | null   | 2007 |
 | Chinstrap | Dream     |     46.5 |     17.9 |         192 |      3500 | female | 2007 |
 |           |           |       50 |     19.5 |         196 |      3900 | male   | 2007 |
-| Gentoo    | Biscoe    |       50 |     16.3 |         230 |      5700 | male   | 2007 |
+| Gentoo    | Biscoe    |     44.5 |     14.3 |         216 |      4100 | null   | 2007 |
+|           |           |       50 |     16.3 |         230 |      5700 | male   | 2007 |
 |           |           |     46.1 |     13.2 |         211 |      4500 | female | 2007 |
-|           |           |     44.5 |     14.3 |         216 |      4100 | null   | 2007 |

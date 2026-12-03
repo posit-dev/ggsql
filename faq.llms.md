@@ -45,14 +45,14 @@
 
 > **NOTE:**
 >
-> Use the `LABEL` clause:
+> Use the `TITLE` clause:
 >
 > ```ggsql
 > SELECT date, revenue FROM sales
 > VISUALISE date AS x, revenue AS y
 > DRAW line
-> LABEL 
->   title => 'Sales Over Time', 
+> TITLE 
+>   main => 'Sales Over Time', 
 >   x => 'Date', 
 >   y => 'Revenue (USD)'
 > ```

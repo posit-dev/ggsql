@@ -32,9 +32,9 @@ The span identifier is mandatory and will be used as the spanner label by defaul
 - An identifier with double-quotes or backtick-quotes, depending on the backend
 - `null`
 
-A spanner can also be labelled using the [`LABEL`](../../syntax/clause/label-tabulate.llms.md) clause, using the span identifier as key. This is the preferred method if the label contains exotic symbols that are not allowed in identifiers.
+A spanner can also be labelled using the [`TITLE`](../../syntax/clause/title-tabulate.llms.md) clause, using the span identifier as key. This is the preferred method if the label contains exotic symbols that are not allowed in identifiers.
 
-A spanner identifier can **not** be the same as a column name. If you want to display the same label as a column name, you can use the [`LABEL`](../../syntax/clause/label-tabulate.llms.md) clause too.
+A spanner identifier can **not** be the same as a column name. If you want to display the same label as a column name, you can use the [`TITLE`](../../syntax/clause/title-tabulate.llms.md) clause too.
 
 Giving `null` as identifier makes an anonymous spanner for the side-effect of ordering columns. Anonymous spanners do not render labels.
 
@@ -101,12 +101,12 @@ TABULATE * FROM my_data
 
 [TABLE]
 
-The `LABEL` clause can be used for complex labels.
+The `TITLE` clause can be used for complex labels.
 
 ```ggsql
 TABULATE * FROM my_data
   SPAN Bill OVER bill_len, bill_dep
-  LABEL Bill => '🐧 bills'
+  TITLE Bill => '🐧 bills'
 ```
 
 [TABLE]

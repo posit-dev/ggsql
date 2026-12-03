@@ -47,12 +47,12 @@ When you apply faceting to a plot you are creating new aesthetics you can contro
 
 ### Customizing facet strip labels
 
-To customize facet strip labels (e.g., renaming categories), use the `RENAMING` clause on the facet scale:
+To customize facet strip labels (e.g., renaming categories), use the `LABEL` subclause on the facet scale:
 
 ```ggsql
 FACET region
 SCALE panel 
-  RENAMING 'N' => 'North', 'S' => 'South'
+  LABEL 'N' => 'North', 'S' => 'South'
 ```
 
 See the [facet scale documentation](../../syntax/scale/aesthetic/Z_faceting.llms.md) for more details on label customization.

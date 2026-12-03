@@ -24,7 +24,7 @@ After `TABULATE` you can list columns separated by commas to display in the tabl
 - `<column> AS <identifier>` sets an alias for a column
 - `*` selects all (remaining) columns, in the source’s order
 
-Without the `*` wildcard, only the listed columns are kept. The wildcard can be combined with explicit columns to partially order columns, where the wildcard becomes all implicit columns. When a column is renamed using the `AS` keyword, other table clauses — like `LABEL`, `SPAN` and `FORMAT` — use the *new* name. Please note that renaming a column consumes the original, to avoid unintentional duplication. It is discouraged to name column `title`, `subtitle` or `caption` as these are keywords in the [`LABEL`](../../syntax/clause/label-tabulate.llms.md) clause.
+Without the `*` wildcard, only the listed columns are kept. The wildcard can be combined with explicit columns to partially order columns, where the wildcard becomes all implicit columns. When a column is renamed using the `AS` keyword, other table clauses — like `TITLE`, `SPAN` and `FORMAT` — use the *new* name. Please note that renaming a column consumes the original, to avoid unintentional duplication. It is discouraged to name column `main`, `sub` or `caption` as these are keywords in the [`TITLE`](../../syntax/clause/title-tabulate.llms.md) clause.
 
 ```ggsql
 -- Select all columns
@@ -95,7 +95,7 @@ TABULATE island, *, species FROM my_data
 | Torgersen |     null |     null |        null |      null | null   | 2007 | Adelie  |
 | Torgersen |     36.7 |     19.3 |         193 |      3450 | female | 2007 | Adelie  |
 
-Renaming columns on the fly. For order-preserving renames, see [`LABEL`](../../syntax/clause/label-tabulate.llms.md) clause.
+Renaming columns on the fly. For order-preserving renames, see [`TITLE`](../../syntax/clause/title-tabulate.llms.md) clause.
 
 ```ggsql
 TABULATE 

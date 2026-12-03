@@ -221,8 +221,8 @@ gradient teal.
  <span class="dropdown-text"><code>PROJECT</code></span></a>
   </li>  
         <li>
-    <a class="dropdown-item" href="../../syntax/clause/label.html">
- <span class="dropdown-text"><code>LABEL</code></span></a>
+    <a class="dropdown-item" href="../../syntax/clause/title.html">
+ <span class="dropdown-text"><code>TITLE</code></span></a>
   </li>  
         <li><hr class="dropdown-divider"></li>
         <li>
@@ -230,8 +230,8 @@ gradient teal.
  <span class="dropdown-text"><code>TABULATE</code></span></a>
   </li>  
         <li>
-    <a class="dropdown-item" href="../../syntax/clause/label-tabulate.html">
- <span class="dropdown-text"><code>LABEL</code></span></a>
+    <a class="dropdown-item" href="../../syntax/clause/title-tabulate.html">
+ <span class="dropdown-text"><code>TITLE</code></span></a>
   </li>  
         <li>
     <a class="dropdown-item" href="../../syntax/clause/span.html">
@@ -394,8 +394,8 @@ gradient teal.
 </li>
           <li class="sidebar-item">
   <div class="sidebar-item-container"> 
-  <a href="../../syntax/clause/label.html" class="sidebar-item-text sidebar-link">
- <span class="menu-text"><code>LABEL</code></span></a>
+  <a href="../../syntax/clause/title.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text"><code>TITLE</code></span></a>
   </div>
 </li>
       </ul>
@@ -414,8 +414,8 @@ gradient teal.
 </li>
           <li class="sidebar-item">
   <div class="sidebar-item-container"> 
-  <a href="../../syntax/clause/label-tabulate.html" class="sidebar-item-text sidebar-link">
- <span class="menu-text"><code>LABEL</code></span></a>
+  <a href="../../syntax/clause/title-tabulate.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text"><code>TITLE</code></span></a>
   </div>
 </li>
           <li class="sidebar-item">
@@ -775,7 +775,7 @@ gradient teal.
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb1"><pre class="sourceCode ggsql code-with-copy"><code class="sourceCode ggsql"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="fu">FORMAT</span> [<span class="kw">ANY</span> | BODY | STUB] </span>
 <span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a>  (<span class="op">*</span> | <span class="op">&lt;</span>column<span class="op">&gt;</span>, ...)</span>
 <span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a>  <span class="kw">SETTING</span> <span class="op">&lt;</span>parameter<span class="op">&gt;</span> <span class="op">=&gt;</span> <span class="op">&lt;</span>value<span class="op">&gt;</span>, ...</span>
-<span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a>  <span class="kw">RENAMING</span> <span class="op">&lt;</span>value<span class="op">&gt;</span> <span class="op">=&gt;</span> <span class="op">&lt;</span>string<span class="op">&gt;</span>, ...</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a>  <span class="kw">LABEL</span> <span class="op">&lt;</span>value<span class="op">&gt;</span> <span class="op">=&gt;</span> <span class="op">&lt;</span>string<span class="op">&gt;</span>, ...</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 </section>
 <section id="target" class="level2">
 <h2 class="anchored" data-anchor-id="target">Target</h2>
@@ -815,21 +815,21 @@ gradient teal.
 </section>
 <section id="renaming" class="level2">
 <h2 class="anchored" data-anchor-id="renaming">Renaming</h2>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb8"><pre class="sourceCode ggsql code-with-copy"><code class="sourceCode ggsql"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a><span class="kw">RENAMING</span> <span class="op">&lt;</span>value<span class="op">&gt;</span> <span class="op">=&gt;</span> <span class="op">&lt;</span>string<span class="op">&gt;</span>, ...</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<p>The <code>RENAMING</code> clause is <em>the</em> place to format the cell contents. It works the same as the namesake in the <a href="../../syntax/clause/scale.html#renaming"><code>SCALE</code></a> clause. Generally, it works not unlike the <a href="../../syntax/clause/label-tabulate.html"><code>LABEL</code></a> clause in the sense that you specify a cell’s content on the left and a replacement value on the right. Alternatively, you can use a formatter with the <code>* =&gt; '...'</code> syntax. Specifically see the <a href="../../syntax/clause/scale.html#break-formatting">break formatting</a> section for a list of formatters.</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb8"><pre class="sourceCode ggsql code-with-copy"><code class="sourceCode ggsql"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a><span class="kw">LABEL</span> <span class="op">&lt;</span>value<span class="op">&gt;</span> <span class="op">=&gt;</span> <span class="op">&lt;</span>string<span class="op">&gt;</span>, ...</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>The <code>LABEL</code> subclause is <em>the</em> place to format the cell contents. It works the same as the namesake in the <a href="../../syntax/clause/scale.html#label"><code>SCALE</code></a> clause. Generally, it works not unlike the <a href="../../syntax/clause/title-tabulate.html"><code>TITLE</code></a> clause in the sense that you specify a cell’s content on the left and a replacement value on the right. Alternatively, you can use a formatter with the <code>* =&gt; '...'</code> syntax. Specifically see the <a href="../../syntax/clause/scale.html#break-formatting">break formatting</a> section for a list of formatters.</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb9"><pre class="sourceCode ggsql code-with-copy"><code class="sourceCode ggsql"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a><span class="co">-- Replace a specific piece of content</span></span>
-<span id="cb9-2"><a href="#cb9-2" aria-hidden="true" tabindex="-1"></a><span class="fu">FORMAT</span> species <span class="kw">RENAMING</span> <span class="st">'adelie'</span> <span class="op">=&gt;</span> <span class="st">'Pygoscelis adeliae'</span></span>
+<span id="cb9-2"><a href="#cb9-2" aria-hidden="true" tabindex="-1"></a><span class="fu">FORMAT</span> species <span class="kw">LABEL</span> <span class="st">'adelie'</span> <span class="op">=&gt;</span> <span class="st">'Pygoscelis adeliae'</span></span>
 <span id="cb9-3"><a href="#cb9-3" aria-hidden="true" tabindex="-1"></a></span>
 <span id="cb9-4"><a href="#cb9-4" aria-hidden="true" tabindex="-1"></a><span class="co">-- Suppress/hide a specific piece of content</span></span>
-<span id="cb9-5"><a href="#cb9-5" aria-hidden="true" tabindex="-1"></a><span class="fu">FORMAT</span> species <span class="kw">RENAMING</span> <span class="st">'adelie'</span> <span class="op">=&gt;</span> <span class="cn">null</span></span>
+<span id="cb9-5"><a href="#cb9-5" aria-hidden="true" tabindex="-1"></a><span class="fu">FORMAT</span> species <span class="kw">LABEL</span> <span class="st">'adelie'</span> <span class="op">=&gt;</span> <span class="cn">null</span></span>
 <span id="cb9-6"><a href="#cb9-6" aria-hidden="true" tabindex="-1"></a></span>
 <span id="cb9-7"><a href="#cb9-7" aria-hidden="true" tabindex="-1"></a><span class="co">-- Format all cells in the column as lower-case</span></span>
-<span id="cb9-8"><a href="#cb9-8" aria-hidden="true" tabindex="-1"></a><span class="fu">FORMAT</span> species <span class="kw">RENAMING</span> <span class="op">*</span> <span class="op">=&gt;</span> <span class="st">'{:lower}'</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<span id="cb9-8"><a href="#cb9-8" aria-hidden="true" tabindex="-1"></a><span class="fu">FORMAT</span> species <span class="kw">LABEL</span> <span class="op">*</span> <span class="op">=&gt;</span> <span class="st">'{:lower}'</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 </section>
 <section id="examples" class="level2">
 <h2 class="anchored" data-anchor-id="examples">Examples</h2>
 <p>Declare a stub column.</p>
-<div id="46a40766" class="cell" data-execution_count="1">
+<div id="64501f14" class="cell" data-execution_count="1">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb10"><pre class="sourceCode ggsql code-with-copy"><code class="sourceCode ggsql"><span id="cb10-1"><a href="#cb10-1" aria-hidden="true" tabindex="-1"></a><span class="kw">CREATE</span> <span class="kw">TEMP</span> <span class="kw">TABLE</span> my_data <span class="kw">AS</span> <span class="kw">SELECT</span> <span class="op">*</span> <span class="kw">FROM</span> ggsql:penguins <span class="kw">LIMIT</span> <span class="dv">5</span></span>
 <span id="cb10-2"><a href="#cb10-2" aria-hidden="true" tabindex="-1"></a></span>
 <span id="cb10-3"><a href="#cb10-3" aria-hidden="true" tabindex="-1"></a><span class="kw">TABULATE</span> <span class="op">*</span> <span class="kw">FROM</span> my_data</span>
@@ -849,11 +849,11 @@ gradient teal.
 </table>
 </div>
 </div>
-<p>Stubheads, the column labels for stub columns, are hidden by default. To display these, you can use the <code>LABEL</code> clause.</p>
-<div id="1f171815" class="cell" data-execution_count="2">
+<p>Stubheads, the column labels for stub columns, are hidden by default. To display these, you can use the <code>TITLE</code> clause.</p>
+<div id="0c1930e2" class="cell" data-execution_count="2">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb11"><pre class="sourceCode ggsql code-with-copy"><code class="sourceCode ggsql"><span id="cb11-1"><a href="#cb11-1" aria-hidden="true" tabindex="-1"></a><span class="kw">TABULATE</span> <span class="op">*</span> <span class="kw">FROM</span> my_data</span>
 <span id="cb11-2"><a href="#cb11-2" aria-hidden="true" tabindex="-1"></a>  <span class="kw">FORMAT</span> <span class="kw">STUB</span> island</span>
-<span id="cb11-3"><a href="#cb11-3" aria-hidden="true" tabindex="-1"></a>  <span class="kw">LABEL</span> island <span class="op">=&gt;</span> <span class="st">'Island'</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<span id="cb11-3"><a href="#cb11-3" aria-hidden="true" tabindex="-1"></a>  <span class="kw">TITLE</span> island <span class="op">=&gt;</span> <span class="st">'Island'</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <div class="cell-output cell-output-display" data-execution_count="2">
 <table data-quarto-disable-processing="true" data-quarto-bootstrap="false" style="display: table; border-collapse: collapse; margin-left: auto; margin-right: auto; color: #333333; font-size: 16px; font-weight: normal; background-color: #FFFFFF; width: auto; border-top-style: solid; border-top-width: 2px; border-top-color: #A8A8A8; border-right-style: none; border-right-width: 2px; border-right-color: #D3D3D3; border-bottom-style: solid; border-bottom-width: 2px; border-bottom-color: #A8A8A8; border-left-style: none; border-left-width: 2px; border-left-color: #D3D3D3">
 <thead>
@@ -870,7 +870,7 @@ gradient teal.
 </div>
 </div>
 <p>Stub columns cannot be targetted by spans. The boundary between stub and body is un-spannable.</p>
-<div id="fef4f9c4" class="cell" data-execution_count="3">
+<div id="67d74a16" class="cell" data-execution_count="3">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb12"><pre class="sourceCode ggsql code-with-copy"><code class="sourceCode ggsql"><span id="cb12-1"><a href="#cb12-1" aria-hidden="true" tabindex="-1"></a><span class="kw">TABULATE</span> <span class="op">*</span> <span class="kw">FROM</span> my_data</span>
 <span id="cb12-2"><a href="#cb12-2" aria-hidden="true" tabindex="-1"></a>  <span class="kw">FORMAT</span> <span class="kw">STUB</span> island</span>
 <span id="cb12-3"><a href="#cb12-3" aria-hidden="true" tabindex="-1"></a>  <span class="kw">SPAN</span> <span class="st">"My label"</span> <span class="kw">OVER</span> island, species</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
@@ -880,7 +880,7 @@ Validation error: SPAN 1: cannot include stub column 'island'.</code></pre>
 </div>
 </div>
 <p>When a column is targeted by multiple <code>FORMAT</code> clauses, the clauses are combined; in case of conflicts the last <code>FORMAT</code> wins. Without target, <code>ANY</code> target is assumed which will not override targets. Note that the <code>island</code> column is not in the stub, because <code>BODY</code> overrides <code>STUB</code>.</p>
-<div id="6878704e" class="cell" data-execution_count="4">
+<div id="13d26342" class="cell" data-execution_count="4">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb14"><pre class="sourceCode ggsql code-with-copy"><code class="sourceCode ggsql"><span id="cb14-1"><a href="#cb14-1" aria-hidden="true" tabindex="-1"></a><span class="kw">TABULATE</span> <span class="op">*</span> <span class="kw">FROM</span> my_data</span>
 <span id="cb14-2"><a href="#cb14-2" aria-hidden="true" tabindex="-1"></a>  <span class="kw">FORMAT</span> <span class="kw">STUB</span> island</span>
 <span id="cb14-3"><a href="#cb14-3" aria-hidden="true" tabindex="-1"></a>  <span class="kw">FORMAT</span> <span class="kw">BODY</span> island</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
@@ -900,7 +900,7 @@ Validation error: SPAN 1: cannot include stub column 'island'.</code></pre>
 </div>
 </div>
 <p>Control content alignment.</p>
-<div id="89139377" class="cell" data-execution_count="5">
+<div id="a67b39a9" class="cell" data-execution_count="5">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb15"><pre class="sourceCode ggsql code-with-copy"><code class="sourceCode ggsql"><span id="cb15-1"><a href="#cb15-1" aria-hidden="true" tabindex="-1"></a><span class="kw">TABULATE</span> <span class="op">*</span> <span class="kw">FROM</span> my_data</span>
 <span id="cb15-2"><a href="#cb15-2" aria-hidden="true" tabindex="-1"></a>  <span class="kw">FORMAT</span> sex</span>
 <span id="cb15-3"><a href="#cb15-3" aria-hidden="true" tabindex="-1"></a>    <span class="kw">SETTING</span> <span class="at">hjust</span> <span class="op">=&gt;</span> <span class="st">'right'</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
@@ -920,7 +920,7 @@ Validation error: SPAN 1: cannot include stub column 'island'.</code></pre>
 </div>
 </div>
 <p>Set the width of columns.</p>
-<div id="0a02c50a" class="cell" data-execution_count="6">
+<div id="d42ded4b" class="cell" data-execution_count="6">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb16"><pre class="sourceCode ggsql code-with-copy"><code class="sourceCode ggsql"><span id="cb16-1"><a href="#cb16-1" aria-hidden="true" tabindex="-1"></a><span class="kw">TABULATE</span> <span class="op">*</span> <span class="kw">FROM</span> my_data</span>
 <span id="cb16-2"><a href="#cb16-2" aria-hidden="true" tabindex="-1"></a>  <span class="kw">FORMAT</span> species, island</span>
 <span id="cb16-3"><a href="#cb16-3" aria-hidden="true" tabindex="-1"></a>    <span class="kw">SETTING</span> <span class="at">width</span> <span class="op">=&gt;</span> <span class="st">'150px'</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
@@ -950,9 +950,9 @@ Validation error: SPAN 1: cannot include stub column 'island'.</code></pre>
 </div>
 </div>
 <p>Replace null values everywhere by selecting all columns.</p>
-<div id="06d08258" class="cell" data-execution_count="7">
+<div id="b83f021f" class="cell" data-execution_count="7">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb17"><pre class="sourceCode ggsql code-with-copy"><code class="sourceCode ggsql"><span id="cb17-1"><a href="#cb17-1" aria-hidden="true" tabindex="-1"></a><span class="kw">TABULATE</span> <span class="op">*</span> <span class="kw">FROM</span> my_data</span>
-<span id="cb17-2"><a href="#cb17-2" aria-hidden="true" tabindex="-1"></a>  <span class="kw">FORMAT</span> <span class="op">*</span> <span class="kw">RENAMING</span> <span class="cn">null</span> <span class="op">=&gt;</span> <span class="st">'---'</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<span id="cb17-2"><a href="#cb17-2" aria-hidden="true" tabindex="-1"></a>  <span class="kw">FORMAT</span> <span class="op">*</span> <span class="kw">LABEL</span> <span class="cn">null</span> <span class="op">=&gt;</span> <span class="st">'---'</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <div class="cell-output cell-output-display" data-execution_count="7">
 <table data-quarto-disable-processing="true" data-quarto-bootstrap="false" style="display: table; border-collapse: collapse; margin-left: auto; margin-right: auto; color: #333333; font-size: 16px; font-weight: normal; background-color: #FFFFFF; width: auto; border-top-style: solid; border-top-width: 2px; border-top-color: #A8A8A8; border-right-style: none; border-right-width: 2px; border-right-color: #D3D3D3; border-bottom-style: solid; border-bottom-width: 2px; border-bottom-color: #A8A8A8; border-left-style: none; border-left-width: 2px; border-left-color: #D3D3D3">
 <thead>
@@ -969,10 +969,10 @@ Validation error: SPAN 1: cannot include stub column 'island'.</code></pre>
 </div>
 </div>
 <p>Replacing specific pieces of content.</p>
-<div id="2c7d8a9b" class="cell" data-execution_count="8">
+<div id="79ba8c88" class="cell" data-execution_count="8">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb18"><pre class="sourceCode ggsql code-with-copy"><code class="sourceCode ggsql"><span id="cb18-1"><a href="#cb18-1" aria-hidden="true" tabindex="-1"></a><span class="kw">TABULATE</span> <span class="op">*</span> <span class="kw">FROM</span> my_data</span>
 <span id="cb18-2"><a href="#cb18-2" aria-hidden="true" tabindex="-1"></a>  <span class="kw">FORMAT</span> body_mass, sex</span>
-<span id="cb18-3"><a href="#cb18-3" aria-hidden="true" tabindex="-1"></a>    <span class="kw">RENAMING</span> </span>
+<span id="cb18-3"><a href="#cb18-3" aria-hidden="true" tabindex="-1"></a>    <span class="kw">LABEL</span> </span>
 <span id="cb18-4"><a href="#cb18-4" aria-hidden="true" tabindex="-1"></a>      <span class="cn">null</span> <span class="op">=&gt;</span> <span class="st">'?'</span>,</span>
 <span id="cb18-5"><a href="#cb18-5" aria-hidden="true" tabindex="-1"></a>      <span class="st">'male'</span> <span class="op">=&gt;</span> <span class="st">'♂'</span>,</span>
 <span id="cb18-6"><a href="#cb18-6" aria-hidden="true" tabindex="-1"></a>      <span class="st">'female'</span> <span class="op">=&gt;</span> <span class="st">'♀'</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
@@ -992,10 +992,10 @@ Validation error: SPAN 1: cannot include stub column 'island'.</code></pre>
 </div>
 </div>
 <p>Using a formatter to target all cells in a column.</p>
-<div id="f9887d55" class="cell" data-execution_count="9">
+<div id="f55e00a7" class="cell" data-execution_count="9">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb19"><pre class="sourceCode ggsql code-with-copy"><code class="sourceCode ggsql"><span id="cb19-1"><a href="#cb19-1" aria-hidden="true" tabindex="-1"></a><span class="kw">TABULATE</span> <span class="op">*</span> <span class="kw">FROM</span> my_data</span>
 <span id="cb19-2"><a href="#cb19-2" aria-hidden="true" tabindex="-1"></a>  <span class="kw">FORMAT</span> body_mass</span>
-<span id="cb19-3"><a href="#cb19-3" aria-hidden="true" tabindex="-1"></a>    <span class="kw">RENAMING</span> <span class="op">*</span> <span class="op">=&gt;</span> <span class="st">'{:num %.0f}g'</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<span id="cb19-3"><a href="#cb19-3" aria-hidden="true" tabindex="-1"></a>    <span class="kw">LABEL</span> <span class="op">*</span> <span class="op">=&gt;</span> <span class="st">'{:num %.0f}g'</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <div class="cell-output cell-output-display" data-execution_count="9">
 <table data-quarto-disable-processing="true" data-quarto-bootstrap="false" style="display: table; border-collapse: collapse; margin-left: auto; margin-right: auto; color: #333333; font-size: 16px; font-weight: normal; background-color: #FFFFFF; width: auto; border-top-style: solid; border-top-width: 2px; border-top-color: #A8A8A8; border-right-style: none; border-right-width: 2px; border-right-color: #D3D3D3; border-bottom-style: solid; border-bottom-width: 2px; border-bottom-color: #A8A8A8; border-left-style: none; border-left-width: 2px; border-left-color: #D3D3D3">
 <thead>

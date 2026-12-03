@@ -1,25 +1,25 @@
-# Define different titles with `LABEL`
+# Define different titles with `TITLE`
 
 > **NOTE:**
 >
-> This page is about the `TABULATE` usage of the `LABEL` clause. For the `VISUALISE` usage, see [this page](../../syntax/clause/label.llms.md).
+> This page is about the `TABULATE` usage of the `TITLE` clause. For the `VISUALISE` usage, see [this page](../../syntax/clause/title.llms.md).
 
-The `LABEL` clause is a straightforward clause allowing you to override the default naming of column labels, spans, (sub)titles and captions. Unlike `VISUALISE`’s usage, there is no automatic labelling: a column with no label keeps its name as header.
+The `TITLE` clause is a straightforward clause allowing you to override the default naming of column labels, spans, (sub)titles and captions. Unlike `VISUALISE`’s usage, there is no automatic labelling: a column with no label keeps its name as header.
 
 ## Clause syntax
 
-The `LABEL` clause requires a comma-separated list of key-value pairs
+The `TITLE` clause requires a comma-separated list of key-value pairs
 
 ```ggsql
-LABEL <column/title> => <string/null>, ...
+TITLE <column/title> => <string/null>, ...
 ```
 
 On the left hand side of the arrow, the following keys can be used:
 
 - Column names as they occur in the data
 - Reserved keywords for special labels:
-  - `title` as the main title
-  - `subtitle` as the subtitle
+  - `main` as the main title
+  - `sub` as the subtitle
   - `caption` as the table caption
 - Spanner IDs declared by `SPAN` clauses.
 
@@ -31,13 +31,13 @@ The support of rich text in tables is planned but not yet implemented.
 
 ## Examples
 
-Unlike using aliases in `TABULATE`, the `LABEL` clause lets you change column labels without changing column order
+Unlike using aliases in `TABULATE`, the `TITLE` clause lets you change column labels without changing column order
 
 ```ggsql
 CREATE TEMP TABLE my_data AS SELECT * FROM ggsql:penguins LIMIT 5
 
 TABULATE * FROM my_data
-  LABEL bill_len => 'Bill length', bill_dep => 'Bill depth'
+  TITLE bill_len => 'Bill length', bill_dep => 'Bill depth'
 ```
 
 | species | island    | Bill length | Bill depth | flipper_len | body_mass | sex    | year |
@@ -52,7 +52,7 @@ Hiding labels.
 
 ```ggsql
 TABULATE * FROM my_data
-  LABEL island => null, species => null
+  TITLE island => null, species => null
 ```
 
 |        |           | bill_len | bill_dep | flipper_len | body_mass | sex    | year |
@@ -67,9 +67,9 @@ Adding titles to a table.
 
 ```ggsql
 TABULATE * FROM my_data
-  LABEL
-    title => 'Penguins!',
-    subtitle => 'Structural size measurements',
+  TITLE
+    main => 'Penguins!',
+    sub => 'Structural size measurements',
     caption => 'Source: Palmer station, Antarctica'
 ```
 
@@ -88,29 +88,29 @@ Source: Palmer station, Antarctica {quarto-disable-processing="true" quarto-boot
 When column names and reserved keywords compete for a label, the reserved keyword wins.
 
 ```ggsql
--- data has column named 'title'
+-- data has column named 'main'
 CREATE TEMP TABLE title_data AS 
-SELECT * FROM (VALUES (1, 'a'), (2, 'b'), (3, 'c')) AS t(id, title)
+SELECT * FROM (VALUES (1, 'a'), (2, 'b'), (3, 'c')) AS t(id, main)
 
 TABULATE * FROM title_data
-  LABEL
-    title => 'Overrules column'
+  TITLE
+    main => 'Overrules column'
 ```
 
-| Overrules column |       |
-|-----------------:|:------|
-|               id | title |
-|                1 | a     |
-|                2 | b     |
-|                3 | c     |
+| Overrules column |      |
+|-----------------:|:-----|
+|               id | main |
+|                1 | a    |
+|                2 | b    |
+|                3 | c    |
 
 You can target an aliased column instead.
 
 ```ggsql
-TABULATE *, title AS title_col FROM title_data
-  LABEL
-    title => 'Main title',
-    title_col => 'Column title'
+TABULATE *, main AS main_col FROM title_data
+  TITLE
+    main => 'Main title',
+    main_col => 'Column title'
 ```
 
 | Main title |              |

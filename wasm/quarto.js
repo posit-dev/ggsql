@@ -243926,7 +243926,7 @@ var CLAUSE_LINKS = {
   scale: { url: "syntax/clause/scale", label: "SCALE clause" },
   facet: { url: "syntax/clause/facet", label: "FACET clause" },
   project: { url: "syntax/clause/project", label: "PROJECT clause" },
-  label: { url: "syntax/clause/label", label: "LABEL clause" }
+  title: { url: "syntax/clause/title", label: "TITLE clause" }
 };
 var GEOM_LINKS = {
   point: { url: "syntax/layer/type/point", label: "point layer" },
@@ -244029,7 +244029,7 @@ var POSITION_LINKS = {
     label: "identity position"
   }
 };
-var CLAUSE_RE = /\b(VISUALISE|VISUALIZE|DRAW|PLACE|SCALE|FACET|PROJECT|LABEL)\b/gi;
+var CLAUSE_RE = /\b(VISUALISE|VISUALIZE|DRAW|PLACE|SCALE|FACET|PROJECT|TITLE)\b/gi;
 var GEOM_RE = /\b(?:DRAW|PLACE)\s+(point|line|path|bar|area|tile|polygon|ribbon|histogram|density|smooth|boxplot|violin|text|segment|rule|linear|range)\b/gi;
 var COORD_RE = /\bTO\s+(cartesian|polar)\b/gi;
 var SCALE_TYPE_RE = /\bSCALE\s+(CONTINUOUS|DISCRETE|BINNED|ORDINAL|IDENTITY)\b/gi;

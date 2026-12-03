@@ -6,7 +6,7 @@ Scales are an important concept in ggsql. While DRAW clauses define what to draw
 
 The `SCALE` clause takes a number of subclauses, all of them optional:
 
-`ggsql SCALE <type> <aesthetic> FROM <input-range> TO <output-range> VIA <transform> SETTING <parameter> => <value>, ... RENAMING <break-value> => <string>, ...`
+`ggsql SCALE <type> <aesthetic> FROM <input-range> TO <output-range> VIA <transform> SETTING <parameter> => <value>, ... LABEL <break-value> => <string>, ...`
 
 The `type` defines the class of scale to use. It can be one of five different types:
 
@@ -52,13 +52,13 @@ SETTING <parameter> => <value>, ...
 
 This clause behaves much like the `SETTINGS` clause in `DRAW`, in that it allows you to fine-tune specific behavior of the scale. Permissible settings depends on the scale type and are documented there.
 
-### `RENAMING`
+### `LABEL`
 
 ```ggsql
-RENAMING <break-value> => <string>, ...
+LABEL <break-value> => <string>, ...
 ```
 
-This clause works much like the `LABEL` clause but works on the break names of the scale. The general syntax is that you provide the name of the break on the left and what it should appear as on the right, e.g `'adelie' => 'Pygoscelis adeliae'`. The clause is understood as a look-up table in the sense that if you provide a renaming for a break that doesn’t appear in the scale then nothing will happen and if a break exists but doesn’t have a renaming defined it will go through unaltered. To suppress the label of a specific break you can rename it to `null`, e.g. `'adelie' => null`. This will not remove the break, only the label.
+This clause works much like the `TITLE` clause but works on the break names of the scale. The general syntax is that you provide the name of the break on the left and what it should appear as on the right, e.g `'adelie' => 'Pygoscelis adeliae'`. The subclause is understood as a look-up table in the sense that if you provide a renaming for a break that doesn’t appear in the scale then nothing will happen and if a break exists but doesn’t have a renaming defined it will go through unaltered. To suppress the label of a specific break you can rename it to `null`, e.g. `'adelie' => null`. This will not remove the break, only the label.
 
 #### Break formatting
 
