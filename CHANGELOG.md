@@ -2,6 +2,12 @@
 
 ### Added
 
+- The smooth, density and violin layers now accept date, datetime and time
+  value axes (#250). The computation runs on epoch-microsecond numbers and
+  the result is converted back to timestamps, so a date axis stays a
+  temporal axis (rendered as datetimes, with labels falling back to plain
+  dates at midnight). Datetime labels at exact midnight now render as plain
+  dates everywhere.
 - Bar and histogram layers now support the `linewidth` and `linetype`
   aesthetics.
 - New `TABULATE` clause renders a query result as a table instead of a
@@ -156,6 +162,9 @@ determines whether text boxes get drawn and additional settings `padding`,
 
 ### Fixed
 
+- Density and violin layers now return their rows ordered along the value
+  axis. Grouped densities previously came back unordered, which renderers
+  that draw in row order turned into zigzagging fills.
 - A timestamp with a time zone is now written as a timestamp in UTC
   (`2024-01-02T03:04:05Z`) wherever ggsql shows a value as text, rather than
   as the name of its Arrow type (#595).
