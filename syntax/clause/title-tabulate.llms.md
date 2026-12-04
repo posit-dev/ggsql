@@ -44,7 +44,7 @@ TABULATE * FROM my_data
 |:--------|:----------|------------:|-----------:|------------:|----------:|:-------|-----:|
 | Adelie  | Torgersen |        39.1 |       18.7 |         181 |      3750 | male   | 2007 |
 | Adelie  | Torgersen |        39.5 |       17.4 |         186 |      3800 | female | 2007 |
-| Adelie  | Torgersen |        40.3 |         18 |         195 |      3250 | female | 2007 |
+| Adelie  | Torgersen |        40.3 |       18.0 |         195 |      3250 | female | 2007 |
 | Adelie  | Torgersen |        null |       null |        null |      null | null   | 2007 |
 | Adelie  | Torgersen |        36.7 |       19.3 |         193 |      3450 | female | 2007 |
 
@@ -59,7 +59,7 @@ TABULATE * FROM my_data
 |:-------|:----------|---------:|---------:|------------:|----------:|:-------|-----:|
 | Adelie | Torgersen |     39.1 |     18.7 |         181 |      3750 | male   | 2007 |
 | Adelie | Torgersen |     39.5 |     17.4 |         186 |      3800 | female | 2007 |
-| Adelie | Torgersen |     40.3 |       18 |         195 |      3250 | female | 2007 |
+| Adelie | Torgersen |     40.3 |     18.0 |         195 |      3250 | female | 2007 |
 | Adelie | Torgersen |     null |     null |        null |      null | null   | 2007 |
 | Adelie | Torgersen |     36.7 |     19.3 |         193 |      3450 | female | 2007 |
 
@@ -79,7 +79,7 @@ TABULATE * FROM my_data
 | species | island | bill_len | bill_dep | flipper_len | body_mass | sex | year |
 | Adelie | Torgersen | 39.1 | 18.7 | 181 | 3750 | male | 2007 |
 | Adelie | Torgersen | 39.5 | 17.4 | 186 | 3800 | female | 2007 |
-| Adelie | Torgersen | 40.3 | 18 | 195 | 3250 | female | 2007 |
+| Adelie | Torgersen | 40.3 | 18.0 | 195 | 3250 | female | 2007 |
 | Adelie | Torgersen | null | null | null | null | null | 2007 |
 | Adelie | Torgersen | 36.7 | 19.3 | 193 | 3450 | female | 2007 |
 

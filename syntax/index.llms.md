@@ -19,6 +19,7 @@ ggsql augments the standard SQL syntax with a number of new clauses to describe 
 - [`SPAN`](../syntax/clause/span.llms.md) can be used to group columns and display a label across them
 - [`FORMAT`](../syntax/clause/format.llms.md) declares formatting for columns
 - [`FACET`](../syntax/clause/facet-tabulate.llms.md) enables row-grouping operations on tables
+- [`SUMMARISE`](../syntax/clause/summarise.llms.md) adds rows with summarised values to the table
 
 ## Layers
 
