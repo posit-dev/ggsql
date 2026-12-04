@@ -16,7 +16,6 @@ pub struct Validated {
     visual: String,
     has_spec: bool,
     tree: Option<tree_sitter::Tree>,
-    valid: bool,
     errors: Vec<ValidationError>,
     warnings: Vec<ValidationWarning>,
 }
@@ -44,7 +43,7 @@ impl Validated {
 
     /// Whether the query is valid (no errors).
     pub fn valid(&self) -> bool {
-        self.valid
+        self.errors.is_empty()
     }
 
     /// Validation errors.
@@ -59,7 +58,7 @@ impl Validated {
 
     /// The validation errors joined into one message, when the query is invalid.
     pub fn invalid_reason(&self) -> Option<String> {
-        if self.valid {
+        if self.valid() {
             None
         } else {
             Some(
@@ -128,7 +127,6 @@ pub fn validate(query: &str) -> Result<Validated> {
                 visual: String::new(),
                 has_spec: false,
                 tree: None,
-                valid: false,
                 errors,
                 warnings,
             });
@@ -187,7 +185,6 @@ pub fn validate(query: &str) -> Result<Validated> {
             visual: viz_part,
             has_spec,
             tree: Some(source_tree.tree),
-            valid: false,
             errors,
             warnings,
         });
@@ -200,7 +197,6 @@ pub fn validate(query: &str) -> Result<Validated> {
             visual: viz_part,
             has_spec: false,
             tree: None,
-            valid: true,
             errors,
             warnings,
         });
@@ -219,7 +215,6 @@ pub fn validate(query: &str) -> Result<Validated> {
                 visual: viz_part,
                 has_spec,
                 tree: Some(source_tree.tree),
-                valid: false,
                 errors,
                 warnings,
             });
@@ -347,7 +342,6 @@ pub fn validate(query: &str) -> Result<Validated> {
         visual: viz_part,
         has_spec,
         tree: Some(source_tree.tree),
-        valid: errors.is_empty(),
         errors,
         warnings,
     })
