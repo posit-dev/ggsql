@@ -9,15 +9,16 @@ use tree_sitter::{Language, Node, Parser, Query, QueryCursor, StreamingIterator,
 /// The source tree - holds a parsed syntax tree, source text, and language together.
 /// Like Yggdrasil, it connects all parsing operations with a single root.
 #[derive(Debug)]
-pub struct SourceTree<'a> {
+pub struct SourceTree {
     pub tree: Tree,
-    pub source: &'a str,
+    pub source: String,
     pub language: Language,
 }
 
-impl<'a> SourceTree<'a> {
+impl SourceTree {
     /// Parse source and create a new SourceTree
-    pub fn new(source: &'a str) -> Result<Self> {
+    pub fn new(source: impl Into<String>) -> Result<Self> {
+        let source = source.into();
         let language = tree_sitter_ggsql::language();
 
         let mut parser = Parser::new();
@@ -26,7 +27,7 @@ impl<'a> SourceTree<'a> {
             .map_err(|e| GgsqlError::InternalError(format!("Failed to set language: {}", e)))?;
 
         let tree = parser
-            .parse(source, None)
+            .parse(&source, None)
             .ok_or_else(|| GgsqlError::ParseError("Failed to parse query".to_string()))?;
 
         let source_tree = Self {

@@ -4189,7 +4189,7 @@ mod tests {
     // Basic Type Parser Tests
     // ========================================================================
 
-    fn make_source(query: &str) -> SourceTree<'_> {
+    fn make_source(query: &str) -> SourceTree {
         SourceTree::new(query).unwrap()
     }
 
