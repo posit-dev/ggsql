@@ -12,8 +12,6 @@ use crate::{GgsqlError, Result, Spec};
 
 /// Result of `validate()` - query inspection and validation without SQL execution.
 pub struct Validated {
-    sql: String,
-    visual: String,
     has_spec: bool,
     tree: Option<tree_sitter::Tree>,
     errors: Vec<ValidationError>,
@@ -24,16 +22,6 @@ impl Validated {
     /// Whether the query contains a Spec (a VISUALISE or TABULATE clause).
     pub fn has_spec(&self) -> bool {
         self.has_spec
-    }
-
-    /// The SQL portion (before VISUALISE).
-    pub fn sql(&self) -> &str {
-        &self.sql
-    }
-
-    /// The VISUALISE portion (raw text).
-    pub fn visual(&self) -> &str {
-        &self.visual
     }
 
     /// CST for advanced inspection.
@@ -123,8 +111,6 @@ pub fn validate(query: &str) -> Result<Validated> {
                 location: None,
             });
             return Ok(Validated {
-                sql: String::new(),
-                visual: String::new(),
                 has_spec: false,
                 tree: None,
                 errors,
@@ -133,9 +119,8 @@ pub fn validate(query: &str) -> Result<Validated> {
         }
     };
 
-    // Extract SQL and viz portions using existing tree
+    // Extract the SQL portion (before VISUALISE/TABULATE)
     let sql_part = source_tree.extract_sql().unwrap_or_default();
-    let viz_part = source_tree.extract_spec().unwrap_or_default();
 
     let root = source_tree.root();
     let visualise_stmt = source_tree.find_node(&root, "(visualise_statement) @viz");
@@ -181,8 +166,6 @@ pub fn validate(query: &str) -> Result<Validated> {
         };
         errors.push(ValidationError { message, location });
         return Ok(Validated {
-            sql: sql_part,
-            visual: viz_part,
             has_spec,
             tree: Some(source_tree.tree),
             errors,
@@ -193,8 +176,6 @@ pub fn validate(query: &str) -> Result<Validated> {
     // Genuine SQL-only query (no parse errors, no VISUALISE/TABULATE clause).
     if !has_spec {
         return Ok(Validated {
-            sql: sql_part,
-            visual: viz_part,
             has_spec: false,
             tree: None,
             errors,
@@ -211,8 +192,6 @@ pub fn validate(query: &str) -> Result<Validated> {
                 location: None,
             });
             return Ok(Validated {
-                sql: sql_part,
-                visual: viz_part,
                 has_spec,
                 tree: Some(source_tree.tree),
                 errors,
@@ -338,8 +317,6 @@ pub fn validate(query: &str) -> Result<Validated> {
     }
 
     Ok(Validated {
-        sql: sql_part,
-        visual: viz_part,
         has_spec,
         tree: Some(source_tree.tree),
         errors,
@@ -356,8 +333,6 @@ mod tests {
         let validated =
             validate("SELECT 1 as x, 2 as y VISUALISE DRAW point MAPPING x AS x, y AS y").unwrap();
         assert!(validated.has_spec());
-        assert_eq!(validated.sql(), "SELECT 1 as x, 2 as y");
-        assert!(validated.visual().starts_with("VISUALISE"));
         assert!(validated.tree().is_some());
         assert!(validated.valid());
     }
@@ -366,8 +341,6 @@ mod tests {
     fn test_validate_without_visual() {
         let validated = validate("SELECT 1 as x, 2 as y").unwrap();
         assert!(!validated.has_spec());
-        assert_eq!(validated.sql(), "SELECT 1 as x, 2 as y");
-        assert!(validated.visual().is_empty());
         assert!(validated.tree().is_none());
         assert!(validated.valid());
     }
@@ -479,8 +452,6 @@ mod tests {
         // so it's recognized as having a Spec and reported valid.
         let validated = validate("TABULATE * FROM sales").unwrap();
         assert!(validated.has_spec());
-        assert_eq!(validated.sql(), "SELECT * FROM sales");
-        assert!(validated.visual().starts_with("TABULATE"));
         assert!(validated.valid());
         assert!(validated.errors().is_empty());
     }
@@ -524,18 +495,6 @@ mod tests {
         let validated = validate("SELECT 1 VISUALISE DRAW invalidgeom").unwrap();
         assert!(!validated.valid());
         assert!(!validated.errors().is_empty());
-    }
-
-    #[test]
-    fn test_validate_sql_and_visual_content() {
-        let query = "SELECT 1 as x, 2 as y VISUALISE DRAW point MAPPING x AS x, y AS y DRAW line MAPPING x AS x, y AS y";
-        let validated = validate(query).unwrap();
-
-        assert!(validated.has_spec());
-        assert_eq!(validated.sql(), "SELECT 1 as x, 2 as y");
-        assert!(validated.visual().contains("DRAW point"));
-        assert!(validated.visual().contains("DRAW line"));
-        assert!(validated.valid());
     }
 
     #[test]
