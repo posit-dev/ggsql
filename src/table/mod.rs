@@ -4,14 +4,16 @@
 //! statements, parallel to how `plot` defines `Plot` for `VISUALISE`
 //! statements: `source` (from `TABULATE FROM`), `selection` (from
 //! `TABULATE`'s own column list), `titles` (from `TABULATE TITLE`), `spans`
-//! (from `TABULATE SPAN`), `formats` (from `TABULATE FORMAT`), and `facet`
-//! (from `TABULATE FACET`) are populated so far.
+//! (from `TABULATE SPAN`), `formats` (from `TABULATE FORMAT`), `facet`
+//! (from `TABULATE FACET`), and `summaries` (from `TABULATE SUMMARISE`) are
+//! populated so far.
 
 mod facet;
 mod layout;
 mod spanner;
+mod summary;
 
-pub(crate) use facet::{groups_are_woven, setup_facet};
+pub(crate) use facet::{groups_are_woven, resolve_settings as resolve_facet_settings};
 pub(crate) use layout::{
     compose_header, create_caption, create_column_labels, create_heading, extract_table_titles,
     move_stub_columns, standardise_hjust, Slot, TableTitles,
@@ -19,6 +21,8 @@ pub(crate) use layout::{
 pub use layout::{TableCell, TableCellKind, TableClass, TableColumn, TableLayout, TableRow};
 pub use spanner::Spanner;
 pub(crate) use spanner::{create_spanners, reorder_table_columns};
+pub(crate) use summary::{parse_template, BinOp, StatExpr, TemplateSegment};
+pub use summary::{Summary, SummaryOperation, SummaryScope, SUMMARY_OPERATIONS};
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -59,6 +63,9 @@ pub struct Table {
     /// Row grouping (from `TABULATE FACET`). Only the wrap form is
     /// meaningful for tables; the builder rejects `BY`.
     pub facet: Option<Facet>,
+    /// Row summaries (from `TABULATE SUMMARISE`), one per `SUMMARISE` clause
+    /// written — same one-clause-per-row model as `formats`.
+    pub summaries: Vec<Summary>,
 }
 
 /// One item in a TABULATE column selection.
@@ -96,6 +103,7 @@ impl Table {
             spans: Vec::new(),
             formats: Vec::new(),
             facet: None,
+            summaries: Vec::new(),
         }
     }
 }
@@ -153,10 +161,13 @@ impl Table {
     }
 
     /// Reject columns claimed by two table features at once: a SPAN over a
-    /// STUB or FACET column, or a FORMAT STUB over a FACET column. Takes
-    /// already-`resolve_spanner_ids`-resolved spans, so every check compares
-    /// real column names, never a SPAN id. Needs no DataFrame, so this runs
-    /// from both `validate()` and real execution (`resolve_spanners`).
+    /// STUB or FACET column, a FORMAT STUB over a FACET column, or a
+    /// SUMMARISE of a STUB or FACET column.
+    ///
+    /// `resolved_spans` must come from `resolve_spanner_ids`, so every check
+    /// compares real column names, never a SPAN id. Needs no DataFrame, so
+    /// this runs from both `validate()` and real execution
+    /// (`setup_spanners`).
     pub fn validate_boundaries(&self, resolved_spans: &[Spanner]) -> Result<(), String> {
         let stub_columns: Vec<String> = self
             .formats
@@ -175,6 +186,11 @@ impl Table {
             span.validate_boundary(&stub_columns, "stub")
                 .map_err(|e| format!("SPAN {}: {}", idx + 1, e))?;
         }
+        for (idx, summary) in self.summaries.iter().enumerate() {
+            summary
+                .validate_boundary(&stub_columns, "stub")
+                .map_err(|e| format!("SUMMARISE {}: {}", idx + 1, e))?;
+        }
 
         let Some(facet) = &self.facet else {
             return Ok(());
@@ -187,26 +203,63 @@ impl Table {
         if let Some(name) = facet_variables.iter().find(|v| stub_columns.contains(v)) {
             return Err(format!("FORMAT STUB cannot target FACET group '{name}'"));
         }
+        for (idx, summary) in self.summaries.iter().enumerate() {
+            summary
+                .validate_boundary(&facet_variables, "facet")
+                .map_err(|e| format!("SUMMARISE {}: {}", idx + 1, e))?;
+        }
 
         Ok(())
+    }
+
+    /// Validate everything checkable without the query result's schema:
+    /// each clause's settings, spanner ids, feature boundaries, and each
+    /// `SUMMARISE`'s operation. Column existence is execution's job.
+    /// Returns one message per problem found.
+    pub fn validate(&self) -> Vec<String> {
+        let mut errors = Vec::new();
+        for (idx, spanner) in self.spans.iter().enumerate() {
+            if let Err(e) = spanner.validate() {
+                errors.push(format!("SPAN {}: {}", idx + 1, e));
+            }
+        }
+        match self.resolve_spanner_ids() {
+            Ok(resolved_spans) => {
+                if let Err(e) = self.validate_boundaries(&resolved_spans) {
+                    errors.push(e);
+                }
+            }
+            Err(e) => errors.push(e),
+        }
+        for (idx, format) in self.formats.iter().enumerate() {
+            if let Err(e) = format.validate() {
+                errors.push(format!("FORMAT {}: {}", idx + 1, e));
+            }
+        }
+        for (idx, summary) in self.summaries.iter().enumerate() {
+            if let Err(e) = summary.validate() {
+                errors.push(format!("SUMMARISE {}: {}", idx + 1, e));
+            }
+        }
+        if let Err(e) = facet::validate_settings(&self.facet) {
+            errors.push(format!("FACET: {}", e));
+        }
+        errors
     }
 
     /// Fully resolve this table's spanners for execution: settings
     /// validated and defaults filled, `OVER` ids folded, feature boundaries
     /// checked, columns checked against the real schema, and each `label`
     /// overlaid with any `TITLE <id> => ...` entry.
-    pub fn resolve_spanners(
+    pub fn setup_spanners(
         &self,
         titles: &Titles,
-        column_names: Option<&[String]>,
+        column_names: &[String],
     ) -> Result<Vec<Spanner>, String> {
         let spans = self.resolve_spanner_ids()?;
         self.validate_boundaries(&spans)?;
-        // None (validate()'s case) skips this: no real schema to check.
-        if let Some(names) = column_names {
-            for span in &spans {
-                span.validate_columns(names)?;
-            }
+        for span in &spans {
+            span.validate_columns(column_names)?;
         }
 
         spans
@@ -335,11 +388,22 @@ impl Format {
         }
     }
 
-    /// Validate `settings` against `FORMAT_PARAMS` and resolve each to its
-    /// effective value: the user's value if present, otherwise the
-    /// definition's default.
-    pub fn resolve_settings(&self) -> Result<Parameters, String> {
-        crate::params::resolve_parameters(&self.settings, FORMAT_PARAMS, "FORMAT setting")
+    /// Validate everything checkable without the query result's schema:
+    /// `settings` against `FORMAT_PARAMS`.
+    pub fn validate(&self) -> Result<(), String> {
+        self.validate_settings()
+    }
+
+    /// Validate `settings` against `FORMAT_PARAMS`.
+    pub fn validate_settings(&self) -> Result<(), String> {
+        crate::params::validate_parameters(&self.settings, FORMAT_PARAMS, "FORMAT setting")
+    }
+
+    /// Each setting's effective value: the user's value if present,
+    /// otherwise the `FORMAT_PARAMS` default. Assumes `settings` already
+    /// passes validation.
+    pub fn with_default_settings(&self) -> Parameters {
+        crate::params::with_defaults(&self.settings, FORMAT_PARAMS)
     }
 }
 
@@ -417,30 +481,30 @@ mod tests {
     fn format_validate_settings_accepts_a_string_hjust() {
         let settings = crate::params! { "hjust" => "right" };
 
-        assert!(format_with_settings(settings).resolve_settings().is_ok());
+        assert!(format_with_settings(settings).validate_settings().is_ok());
     }
 
     #[test]
     fn format_validate_settings_accepts_a_numeric_hjust() {
         let settings = crate::params! { "hjust" => 0.25 };
 
-        assert!(format_with_settings(settings).resolve_settings().is_ok());
+        assert!(format_with_settings(settings).validate_settings().is_ok());
     }
 
     #[test]
     fn format_validate_settings_rejects_an_unrecognized_string() {
         let settings = crate::params! { "hjust" => "up" };
 
-        assert!(format_with_settings(settings).resolve_settings().is_err());
+        assert!(format_with_settings(settings).validate_settings().is_err());
     }
 
     #[test]
     fn format_validate_settings_accepts_a_percent_or_pixel_width() {
         let settings = crate::params! { "width" => "20%" };
-        assert!(format_with_settings(settings).resolve_settings().is_ok());
+        assert!(format_with_settings(settings).validate_settings().is_ok());
 
         let settings = crate::params! { "width" => "240px" };
-        assert!(format_with_settings(settings).resolve_settings().is_ok());
+        assert!(format_with_settings(settings).validate_settings().is_ok());
     }
 
     #[test]
@@ -490,6 +554,47 @@ mod tests {
         let resolved = table.resolve_spanner_ids().unwrap();
         let error = table.validate_boundaries(&resolved).unwrap_err();
         assert!(error.contains("cannot include stub column"));
+    }
+
+    #[test]
+    fn validate_boundaries_rejects_a_summary_of_a_stub_column() {
+        let table = Table {
+            formats: vec![Format {
+                columns: vec!["a".to_string()],
+                wildcard: false,
+                target: Some(ColumnSection::Stub),
+                ..format_with_settings(Parameters::new())
+            }],
+            summaries: vec![Summary {
+                operation: SummaryOperation::Stat("mean".to_string()),
+                columns: vec!["a".to_string()],
+                scope: SummaryScope::Grand,
+                settings: Parameters::new(),
+            }],
+            ..Table::new()
+        };
+
+        let resolved = table.resolve_spanner_ids().unwrap();
+        let error = table.validate_boundaries(&resolved).unwrap_err();
+        assert!(error.contains("SUMMARISE 1: cannot summarise stub column 'a'"));
+    }
+
+    #[test]
+    fn validate_boundaries_rejects_a_summary_of_a_facet_column() {
+        let table = Table {
+            facet: Some(table_facet(&["a"])),
+            summaries: vec![Summary {
+                operation: SummaryOperation::Stat("mean".to_string()),
+                columns: vec!["a".to_string()],
+                scope: SummaryScope::Group,
+                settings: Parameters::new(),
+            }],
+            ..Table::new()
+        };
+
+        let resolved = table.resolve_spanner_ids().unwrap();
+        let error = table.validate_boundaries(&resolved).unwrap_err();
+        assert!(error.contains("SUMMARISE 1: cannot summarise facet column 'a'"));
     }
 
     fn table_facet(variables: &[&str]) -> crate::plot::facet::Facet {

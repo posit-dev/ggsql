@@ -1389,18 +1389,6 @@ impl ParamDefinition {
         }
     }
 
-    /// The effective value for this parameter: the user's value if present
-    /// (validated against the constraint), otherwise the default.
-    ///
-    /// Returns Ok(None) when the parameter is absent and the default is Null.
-    pub fn resolve(
-        &self,
-        value: Option<&ParameterValue>,
-    ) -> Result<Option<ParameterValue>, String> {
-        self.validate(value)?;
-        Ok(value.cloned().or_else(|| self.to_parameter_value()))
-    }
-
     /// Convert the default value to a ParameterValue, if not Null
     pub fn to_parameter_value(&self) -> Option<ParameterValue> {
         match &self.default {
@@ -1444,6 +1432,34 @@ pub fn reject_unknown_parameters(
     ))
 }
 
+/// Validate `properties` against `definitions`: no unknown keys, and every
+/// present value passes its definition's constraint. Absence is always
+/// valid — defaults are [`resolve_parameters`]' business.
+pub fn validate_parameters(
+    properties: &Parameters,
+    definitions: &[ParamDefinition],
+    context: &str,
+) -> Result<(), String> {
+    reject_unknown_parameters(properties, definitions, context)?;
+    for param in definitions {
+        param.validate(properties.get(param.name))?;
+    }
+    Ok(())
+}
+
+/// Each parameter's effective value: the user's value if present,
+/// otherwise the definition's default. Assumes `properties` passes
+/// [`validate_parameters`].
+pub fn with_defaults(properties: &Parameters, definitions: &[ParamDefinition]) -> Parameters {
+    let mut resolved = properties.clone();
+    for param in definitions {
+        if let Some(value) = param.to_parameter_value() {
+            resolved.entry(param.name.to_string()).or_insert(value);
+        }
+    }
+    resolved
+}
+
 /// Validate `properties` against `definitions` and resolve each parameter
 /// to its effective value: the user's value if present, otherwise the
 /// definition's default. Returns a new map with defaults filled.
@@ -1452,14 +1468,8 @@ pub fn resolve_parameters(
     definitions: &[ParamDefinition],
     context: &str,
 ) -> Result<Parameters, String> {
-    reject_unknown_parameters(properties, definitions, context)?;
-    let mut resolved = properties.clone();
-    for param in definitions {
-        if let Some(value) = param.resolve(properties.get(param.name))? {
-            resolved.entry(param.name.to_string()).or_insert(value);
-        }
-    }
-    Ok(resolved)
+    validate_parameters(properties, definitions, context)?;
+    Ok(with_defaults(properties, definitions))
 }
 
 #[cfg(test)]
@@ -1477,25 +1487,6 @@ mod tests {
             constraint: *constraint,
         }
         .validate(Some(value))
-    }
-
-    #[test]
-    fn param_definition_resolve_prefers_user_value_then_default() {
-        let def = ParamDefinition {
-            name: "bins",
-            default: DefaultParamValue::Number(30.0),
-            constraint: ParamConstraint::count(1.0),
-        };
-        let present = Some(10.0.into());
-        // User value wins over the default, absent falls back to the default,
-        // and a Null default means no value.
-        assert_eq!(def.resolve(present.as_ref()).unwrap(), Some(10.0.into()));
-        assert_eq!(def.resolve(None).unwrap(), Some(30.0.into()));
-        let no_default = ParamDefinition {
-            default: DefaultParamValue::Null,
-            ..def
-        };
-        assert_eq!(no_default.resolve(None).unwrap(), None);
     }
 
     #[test]

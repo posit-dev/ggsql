@@ -391,6 +391,8 @@
         <WordDetect attribute="Keyword" context="FacetClause" String="FACET" insensitive="true"/>
         <WordDetect attribute="Keyword" context="TitleClause" String="TITLE" insensitive="true"/>
         <WordDetect attribute="Keyword" context="TabulateClause" String="TABULATE" insensitive="true"/>
+        <WordDetect attribute="Keyword" context="SummariseClause" String="SUMMARISE" insensitive="true"/>
+        <WordDetect attribute="Keyword" context="SummariseClause" String="SUMMARIZE" insensitive="true"/>
 
         <!-- Fat arrow operator -->
         <StringDetect attribute="Operator" context="#stay" String="=&gt;"/>
@@ -439,6 +441,8 @@
         <WordDetect attribute="Keyword" context="FacetClause" String="FACET" insensitive="true"/>
         <WordDetect attribute="Keyword" context="TitleClause" String="TITLE" insensitive="true"/>
         <WordDetect attribute="Keyword" context="TabulateClause" String="TABULATE" insensitive="true"/>
+        <WordDetect attribute="Keyword" context="SummariseClause" String="SUMMARISE" insensitive="true"/>
+        <WordDetect attribute="Keyword" context="SummariseClause" String="SUMMARIZE" insensitive="true"/>
         <WordDetect attribute="Keyword" context="Normal" String="VISUALISE" insensitive="true"/>
         <WordDetect attribute="Keyword" context="Normal" String="VISUALIZE" insensitive="true"/>
         <WordDetect attribute="Keyword" context="Normal" String="SELECT" insensitive="true"/>
@@ -480,6 +484,8 @@
         <WordDetect attribute="Keyword" context="FacetClause" String="FACET" insensitive="true"/>
         <WordDetect attribute="Keyword" context="TitleClause" String="TITLE" insensitive="true"/>
         <WordDetect attribute="Keyword" context="TabulateClause" String="TABULATE" insensitive="true"/>
+        <WordDetect attribute="Keyword" context="SummariseClause" String="SUMMARISE" insensitive="true"/>
+        <WordDetect attribute="Keyword" context="SummariseClause" String="SUMMARIZE" insensitive="true"/>
         <WordDetect attribute="Keyword" context="Normal" String="VISUALISE" insensitive="true"/>
         <WordDetect attribute="Keyword" context="Normal" String="VISUALIZE" insensitive="true"/>
         <WordDetect attribute="Keyword" context="Normal" String="SELECT" insensitive="true"/>
@@ -520,6 +526,8 @@
         <WordDetect attribute="Keyword" context="FacetClause" String="FACET" insensitive="true"/>
         <WordDetect attribute="Keyword" context="TitleClause" String="TITLE" insensitive="true"/>
         <WordDetect attribute="Keyword" context="TabulateClause" String="TABULATE" insensitive="true"/>
+        <WordDetect attribute="Keyword" context="SummariseClause" String="SUMMARISE" insensitive="true"/>
+        <WordDetect attribute="Keyword" context="SummariseClause" String="SUMMARIZE" insensitive="true"/>
         <WordDetect attribute="Keyword" context="Normal" String="VISUALISE" insensitive="true"/>
         <WordDetect attribute="Keyword" context="Normal" String="VISUALIZE" insensitive="true"/>
         <WordDetect attribute="Keyword" context="Normal" String="SELECT" insensitive="true"/>
@@ -568,6 +576,8 @@
         <WordDetect attribute="Keyword" context="FacetClause" String="FACET" insensitive="true"/>
         <WordDetect attribute="Keyword" context="TitleClause" String="TITLE" insensitive="true"/>
         <WordDetect attribute="Keyword" context="TabulateClause" String="TABULATE" insensitive="true"/>
+        <WordDetect attribute="Keyword" context="SummariseClause" String="SUMMARISE" insensitive="true"/>
+        <WordDetect attribute="Keyword" context="SummariseClause" String="SUMMARIZE" insensitive="true"/>
         <WordDetect attribute="Keyword" context="Normal" String="VISUALISE" insensitive="true"/>
         <WordDetect attribute="Keyword" context="Normal" String="VISUALIZE" insensitive="true"/>
         <WordDetect attribute="Keyword" context="Normal" String="SELECT" insensitive="true"/>
@@ -612,6 +622,8 @@
         <WordDetect attribute="Keyword" context="FacetClause" String="FACET" insensitive="true"/>
         <WordDetect attribute="Keyword" context="TitleClause" String="TITLE" insensitive="true"/>
         <WordDetect attribute="Keyword" context="TabulateClause" String="TABULATE" insensitive="true"/>
+        <WordDetect attribute="Keyword" context="SummariseClause" String="SUMMARISE" insensitive="true"/>
+        <WordDetect attribute="Keyword" context="SummariseClause" String="SUMMARIZE" insensitive="true"/>
         <WordDetect attribute="Keyword" context="Normal" String="VISUALISE" insensitive="true"/>
         <WordDetect attribute="Keyword" context="Normal" String="VISUALIZE" insensitive="true"/>
         <WordDetect attribute="Keyword" context="Normal" String="SELECT" insensitive="true"/>
@@ -655,6 +667,8 @@
         <WordDetect attribute="Keyword" context="FacetClause" String="FACET" insensitive="true"/>
         <WordDetect attribute="Keyword" context="TitleClause" String="TITLE" insensitive="true"/>
         <WordDetect attribute="Keyword" context="TabulateClause" String="TABULATE" insensitive="true"/>
+        <WordDetect attribute="Keyword" context="SummariseClause" String="SUMMARISE" insensitive="true"/>
+        <WordDetect attribute="Keyword" context="SummariseClause" String="SUMMARIZE" insensitive="true"/>
         <WordDetect attribute="Keyword" context="SpanClause" String="SPAN" insensitive="true"/>
         <WordDetect attribute="Keyword" context="FormatClause" String="FORMAT" insensitive="true"/>
         <WordDetect attribute="Keyword" context="Normal" String="VISUALISE" insensitive="true"/>
@@ -690,6 +704,8 @@
         <!-- Exit to other clause contexts -->
         <WordDetect attribute="Keyword" context="TitleClause" String="TITLE" insensitive="true"/>
         <WordDetect attribute="Keyword" context="TabulateClause" String="TABULATE" insensitive="true"/>
+        <WordDetect attribute="Keyword" context="SummariseClause" String="SUMMARISE" insensitive="true"/>
+        <WordDetect attribute="Keyword" context="SummariseClause" String="SUMMARIZE" insensitive="true"/>
         <WordDetect attribute="Keyword" context="SpanClause" String="SPAN" insensitive="true"/>
         <WordDetect attribute="Keyword" context="FormatClause" String="FORMAT" insensitive="true"/>
         <WordDetect attribute="Keyword" context="Normal" String="VISUALISE" insensitive="true"/>
@@ -728,6 +744,8 @@
         <!-- Exit to other clause contexts -->
         <WordDetect attribute="Keyword" context="TitleClause" String="TITLE" insensitive="true"/>
         <WordDetect attribute="Keyword" context="TabulateClause" String="TABULATE" insensitive="true"/>
+        <WordDetect attribute="Keyword" context="SummariseClause" String="SUMMARISE" insensitive="true"/>
+        <WordDetect attribute="Keyword" context="SummariseClause" String="SUMMARIZE" insensitive="true"/>
         <WordDetect attribute="Keyword" context="SpanClause" String="SPAN" insensitive="true"/>
         <WordDetect attribute="Keyword" context="FormatClause" String="FORMAT" insensitive="true"/>
         <WordDetect attribute="Keyword" context="Normal" String="VISUALISE" insensitive="true"/>
@@ -769,6 +787,8 @@
         <!-- Exit to other clause contexts -->
         <WordDetect attribute="Keyword" context="TitleClause" String="TITLE" insensitive="true"/>
         <WordDetect attribute="Keyword" context="TabulateClause" String="TABULATE" insensitive="true"/>
+        <WordDetect attribute="Keyword" context="SummariseClause" String="SUMMARISE" insensitive="true"/>
+        <WordDetect attribute="Keyword" context="SummariseClause" String="SUMMARIZE" insensitive="true"/>
         <WordDetect attribute="Keyword" context="SpanClause" String="SPAN" insensitive="true"/>
         <WordDetect attribute="Keyword" context="FormatClause" String="FORMAT" insensitive="true"/>
         <WordDetect attribute="Keyword" context="Normal" String="VISUALISE" insensitive="true"/>
@@ -805,6 +825,47 @@
         <DetectChar char="," attribute="Symbol" context="#stay"/>
       </context>
 
+      <!-- SUMMARISE clause context -->
+      <context name="SummariseClause" attribute="Normal Text" lineEndContext="#stay">
+        <Detect2Chars char="-" char1="-" attribute="Comment" context="Comment"/>
+        <Detect2Chars char="/" char1="*" attribute="Comment" context="CommentMulti" beginRegion="comment"/>
+        <DetectChar char="'" attribute="String" context="StringSingle"/>
+        <DetectChar char="&quot;" attribute="String" context="StringDouble"/>
+        <RegExpr attribute="Number" context="#stay" String="-?[0-9]+\.?[0-9]*([eE][+-]?[0-9]+)?"/>
+
+        <!-- Exit to other clause contexts -->
+        <WordDetect attribute="Keyword" context="LabelClause" String="LABEL" insensitive="true"/>
+        <WordDetect attribute="Keyword" context="TabulateClause" String="TABULATE" insensitive="true"/>
+        <WordDetect attribute="Keyword" context="SpanClause" String="SPAN" insensitive="true"/>
+        <WordDetect attribute="Keyword" context="FormatClause" String="FORMAT" insensitive="true"/>
+        <WordDetect attribute="Keyword" context="FacetClause" String="FACET" insensitive="true"/>
+        <WordDetect attribute="Keyword" context="SummariseClause" String="SUMMARISE" insensitive="true"/>
+        <WordDetect attribute="Keyword" context="SummariseClause" String="SUMMARIZE" insensitive="true"/>
+        <WordDetect attribute="Keyword" context="Normal" String="VISUALISE" insensitive="true"/>
+        <WordDetect attribute="Keyword" context="Normal" String="VISUALIZE" insensitive="true"/>
+        <WordDetect attribute="Keyword" context="Normal" String="SELECT" insensitive="true"/>
+        <WordDetect attribute="Keyword" context="#stay" String="FROM" insensitive="true"/>
+        <WordDetect attribute="Keyword" context="Normal" String="WHERE" insensitive="true"/>
+        <WordDetect attribute="Keyword" context="Normal" String="WITH" insensitive="true"/>
+
+        <!-- Scope, column introducer and SETTING -->
+        <WordDetect attribute="Keyword" context="#stay" String="GROUP" insensitive="true"/>
+        <WordDetect attribute="Keyword" context="#stay" String="GRAND" insensitive="true"/>
+        <WordDetect attribute="Keyword" context="#stay" String="OF" insensitive="true"/>
+        <WordDetect attribute="Keyword" context="#stay" String="SETTING" insensitive="true"/>
+
+        <!-- Constants -->
+        <keyword attribute="Constant" context="#stay" String="constants"/>
+
+        <StringDetect attribute="Operator" context="#stay" String="=&gt;"/>
+        <AnyChar attribute="Operator" context="#stay" String="=!&lt;&gt;+-*/%"/>
+        <DetectChar char="(" attribute="Symbol" context="#stay"/>
+        <DetectChar char=")" attribute="Symbol" context="#stay"/>
+        <DetectChar char="[" attribute="Symbol" context="#stay"/>
+        <DetectChar char="]" attribute="Symbol" context="#stay"/>
+        <DetectChar char="," attribute="Symbol" context="#stay"/>
+      </context>
+
       <!-- VISUALISE clause context -->
       <context name="VisualiseClause" attribute="Normal Text" lineEndContext="#stay">
         <Detect2Chars char="-" char1="-" attribute="Comment" context="Comment"/>
@@ -821,6 +882,8 @@
         <WordDetect attribute="Keyword" context="FacetClause" String="FACET" insensitive="true"/>
         <WordDetect attribute="Keyword" context="TitleClause" String="TITLE" insensitive="true"/>
         <WordDetect attribute="Keyword" context="TabulateClause" String="TABULATE" insensitive="true"/>
+        <WordDetect attribute="Keyword" context="SummariseClause" String="SUMMARISE" insensitive="true"/>
+        <WordDetect attribute="Keyword" context="SummariseClause" String="SUMMARIZE" insensitive="true"/>
         <WordDetect attribute="Keyword" context="VisualiseClause" String="VISUALISE" insensitive="true"/>
         <WordDetect attribute="Keyword" context="VisualiseClause" String="VISUALIZE" insensitive="true"/>
         <WordDetect attribute="Keyword" context="Normal" String="SELECT" insensitive="true"/>

@@ -1879,6 +1879,9 @@ pub struct ColumnInfo {
 /// — see that function's doc comment for how the two relate.
 pub fn resolve_plot_with_reader(reader: &dyn Reader, query: &str) -> Result<ResolvedPlot> {
     let validated = validate(query)?;
+    // No early return on invalid here: plot validation runs before the
+    // execution-time transforms (e.g. the rule geom's setup_layer hook moving
+    // a SETTING intercept into mappings), so it has false positives.
     let warnings: Vec<ValidationWarning> = validated.warnings().to_vec();
 
     let prepared_data = prepare_data_with_reader(query, reader)?;
