@@ -2,6 +2,7 @@
 
 ### Added
 
+- The smooth, density and violin layers now accept date, datetime and time value axes (#250). The computation runs on epoch-microsecond numbers and the result is converted back to timestamps, so a date axis stays a temporal axis (rendered as datetimes, with labels falling back to plain dates at midnight). Datetime labels at exact midnight now render as plain dates everywhere.
 - Bar and histogram layers now support the `linewidth` and `linetype` aesthetics.
 - New `TABULATE` clause renders a query result as a table instead of a plot. Tables are rendered via new `html` writer. `TABULATE` supports the following clauses:
   - `LABEL` sets (sub)titles, captions and overrides the display of column labels.
@@ -53,6 +54,8 @@
 - A Positron console now shows a long query result that can be opened in the Data Explorer as its first 10 rows, followed by a count of the rest, rather than up to 100; a result of up to 20 rows is still shown whole, and one that could not be kept still shows up to 100. The number is set by the `ggsql.consoleRows` setting (#595).
 
 ### Fixed
+
+- Density and violin layers now return their rows ordered along the value axis. Grouped densities previously came back unordered, which renderers that draw in row order turned into zigzagging fills.
 
 - A timestamp with a time zone is now written as a timestamp in UTC (`2024-01-02T03:04:05Z`) wherever ggsql shows a value as text, rather than as the name of its Arrow type (#595).
 

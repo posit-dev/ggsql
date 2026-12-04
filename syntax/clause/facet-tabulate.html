@@ -824,7 +824,7 @@ Note
 <section id="examples" class="level2">
 <h2 class="anchored" data-anchor-id="examples">Examples</h2>
 <p>Declare a facet column. By default, these are placed on the left as a stub.</p>
-<div id="682cb128" class="cell" data-execution_count="1">
+<div id="0d43be50" class="cell" data-execution_count="1">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb4"><pre class="sourceCode ggsql code-with-copy"><code class="sourceCode ggsql"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="kw">CREATE</span> <span class="kw">TEMP</span> <span class="kw">TABLE</span> my_data <span class="kw">AS</span> </span>
 <span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a><span class="kw">SELECT</span> <span class="kw">DISTINCT</span> <span class="kw">ON</span> (species, island, sex) <span class="op">*</span> <span class="kw">FROM</span> ggsql:penguins</span>
 <span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a></span>
@@ -858,7 +858,7 @@ Note
 </div>
 </div>
 <p>Omit missing group variables from the table.</p>
-<div id="a79f5154" class="cell" data-execution_count="2">
+<div id="7f747832" class="cell" data-execution_count="2">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb5"><pre class="sourceCode ggsql code-with-copy"><code class="sourceCode ggsql"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a><span class="kw">TABULATE</span> <span class="op">*</span> <span class="kw">FROM</span> my_data</span>
 <span id="cb5-2"><a href="#cb5-2" aria-hidden="true" tabindex="-1"></a>FACET sex SETTING missing <span class="op">=&gt;</span> <span class="st">'drop'</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <div class="cell-output cell-output-display" data-execution_count="2">
@@ -884,7 +884,7 @@ Note
 </div>
 </div>
 <p>Alternatively, missing group variables can be given a proper label using <code>FORMAT</code>. Note that <code>missing =&gt; 'drop'</code> has priority over any relabeling in <code>FORMAT</code>.</p>
-<div id="c285af57" class="cell" data-execution_count="3">
+<div id="dab8715b" class="cell" data-execution_count="3">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb6"><pre class="sourceCode ggsql code-with-copy"><code class="sourceCode ggsql"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a><span class="kw">TABULATE</span> <span class="op">*</span> <span class="kw">FROM</span> my_data</span>
 <span id="cb6-2"><a href="#cb6-2" aria-hidden="true" tabindex="-1"></a>FACET sex</span>
 <span id="cb6-3"><a href="#cb6-3" aria-hidden="true" tabindex="-1"></a><span class="kw">FORMAT</span> sex <span class="kw">LABEL</span> <span class="cn">null</span> <span class="op">=&gt;</span> <span class="st">'unknown'</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
@@ -916,7 +916,7 @@ Note
 </div>
 </div>
 <p>Place grouping labels in rows above their members.</p>
-<div id="6272b120" class="cell" data-execution_count="4">
+<div id="e861f42f" class="cell" data-execution_count="4">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb7"><pre class="sourceCode ggsql code-with-copy"><code class="sourceCode ggsql"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a><span class="kw">TABULATE</span> <span class="op">*</span> <span class="kw">FROM</span> my_data</span>
 <span id="cb7-2"><a href="#cb7-2" aria-hidden="true" tabindex="-1"></a>FACET sex SETTING place <span class="op">=&gt;</span> <span class="st">'top'</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <div class="cell-output cell-output-display" data-execution_count="4">
@@ -950,7 +950,7 @@ Note
 </div>
 </div>
 <p>Using multiple group columns to group gives nested labels.</p>
-<div id="736d953e" class="cell" data-execution_count="5">
+<div id="5243b78c" class="cell" data-execution_count="5">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb8"><pre class="sourceCode ggsql code-with-copy"><code class="sourceCode ggsql"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a><span class="kw">TABULATE</span> <span class="op">*</span> <span class="kw">FROM</span> my_data</span>
 <span id="cb8-2"><a href="#cb8-2" aria-hidden="true" tabindex="-1"></a>FACET species, island</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <div class="cell-output cell-output-display" data-execution_count="5">
@@ -981,7 +981,7 @@ Note
 </div>
 </div>
 <p>The labels from multiple groups can be collapsed to a single stub column (or single rows) by using the <code>separator</code> setting to join the labels. Labels are joined after <code>FORMAT LABEL</code> is applied.</p>
-<div id="deaa5312" class="cell" data-execution_count="6">
+<div id="1995ab96" class="cell" data-execution_count="6">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb9"><pre class="sourceCode ggsql code-with-copy"><code class="sourceCode ggsql"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a><span class="kw">TABULATE</span> <span class="op">*</span> <span class="kw">FROM</span> my_data</span>
 <span id="cb9-2"><a href="#cb9-2" aria-hidden="true" tabindex="-1"></a>FACET species, island</span>
 <span id="cb9-3"><a href="#cb9-3" aria-hidden="true" tabindex="-1"></a>  SETTING separator <span class="op">=&gt;</span> <span class="st">' - '</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
@@ -1017,7 +1017,7 @@ Note
 </div>
 </div>
 <p>When group labels are placed in the stub, the labels can be controlled by <code>TITLE</code>. In case of <code>separator</code>-joined labels, the first variable (<code>species</code> in the example) displays the label.</p>
-<div id="e866ca11" class="cell" data-execution_count="7">
+<div id="bf8f401b" class="cell" data-execution_count="7">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb10"><pre class="sourceCode ggsql code-with-copy"><code class="sourceCode ggsql"><span id="cb10-1"><a href="#cb10-1" aria-hidden="true" tabindex="-1"></a><span class="kw">TABULATE</span> <span class="op">*</span> <span class="kw">FROM</span> my_data</span>
 <span id="cb10-2"><a href="#cb10-2" aria-hidden="true" tabindex="-1"></a>FACET species, island</span>
 <span id="cb10-3"><a href="#cb10-3" aria-hidden="true" tabindex="-1"></a><span class="kw">TITLE</span> island <span class="op">=&gt;</span> <span class="st">'Place'</span>, species <span class="op">=&gt;</span> <span class="st">'Type'</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>

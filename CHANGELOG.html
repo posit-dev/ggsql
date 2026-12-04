@@ -358,6 +358,7 @@ gradient teal.
 <section id="added" class="level3">
 <h3 class="anchored" data-anchor-id="added">Added</h3>
 <ul>
+<li>The smooth, density and violin layers now accept date, datetime and time value axes (#250). The computation runs on epoch-microsecond numbers and the result is converted back to timestamps, so a date axis stays a temporal axis (rendered as datetimes, with labels falling back to plain dates at midnight). Datetime labels at exact midnight now render as plain dates everywhere.</li>
 <li>Bar and histogram layers now support the <code>linewidth</code> and <code>linetype</code> aesthetics.</li>
 <li>New <code>TABULATE</code> clause renders a query result as a table instead of a plot. Tables are rendered via new <code>html</code> writer. <code>TABULATE</code> supports the following clauses:
 <ul>
@@ -422,6 +423,7 @@ gradient teal.
 <section id="fixed" class="level3">
 <h3 class="anchored" data-anchor-id="fixed">Fixed</h3>
 <ul>
+<li><p>Density and violin layers now return their rows ordered along the value axis. Grouped densities previously came back unordered, which renderers that draw in row order turned into zigzagging fills.</p></li>
 <li><p>A timestamp with a time zone is now written as a timestamp in UTC (<code>2024-01-02T03:04:05Z</code>) wherever ggsql shows a value as text, rather than as the name of its Arrow type (#595).</p></li>
 <li><p><code>duckdb://</code> URIs now apply their <code>key=value</code> query parameters as DuckDB config options when opening the database, so <code>duckdb://file.duckdb?access_mode=read_only</code> opens the file read-only and can share it with other read-only processes. Previously the file always opened read-write, and in 0.5.2 the query string became part of the file path, creating an empty <code>file.duckdb?access_mode=read_only</code> database.</p></li>
 <li><p>A scale whose transform has a restricted domain (e.g.&nbsp;<code>log</code>, <code>sqrt</code>) now infers its data range from in-domain values only, so non-positive data on a log scale no longer drags the lower limit to the transform’s minimum bound and produces an unreadable axis.</p></li>
