@@ -403,16 +403,16 @@ fn open_reader(uri: &str, cache: Option<&str>) -> Result<Box<dyn Reader + Send>,
 }
 
 fn exec_with_reader(query: &str, reader: &dyn Reader, args: &RenderArgs, writer: &WriterSpec) {
-    // Use validate() to check if query has visualization
-    let validated = match validate(query) {
-        Ok(v) => v,
+    // Check if the query has a visualization
+    let source_tree = match parser::SourceTree::new(query) {
+        Ok(st) => st,
         Err(e) => {
-            eprintln!("Failed to validate query: {}", e);
+            eprintln!("Failed to parse query: {}", e);
             std::process::exit(1);
         }
     };
 
-    if !validated.has_spec() {
+    if !source_tree.has_spec() {
         if args.verbose {
             eprintln!("Visualisation is empty. Printing table instead.");
         }
@@ -595,11 +595,11 @@ fn cmd_view(query: String, args: &ViewArgs) {
                 std::process::exit(1);
             });
 
-        let validated = validate(&query).unwrap_or_else(|e| {
-            eprintln!("Failed to validate query: {}", e);
+        let source_tree = parser::SourceTree::new(&query).unwrap_or_else(|e| {
+            eprintln!("Failed to parse query: {}", e);
             std::process::exit(1);
         });
-        if !validated.has_spec() {
+        if !source_tree.has_spec() {
             eprintln!("This query has no VISUALISE clause, so there is no plot to show.");
             std::process::exit(1);
         }

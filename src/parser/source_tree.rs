@@ -286,6 +286,33 @@ impl SourceTree {
         let spec_text = &self.source[spec_start..];
         Some(spec_text.trim().to_string())
     }
+
+    /// Whether the subtree rooted at `node` contains a node of one of the
+    /// given kinds.
+    ///
+    /// A recursive kind walk rather than a `find_node` query — no
+    /// `tree_sitter::Query` is compiled, so this is the cheap way to test
+    /// for node kinds without captures.
+    pub fn has_node(&self, node: &Node, kinds: &[&str]) -> bool {
+        if kinds.contains(&node.kind()) {
+            return true;
+        }
+        let mut cursor = node.walk();
+        for child in node.children(&mut cursor) {
+            if self.has_node(&child, kinds) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Whether the query contains a Spec (a VISUALISE or TABULATE clause).
+    pub fn has_spec(&self) -> bool {
+        self.has_node(
+            &self.tree.root_node(),
+            &["visualise_statement", "tabulate_statement"],
+        )
+    }
 }
 
 /// Recognise pre-rename spellings in an error tree and name their

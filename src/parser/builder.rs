@@ -584,7 +584,7 @@ fn build_summarise_clause(node: &Node, source: &SourceTree) -> Result<Summary> {
 fn build_format_clause(node: &Node, source: &SourceTree) -> Result<Format> {
     let target = parse_format_target_identifier(node, source)?;
 
-    let wildcard = source.find_node(node, "(wildcard_mapping) @w").is_some();
+    let wildcard = source.has_node(node, &["wildcard_mapping"]);
     let columns = match source.find_node(node, "(column_list) @cols") {
         Some(columns_node) => parse_column_list(&columns_node, source)?,
         // Grammar guarantees a wildcard when there is no column list;

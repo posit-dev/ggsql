@@ -3,7 +3,7 @@
 //! This module provides query syntax and semantic validation without executing
 //! any SQL. Use this for IDE integration, syntax checking, and query inspection.
 
-use crate::parser;
+use crate::parser::{self, SourceTree};
 use crate::{GgsqlError, Result, Spec};
 
 // ============================================================================
@@ -12,21 +12,15 @@ use crate::{GgsqlError, Result, Spec};
 
 /// Result of `validate()` - query inspection and validation without SQL execution.
 pub struct Validated {
-    has_spec: bool,
-    tree: Option<tree_sitter::Tree>,
+    source_tree: Option<SourceTree>,
     errors: Vec<ValidationError>,
     warnings: Vec<ValidationWarning>,
 }
 
 impl Validated {
-    /// Whether the query contains a Spec (a VISUALISE or TABULATE clause).
-    pub fn has_spec(&self) -> bool {
-        self.has_spec
-    }
-
     /// CST for advanced inspection.
     pub fn tree(&self) -> Option<&tree_sitter::Tree> {
-        self.tree.as_ref()
+        self.source_tree.as_ref().map(|st| &st.tree)
     }
 
     /// Whether the query is valid (no errors).
@@ -111,8 +105,7 @@ pub fn validate(query: &str) -> Result<Validated> {
                 location: None,
             });
             return Ok(Validated {
-                has_spec: false,
-                tree: None,
+                source_tree: None,
                 errors,
                 warnings,
             });
@@ -124,8 +117,7 @@ pub fn validate(query: &str) -> Result<Validated> {
 
     let root = source_tree.root();
     let visualise_stmt = source_tree.find_node(&root, "(visualise_statement) @viz");
-    let tabulate_stmt = source_tree.find_node(&root, "(tabulate_statement) @tab");
-    let has_spec = visualise_stmt.is_some() || tabulate_stmt.is_some();
+    let has_spec = source_tree.has_spec();
 
     if let Err(e) = source_tree.validate() {
         // The lexer always tokenises VISUALISE / VISUALIZE as
@@ -166,8 +158,7 @@ pub fn validate(query: &str) -> Result<Validated> {
         };
         errors.push(ValidationError { message, location });
         return Ok(Validated {
-            has_spec,
-            tree: Some(source_tree.tree),
+            source_tree: Some(source_tree),
             errors,
             warnings,
         });
@@ -176,8 +167,7 @@ pub fn validate(query: &str) -> Result<Validated> {
     // Genuine SQL-only query (no parse errors, no VISUALISE/TABULATE clause).
     if !has_spec {
         return Ok(Validated {
-            has_spec: false,
-            tree: None,
+            source_tree: None,
             errors,
             warnings,
         });
@@ -192,8 +182,7 @@ pub fn validate(query: &str) -> Result<Validated> {
                 location: None,
             });
             return Ok(Validated {
-                has_spec,
-                tree: Some(source_tree.tree),
+                source_tree: Some(source_tree),
                 errors,
                 warnings,
             });
@@ -317,8 +306,7 @@ pub fn validate(query: &str) -> Result<Validated> {
     }
 
     Ok(Validated {
-        has_spec,
-        tree: Some(source_tree.tree),
+        source_tree: Some(source_tree),
         errors,
         warnings,
     })
@@ -332,7 +320,10 @@ mod tests {
     fn test_validate_with_visual() {
         let validated =
             validate("SELECT 1 as x, 2 as y VISUALISE DRAW point MAPPING x AS x, y AS y").unwrap();
-        assert!(validated.has_spec());
+        assert!(validated
+            .source_tree
+            .as_ref()
+            .is_some_and(SourceTree::has_spec));
         assert!(validated.tree().is_some());
         assert!(validated.valid());
     }
@@ -340,7 +331,10 @@ mod tests {
     #[test]
     fn test_validate_without_visual() {
         let validated = validate("SELECT 1 as x, 2 as y").unwrap();
-        assert!(!validated.has_spec());
+        assert!(!validated
+            .source_tree
+            .as_ref()
+            .is_some_and(SourceTree::has_spec));
         assert!(validated.tree().is_none());
         assert!(validated.valid());
     }
@@ -451,7 +445,10 @@ mod tests {
         // "SELECT * FROM <source>" the same way it does for VISUALISE FROM),
         // so it's recognized as having a Spec and reported valid.
         let validated = validate("TABULATE * FROM sales").unwrap();
-        assert!(validated.has_spec());
+        assert!(validated
+            .source_tree
+            .as_ref()
+            .is_some_and(SourceTree::has_spec));
         assert!(validated.valid());
         assert!(validated.errors().is_empty());
     }
@@ -463,7 +460,10 @@ mod tests {
         // `resolve_table_with_reader`'s execution-time rejection of the same
         // query.
         let validated = validate("TABULATE *").unwrap();
-        assert!(validated.has_spec());
+        assert!(validated
+            .source_tree
+            .as_ref()
+            .is_some_and(SourceTree::has_spec));
         assert!(!validated.valid());
         assert!(validated.errors()[0].message.contains("no data source"));
     }
@@ -651,7 +651,10 @@ mod tests {
             "string literal containing VISUALISE should be valid: {:?}",
             validated.errors()
         );
-        assert!(!validated.has_spec());
+        assert!(!validated
+            .source_tree
+            .as_ref()
+            .is_some_and(SourceTree::has_spec));
     }
 
     #[test]
@@ -663,7 +666,10 @@ mod tests {
             "comment containing VISUALISE should be valid: {:?}",
             validated.errors()
         );
-        assert!(!validated.has_spec());
+        assert!(!validated
+            .source_tree
+            .as_ref()
+            .is_some_and(SourceTree::has_spec));
     }
 
     #[test]

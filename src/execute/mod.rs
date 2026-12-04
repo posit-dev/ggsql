@@ -1122,14 +1122,8 @@ pub fn prepare_data_with_reader(query: &str, reader: &dyn Reader) -> Result<Prep
     // This function only prepares Plot data, so a TABULATE-only query is
     // rejected here, pointing at `Reader::execute()` instead.
     let root = source_tree.root();
-    if source_tree
-        .find_node(&root, "(visualise_statement) @viz")
-        .is_none()
-    {
-        let message = if source_tree
-            .find_node(&root, "(tabulate_statement) @tab")
-            .is_some()
-        {
+    if !source_tree.has_node(&root, &["visualise_statement"]) {
+        let message = if source_tree.has_node(&root, &["tabulate_statement"]) {
             "Query has a TABULATE statement but no VISUALISE; \
              prepare_data_with_reader() only prepares plot data — \
              use Reader::execute() instead"
