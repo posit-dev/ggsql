@@ -51,7 +51,15 @@ determines whether text boxes get drawn and additional settings `padding`,
 
 ### Changed
 
-- **Breaking**: The `SCALE ... RENAMING` sub clause is renamed to 
+- Automatic break counts (`SCALE ... SETTING breaks => n`, and the default of
+  5) now name the desired number of *visible* ticks: the break algorithm's
+  grid brackets the data, and the terminal ticks that fall outside the domain
+  used to be dropped with no replacement — a continuous scale over
+  `[11000, 1.412e9]` kept only 2 of its 5 ticks. Resolution now re-asks with
+  a larger count until the clipped set reaches the target, so axes and
+  colorbars show the number of ticks asked for. Explicit break positions are
+  unaffected.
+- **Breaking**: The `SCALE ... RENAMING` sub clause is renamed to
   `SCALE ... LABEL`.
 - **Breaking**: The `LABEL` clause is renamed to `TITLE`. The keyword `title`
   is now `main` and the `subtitle` keyword is now `sub`.
@@ -162,6 +170,11 @@ determines whether text boxes get drawn and additional settings `padding`,
 
 ### Fixed
 
+- A log scale whose domain spans less than a decade now gets tick marks and
+  labels again. The 1-2-5 break stops can all fall outside such a domain
+  (e.g. `Temp` in the airquality dataset spans 56–97, which holds none), which
+  previously left the axis bare; the breaks now fall back to the whole-number
+  multiples between powers (60, 70, 80, 90).
 - Density and violin layers now return their rows ordered along the value
   axis. Grouped densities previously came back unordered, which renderers
   that draw in row order turned into zigzagging fills.
