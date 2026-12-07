@@ -1,4 +1,4 @@
-## \[Unreleased\]
+## 0.6.0 - 2026-12-07
 
 ### Added
 
@@ -20,6 +20,7 @@
 
 ### Changed
 
+- Automatic break counts (`SCALE ... SETTING breaks => n`, and the default of 5) now name the desired number of *visible* ticks: the break algorithm’s grid brackets the data, and the terminal ticks that fall outside the domain used to be dropped with no replacement — a continuous scale over `[11000, 1.412e9]` kept only 2 of its 5 ticks. Resolution now re-asks with a larger count until the clipped set reaches the target, so axes and colorbars show the number of ticks asked for. Explicit break positions are unaffected.
 - **Breaking**: The `SCALE ... RENAMING` sub clause is renamed to `SCALE ... LABEL`.
 - **Breaking**: The `LABEL` clause is renamed to `TITLE`. The keyword `title` is now `main` and the `subtitle` keyword is now `sub`.
 - On Posit Workbench, ODBC connections to Snowflake get the Workbench OAuth token only when `Server=` names the Workbench account (its public or PrivateLink hostname, or the host Workbench names) and the string sets no `Token=`, `UID=` with `PWD=`, or `Authenticator=` other than `oauth`. A string for another account no longer receives the token.
@@ -54,6 +55,10 @@
 - A Positron console now shows a long query result that can be opened in the Data Explorer as its first 10 rows, followed by a count of the rest, rather than up to 100; a result of up to 20 rows is still shown whole, and one that could not be kept still shows up to 100. The number is set by the `ggsql.consoleRows` setting (#595).
 
 ### Fixed
+
+- Map projections handle non-finite projected coordinates: positions behind an orthographic horizon are culled rather than poisoning extents and break generation, and a full-globe frame (e.g. `PROJECT TO robinson` over the whole world) takes its graticule extent from the visible area rather than the frame’s inverse-projected corners.
+
+- A log scale whose domain spans less than a decade now gets tick marks and labels again. The 1-2-5 break stops can all fall outside such a domain (e.g. `Temp` in the airquality dataset spans 56–97, which holds none), which previously left the axis bare; the breaks now fall back to the whole-number multiples between powers (60, 70, 80, 90).
 
 - Density and violin layers now return their rows ordered along the value axis. Grouped densities previously came back unordered, which renderers that draw in row order turned into zigzagging fills.
 

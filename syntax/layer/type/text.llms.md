@@ -125,7 +125,7 @@ DRAW text
   SETTING 
     opacity => 0.8, 
     fontweight => 'bold', 
-    typeface => 'Times New Roman'
+    typeface => 'Roboto'
 SCALE fontsize TO (6, 20)
 ```
 

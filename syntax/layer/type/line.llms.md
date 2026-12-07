@@ -78,7 +78,7 @@ DRAW line
 
 [![](line_files/figure-html/cell-4-output-1.svg)](line_files/figure-html/cell-4-output-1.svg)
 
-When `stroke` or `opacity` varies, the properties of the preceding datapoint carry over. In the case below, we don’t see the blue of the last datapoint.
+When `stroke` or `opacity` varies, a gradient is created between the vertices of the line.
 
 ```ggsql
 WITH data(x, y, z) AS (VALUES

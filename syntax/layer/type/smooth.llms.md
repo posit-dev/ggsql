@@ -103,7 +103,7 @@ You can make the fit more granular by reducing the bandwidth, for example using 
 
 ```ggsql
 SELECT * FROM ggsql:airquality
-VISUALISE Epoch AS x, Temp AS y
+VISUALISE Date AS x, Temp AS y
 DRAW point
 DRAW smooth 
   SETTING adjust => 0.2
