@@ -170,6 +170,11 @@ determines whether text boxes get drawn and additional settings `padding`,
 
 ### Fixed
 
+- Map projections handle non-finite projected coordinates: positions behind
+  an orthographic horizon are culled rather than poisoning extents and break
+  generation, and a full-globe frame (e.g. `PROJECT TO robinson` over the
+  whole world) takes its graticule extent from the visible area rather than
+  the frame's inverse-projected corners.
 - A log scale whose domain spans less than a decade now gets tick marks and
   labels again. The 1-2-5 break stops can all fall outside such a domain
   (e.g. `Temp` in the airquality dataset spans 56–97, which holds none), which
