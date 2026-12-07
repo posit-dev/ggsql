@@ -761,6 +761,25 @@ pub trait ScaleTypeTrait: std::fmt::Debug + std::fmt::Display + Send + Sync {
         properties: &Parameters,
         transform: Option<&Transform>,
     ) -> Option<Vec<ArrayElement>> {
+        // Get break count from properties
+        let count = match properties.get("breaks") {
+            Some(ParameterValue::Number(n)) => *n as usize,
+            _ => super::breaks::DEFAULT_BREAK_COUNT,
+        };
+        self.resolve_breaks_with_count(input_range, properties, transform, count)
+    }
+
+    /// Like [`resolve_breaks`], but with an explicit target count rather than
+    /// the one in `properties`. Shared by the automatic-breaks path in
+    /// `resolve`, which re-asks with a larger count when domain clipping drops
+    /// the algorithm's terminal ticks.
+    fn resolve_breaks_with_count(
+        &self,
+        input_range: Option<&[ArrayElement]>,
+        properties: &Parameters,
+        transform: Option<&Transform>,
+        count: usize,
+    ) -> Option<Vec<ArrayElement>> {
         // Only applicable to continuous-like scales
         if !self.supports_breaks() {
             return None;
@@ -785,12 +804,6 @@ pub trait ScaleTypeTrait: std::fmt::Debug + std::fmt::Display + Send + Sync {
         if !min.is_finite() || !max.is_finite() {
             return None;
         }
-
-        // Get break count from properties
-        let count = match properties.get("breaks") {
-            Some(ParameterValue::Number(n)) => *n as usize,
-            _ => super::breaks::DEFAULT_BREAK_COUNT,
-        };
 
         // Get pretty flag from properties (defaults to true)
         let pretty = match properties.get("pretty") {
@@ -925,19 +938,37 @@ pub trait ScaleTypeTrait: std::fmt::Debug + std::fmt::Display + Send + Sync {
                 &resolved_transform,
             );
             match scale.properties.get("breaks") {
-                Some(ParameterValue::Number(_)) => {
-                    // Scalar count → calculate actual breaks and store as Array
-                    if let Some(breaks) = self.resolve_breaks(
-                        scale.input_range.as_deref(),
-                        &scale.properties,
-                        scale.transform.as_ref(),
-                    ) {
-                        // Filter to input range
-                        let filtered = if let Some(ref range) = scale.input_range {
-                            super::super::breaks::filter_breaks_to_range(&breaks, range)
-                        } else {
-                            breaks
+                Some(ParameterValue::Number(n)) => {
+                    // Scalar count → calculate actual breaks and store as Array.
+                    // Wilkinson's grid brackets the data, so after clipping to the
+                    // domain the terminal ticks are usually gone. Treat the count
+                    // as the desired *visible* count: re-ask with a larger count
+                    // until the clipped set reaches it. The algorithm needn't
+                    // honour the count exactly, so bound the attempts.
+                    let target = (*n as usize).max(1);
+                    let mut ask = target;
+                    let filtered = loop {
+                        let Some(breaks) = self.resolve_breaks_with_count(
+                            scale.input_range.as_deref(),
+                            &scale.properties,
+                            scale.transform.as_ref(),
+                            ask,
+                        ) else {
+                            break Vec::new();
                         };
+                        // Filter to input range
+                        let kept = match scale.input_range.as_deref() {
+                            Some(range) => {
+                                super::super::breaks::filter_breaks_to_range(&breaks, range)
+                            }
+                            None => breaks,
+                        };
+                        if kept.len() >= target || ask >= target + 10 {
+                            break kept;
+                        }
+                        ask += target - kept.len();
+                    };
+                    if !filtered.is_empty() {
                         scale
                             .properties
                             .insert("breaks".to_string(), ParameterValue::Array(filtered));
@@ -3590,6 +3621,66 @@ mod tests {
                 w[1]
             );
         }
+    }
+
+    #[test]
+    fn test_resolve_breaks_refills_clipped_terminals() {
+        use crate::plot::scale::Scale;
+
+        // A material aesthetic (fill) gets no domain expansion, so Wilkinson's
+        // bracketing terminal ticks (0 and 1.5e9 here) clip away. The count is
+        // the desired *visible* count: resolution re-asks until the clipped set
+        // reaches it.
+        let mut scale = Scale::new("fill");
+        scale.scale_type = Some(ScaleType::continuous());
+        scale.input_range = Some(vec![
+            ArrayElement::Number(11_000.0),
+            ArrayElement::Number(1.412e9),
+        ]);
+        scale.properties = crate::params! { "breaks" => 5.0 };
+
+        let context = ScaleDataContext::new();
+        ScaleType::continuous()
+            .resolve(&mut scale, &context, "fill")
+            .unwrap();
+
+        let breaks = scale.numeric_breaks();
+        assert!(
+            breaks.len() >= 5,
+            "expected at least 5 visible breaks after refill, got {breaks:?}"
+        );
+        assert!(
+            breaks.iter().all(|b| *b >= 11_000.0 && *b <= 1.412e9),
+            "breaks must stay within the domain: {breaks:?}"
+        );
+    }
+
+    #[test]
+    fn test_resolve_breaks_refill_preserves_non_finite_none() {
+        use crate::plot::scale::Scale;
+
+        // A range resolve_breaks refuses (non-finite bound) must not turn the
+        // refill into a retry loop or an empty-array insert.
+        let mut scale = Scale::new("fill");
+        scale.scale_type = Some(ScaleType::continuous());
+        scale.input_range = Some(vec![
+            ArrayElement::Number(0.0),
+            ArrayElement::Number(f64::INFINITY),
+        ]);
+        scale.properties = crate::params! { "breaks" => 5.0 };
+
+        let context = ScaleDataContext::new();
+        ScaleType::continuous()
+            .resolve(&mut scale, &context, "fill")
+            .unwrap();
+
+        assert!(
+            matches!(
+                scale.properties.get("breaks"),
+                Some(ParameterValue::Number(_))
+            ),
+            "breaks should stay a count when none can be computed"
+        );
     }
 
     #[test]
