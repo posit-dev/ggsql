@@ -43,9 +43,24 @@ brew_llvm_clang() {
 # reachable. It goes on the *end* of `PATH` — everything else in there is a
 # name Apple's toolchain does not also provide, so appending adds `llvm-ar`
 # without shadowing the host compiler for anyone's build scripts.
+# cc-rs archives with `llvm-ar` for a wasm target and resolves it by name from
+# PATH, never from `AR`. A compiler that passes `supports_wasm` says nothing
+# about the archiver — Apple clang can now target wasm while `llvm-ar` still
+# lives only in the Homebrew LLVM directory — so a passing compiler check
+# still has to make `llvm-ar` reachable.
+ensure_llvm_ar() {
+    command -v llvm-ar >/dev/null 2>&1 && return
+    local prefix
+    prefix="$(command -v brew >/dev/null 2>&1 && brew --prefix llvm 2>/dev/null)" || return
+    if [ -x "$prefix/bin/llvm-ar" ]; then
+        export PATH="$PATH:$prefix/bin"
+    fi
+}
+
 check_compiler() {
     local cc="${CC:-clang}"
     if supports_wasm "$cc"; then
+        ensure_llvm_ar
         return
     fi
     # Only when the caller named no compiler. An explicit `CC` that cannot do

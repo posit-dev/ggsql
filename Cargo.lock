@@ -1755,7 +1755,7 @@ dependencies = [
 
 [[package]]
 name = "ggsql"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "adbc_core",
  "adbc_driver_manager",
@@ -1789,7 +1789,7 @@ dependencies = [
 
 [[package]]
 name = "ggsql-cli"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -1803,7 +1803,7 @@ dependencies = [
 
 [[package]]
 name = "ggsql-jupyter"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "arrow",
@@ -1828,7 +1828,7 @@ dependencies = [
 
 [[package]]
 name = "ggsql-wasm"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "arrow",
  "console_error_panic_hook",
@@ -5324,7 +5324,7 @@ dependencies = [
 
 [[package]]
 name = "tree-sitter-ggsql"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "cc",
  "tree-sitter",

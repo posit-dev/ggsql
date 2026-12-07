@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.6.0 - 2026-12-07
+
+- The extension now registers a ggsql data importer, so dragging a
+  csv/tsv/parquet/json file into Positron offers to generate the ggsql code
+  that loads it into a table, including any filters and sorts shown in the
+  Data Explorer (#536).
+- The extension now registers a bundled agent skill, so agents automatically
+  discover how to write and run ggsql queries (#536).
+- In a Positron console, a query result can be opened in the Data Explorer
+  from an "Open in Data Explorer" link under its table, with sorting,
+  filtering, profiles, export and Convert to Code.
+
 ## 0.5.2 - 2026-09-11
 
 - No user facing changes.
