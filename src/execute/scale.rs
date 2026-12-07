@@ -700,8 +700,14 @@ pub fn coerce_column_to_type(
                 ArrayElementType::Number,
             )
             | (DataType::Date32, ArrayElementType::Date)
-            | (DataType::Timestamp(_, _), ArrayElementType::DateTime)
-            | (DataType::Time64(_), ArrayElementType::Time)
+            | (
+                DataType::Timestamp(TimeUnit::Microsecond, _),
+                ArrayElementType::DateTime,
+            )
+            | (
+                DataType::Time64(TimeUnit::Nanosecond),
+                ArrayElementType::Time,
+            )
             | (DataType::Utf8, ArrayElementType::String)
     );
 
@@ -813,6 +819,20 @@ pub fn coerce_column_to_type(
         },
 
         ArrayElementType::DateTime => match dtype {
+            // Timestamp with a non-microsecond unit (or Date64): normalize to
+            // microseconds. Readers hand back whatever unit their backend
+            // uses (e.g. SQLite parses datetime text to milliseconds), and
+            // layers sharing an axis must agree on the unit.
+            DataType::Timestamp(_, _) | DataType::Date64 => {
+                cast_array(column, &DataType::Timestamp(TimeUnit::Microsecond, None)).map_err(
+                    |e| {
+                        GgsqlError::ValidationError(format!(
+                            "Cannot coerce column '{}' from {:?} to datetime: {}",
+                            column_name, dtype, e
+                        ))
+                    },
+                )?
+            }
             // Date → Datetime upcast (a date is midnight on that day). Stats
             // like smooth return timestamps even for date axes, so the other
             // layers' date columns arrive here unconverted.
@@ -862,6 +882,18 @@ pub fn coerce_column_to_type(
         },
 
         ArrayElementType::Time => match dtype {
+            // Time with a different unit: normalize to nanoseconds. Readers
+            // hand back whatever unit their backend uses (e.g. DuckDB's TIME
+            // is microseconds), and layers sharing an axis must agree on the
+            // unit.
+            DataType::Time32(_) | DataType::Time64(_) => {
+                cast_array(column, &DataType::Time64(TimeUnit::Nanosecond)).map_err(|e| {
+                    GgsqlError::ValidationError(format!(
+                        "Cannot coerce column '{}' from {:?} to time: {}",
+                        column_name, dtype, e
+                    ))
+                })?
+            }
             DataType::Utf8 => {
                 let str_arr = as_str(column)?;
                 let time_vec: Vec<Option<i64>> = (0..str_arr.len())
@@ -2144,6 +2176,64 @@ mod tests {
             apply_oob_to_column_numeric(&df, "date", 19783.0, 19967.0, zygos::OobPolicy::Censor)
                 .expect("oob censor should handle Date32");
         assert_eq!(result.height(), 1);
+    }
+
+    #[test]
+    fn test_coerce_timestamp_millis_to_datetime_normalizes_unit() {
+        // Readers hand back timestamps in whatever unit their backend uses
+        // (e.g. SQLite parses datetime text to milliseconds). Coercing to
+        // DateTime must normalize to microseconds so layers sharing an axis
+        // agree on the unit.
+        use arrow::array::{ArrayRef, TimestampMillisecondArray};
+        use arrow::datatypes::TimeUnit;
+        use std::sync::Arc;
+
+        let millis: ArrayRef = Arc::new(TimestampMillisecondArray::from(vec![
+            1_000_000_000_000, // 2001-09-09
+            1_100_000_000_000, // 2004-11-09
+        ]));
+        let df = DataFrame::new(vec![("ts", millis)]).unwrap();
+
+        let result = coerce_column_to_type(&df, "ts", ArrayElementType::DateTime)
+            .expect("millisecond timestamp should coerce to datetime");
+        let col = result.column("ts").unwrap();
+        assert_eq!(
+            col.data_type(),
+            &DataType::Timestamp(TimeUnit::Microsecond, None)
+        );
+        let micros = col
+            .as_any()
+            .downcast_ref::<arrow::array::TimestampMicrosecondArray>()
+            .unwrap();
+        assert_eq!(micros.value(0), 1_000_000_000_000_000);
+        assert_eq!(micros.value(1), 1_100_000_000_000_000);
+    }
+
+    #[test]
+    fn test_coerce_time64_micros_to_time_normalizes_unit() {
+        // Readers hand back times in whatever unit their backend uses (e.g.
+        // DuckDB's TIME is microseconds). Coercing to Time must normalize to
+        // nanoseconds so layers sharing an axis agree on the unit.
+        use arrow::array::{ArrayRef, Time64MicrosecondArray};
+        use arrow::datatypes::TimeUnit;
+        use std::sync::Arc;
+
+        let micros: ArrayRef = Arc::new(Time64MicrosecondArray::from(vec![
+            3_600_000_000,  // 01:00:00
+            86_399_000_000, // 23:59:59
+        ]));
+        let df = DataFrame::new(vec![("t", micros)]).unwrap();
+
+        let result = coerce_column_to_type(&df, "t", ArrayElementType::Time)
+            .expect("microsecond time should coerce to time");
+        let col = result.column("t").unwrap();
+        assert_eq!(col.data_type(), &DataType::Time64(TimeUnit::Nanosecond));
+        let nanos = col
+            .as_any()
+            .downcast_ref::<arrow::array::Time64NanosecondArray>()
+            .unwrap();
+        assert_eq!(nanos.value(0), 3_600_000_000_000);
+        assert_eq!(nanos.value(1), 86_399_000_000_000);
     }
 
     #[test]
