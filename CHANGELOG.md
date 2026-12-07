@@ -162,6 +162,11 @@ determines whether text boxes get drawn and additional settings `padding`,
 
 ### Fixed
 
+- Map projections handle non-finite projected coordinates: positions behind
+  an orthographic horizon are culled rather than poisoning extents and break
+  generation, and a full-globe frame (e.g. `PROJECT TO robinson` over the
+  whole world) takes its graticule extent from the visible area rather than
+  the frame's inverse-projected corners.
 - Density and violin layers now return their rows ordered along the value
   axis. Grouped densities previously came back unordered, which renderers
   that draw in row order turned into zigzagging fills.

@@ -1125,6 +1125,41 @@ mod integration_tests {
 
     #[cfg(feature = "spatial")]
     #[test]
+    fn test_end_to_end_spatial_world_robinson_graticule() {
+        let reader = DuckDBReader::from_connection_string("duckdb://memory").unwrap();
+
+        // The full-globe frame's corners inverse-project to non-finite values;
+        // the graticule extent comes from the clip boundary instead.
+        let query = r#"
+            VISUALISE continent AS fill FROM ggsql:world
+            DRAW spatial
+            PROJECT TO robinson
+        "#;
+
+        let prepared = execute::prepare_data_with_reader(query, &reader).unwrap();
+        let computed = &prepared.specs[0]
+            .project
+            .as_ref()
+            .expect("map projection")
+            .computed;
+        assert!(
+            matches!(
+                computed.get("graticule_lon"),
+                Some(crate::plot::ParameterValue::String(_))
+            ),
+            "graticule_lon should be populated"
+        );
+        assert!(
+            matches!(
+                computed.get("graticule_lat"),
+                Some(crate::plot::ParameterValue::String(_))
+            ),
+            "graticule_lat should be populated"
+        );
+    }
+
+    #[cfg(feature = "spatial")]
+    #[test]
     fn test_end_to_end_spatial_world_orthographic_antimeridian() {
         let reader = DuckDBReader::from_connection_string("duckdb://memory").unwrap();
 
