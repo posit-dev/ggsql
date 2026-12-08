@@ -22,30 +22,33 @@ use crate::table::extract_table_titles;
 
 use super::cte::split_with_query;
 use crate::naming;
-use crate::parser::{self, SourceTree};
+use crate::parser::SourceTree;
 use crate::reader::SqlDialect;
 use crate::reader::{Reader, ResolvedTable};
 use crate::sql;
-use crate::validate::{validate, ValidationWarning};
+use crate::validate::{ResolvedQuery, ValidationWarning};
 use crate::{DataFrame, GgsqlError, Result, SelectionItem, Spec};
 
-/// Resolve a TABULATE query into a `ResolvedTable`.
+/// Resolve the TABULATE spec of a `validate()`d query into a `ResolvedTable`.
 ///
 /// Takes the *first* `Table` spec found in the query — several TABULATE
 /// statements, or a mix of VISUALISE and TABULATE, aren't disambiguated
 /// further. Setup (INSTALL, LOAD, SET) and side-effect DML (CREATE, INSERT,
 /// UPDATE, DELETE) ahead of a TABULATE run here.
-pub fn resolve_table_with_reader(query: &str, reader: &dyn Reader) -> Result<ResolvedTable> {
-    let resolved = validate(query);
+pub fn resolve_table_with_reader(
+    resolved: ResolvedQuery,
+    reader: &dyn Reader,
+) -> Result<ResolvedTable> {
     resolved.diagnostics.check()?;
     let warnings: Vec<ValidationWarning> = resolved.warnings().to_vec();
 
-    let source_tree = SourceTree::new(query)?;
-    source_tree.validate()?;
-
-    let table = parser::build_ast(&source_tree)?
-        .into_iter()
-        .find_map(Spec::into_table)
+    // `None` only accompanies a diagnostics error, which check() returned.
+    let source_tree = resolved
+        .tree
+        .ok_or_else(|| GgsqlError::ValidationError("Query could not be parsed".to_string()))?;
+    let table = resolved
+        .specs
+        .and_then(|specs| specs.into_iter().find_map(Spec::into_table))
         .ok_or_else(|| GgsqlError::ValidationError("No table specification found".to_string()))?;
 
     let facet =
@@ -281,6 +284,7 @@ mod integration_tests {
     use super::*;
     use crate::reader::DuckDBReader;
     use crate::table::{TableCellKind, TableClass};
+    use crate::validate::validate;
 
     fn reader_with_sales() -> DuckDBReader {
         let reader = DuckDBReader::from_connection_string("duckdb://memory").unwrap();
@@ -293,7 +297,8 @@ mod integration_tests {
     #[test]
     fn test_tabulate_from() {
         let reader = reader_with_sales();
-        let resolved = resolve_table_with_reader("TABULATE * FROM sales", &reader).unwrap();
+        let resolved =
+            resolve_table_with_reader(validate("TABULATE * FROM sales"), &reader).unwrap();
 
         assert_eq!(resolved.sql(), "SELECT * FROM sales");
         // 3 data rows + 1 column-label row: nrow() is the whole grid, not
@@ -307,7 +312,8 @@ mod integration_tests {
         let reader = reader_with_sales();
 
         let picked =
-            resolve_table_with_reader("TABULATE name, id AS Number FROM sales", &reader).unwrap();
+            resolve_table_with_reader(validate("TABULATE name, id AS Number FROM sales"), &reader)
+                .unwrap();
         assert_eq!(
             picked.sql(),
             "SELECT \"name\", \"id\" AS \"Number\" FROM sales"
@@ -322,14 +328,16 @@ mod integration_tests {
         // sales is (id, name): `id AS Number` renames `id`, so the
         // wildcard's own copy of `id` is dropped rather than shown twice.
         let trailing =
-            resolve_table_with_reader("TABULATE *, id AS Number FROM sales", &reader).unwrap();
+            resolve_table_with_reader(validate("TABULATE *, id AS Number FROM sales"), &reader)
+                .unwrap();
         assert_eq!(trailing.sql(), "SELECT *, \"id\" AS \"Number\" FROM sales");
         assert_eq!(trailing.ncol(), 2);
         let order: Vec<_> = trailing.columns().iter().map(|c| c.name.as_str()).collect();
         assert_eq!(order, ["name", "Number"]);
 
         let leading =
-            resolve_table_with_reader("TABULATE id AS Number, * FROM sales", &reader).unwrap();
+            resolve_table_with_reader(validate("TABULATE id AS Number, * FROM sales"), &reader)
+                .unwrap();
         assert_eq!(leading.ncol(), 2);
         let order: Vec<_> = leading.columns().iter().map(|c| c.name.as_str()).collect();
         assert_eq!(order, ["Number", "name"]);
@@ -339,12 +347,14 @@ mod integration_tests {
     fn test_tabulate_selection_wildcard_dedupes_named_columns() {
         let reader = reader_with_sales();
 
-        let resolved = resolve_table_with_reader("TABULATE name, * FROM sales", &reader).unwrap();
+        let resolved =
+            resolve_table_with_reader(validate("TABULATE name, * FROM sales"), &reader).unwrap();
         assert_eq!(resolved.sql(), "SELECT \"name\", * FROM sales");
         // sales is (id, name): the wildcard's second `name` is dropped.
         assert_eq!(resolved.ncol(), 2);
 
-        let trailing = resolve_table_with_reader("TABULATE *, name FROM sales", &reader).unwrap();
+        let trailing =
+            resolve_table_with_reader(validate("TABULATE *, name FROM sales"), &reader).unwrap();
         assert_eq!(trailing.ncol(), 2);
         // The named column keeps its written position.
         let order: Vec<_> = trailing.columns().iter().map(|c| c.name.as_str()).collect();
@@ -354,7 +364,8 @@ mod integration_tests {
     #[test]
     fn test_tabulate_selection_duplicate_alias_without_wildcard_errors() {
         let reader = reader_with_sales();
-        match resolve_table_with_reader("TABULATE id AS x, name AS x FROM sales", &reader) {
+        match resolve_table_with_reader(validate("TABULATE id AS x, name AS x FROM sales"), &reader)
+        {
             Ok(_) => panic!("expected a duplicate output column to error"),
             Err(GgsqlError::ValidationError(msg)) => assert!(msg.contains("'x'")),
             Err(e) => panic!("expected a ValidationError, got {e:?}"),
@@ -364,7 +375,7 @@ mod integration_tests {
     #[test]
     fn test_tabulate_selection_rename_colliding_with_wildcard_column_name_errors() {
         let reader = reader_with_sales();
-        match resolve_table_with_reader("TABULATE id AS name, * FROM sales", &reader) {
+        match resolve_table_with_reader(validate("TABULATE id AS name, * FROM sales"), &reader) {
             Ok(_) => panic!("expected a duplicate output column to error"),
             Err(GgsqlError::ValidationError(msg)) => assert!(msg.contains("'name'")),
             Err(e) => panic!("expected a ValidationError, got {e:?}"),
@@ -375,7 +386,9 @@ mod integration_tests {
     fn test_tabulate_from_table_created_by_preceding_create() {
         let reader = reader_with_sales();
         let resolved = resolve_table_with_reader(
-            "CREATE TEMP TABLE my_data AS SELECT * FROM sales LIMIT 2 TABULATE * FROM my_data",
+            validate(
+                "CREATE TEMP TABLE my_data AS SELECT * FROM sales LIMIT 2 TABULATE * FROM my_data",
+            ),
             &reader,
         )
         .unwrap();
@@ -390,9 +403,11 @@ mod integration_tests {
         let (reader, _log) =
             crate::reader::test_support::StubReader::new(&crate::reader::AnsiDialect);
 
-        let no_from =
-            resolve_table_with_reader("SELECT * FROM sales TABULATE name, id AS Number", &reader)
-                .unwrap();
+        let no_from = resolve_table_with_reader(
+            validate("SELECT * FROM sales TABULATE name, id AS Number"),
+            &reader,
+        )
+        .unwrap();
         assert_eq!(
             no_from.sql(),
             "SELECT \"name\", \"id\" AS \"Number\" FROM (SELECT * FROM sales) AS \"__table__\""
@@ -404,9 +419,10 @@ mod integration_tests {
     fn test_bare_tabulate_uses_preceding_select() {
         let reader = reader_with_sales();
 
-        let from_only = resolve_table_with_reader("TABULATE * FROM sales", &reader).unwrap();
+        let from_only =
+            resolve_table_with_reader(validate("TABULATE * FROM sales"), &reader).unwrap();
         let select_then_tabulate =
-            resolve_table_with_reader("SELECT * FROM sales TABULATE *", &reader).unwrap();
+            resolve_table_with_reader(validate("SELECT * FROM sales TABULATE *"), &reader).unwrap();
 
         assert_eq!(from_only.sql(), select_then_tabulate.sql());
         assert_eq!(from_only.nrow(), select_then_tabulate.nrow());
@@ -415,7 +431,7 @@ mod integration_tests {
     #[test]
     fn test_tabulate_with_no_source_errors() {
         let reader = reader_with_sales();
-        let result = resolve_table_with_reader("TABULATE *", &reader);
+        let result = resolve_table_with_reader(validate("TABULATE *"), &reader);
         assert!(result.is_err());
     }
 
@@ -425,8 +441,10 @@ mod integration_tests {
         // still error "no data source", not silently resolve against the
         // VISUALISE's FROM.
         let reader = reader_with_sales();
-        let result =
-            resolve_table_with_reader("TABULATE * VISUALISE FROM sales DRAW point", &reader);
+        let result = resolve_table_with_reader(
+            validate("TABULATE * VISUALISE FROM sales DRAW point"),
+            &reader,
+        );
         assert!(result.is_err());
     }
 
@@ -437,7 +455,8 @@ mod integration_tests {
         // unwrap it, not match "title_clause" as a direct child.
         let reader = reader_with_sales();
         let resolved =
-            resolve_table_with_reader("TABULATE * FROM sales TITLE id => 'ID'", &reader).unwrap();
+            resolve_table_with_reader(validate("TABULATE * FROM sales TITLE id => 'ID'"), &reader)
+                .unwrap();
 
         let label_cell = resolved
             .cells()
@@ -450,9 +469,11 @@ mod integration_tests {
     #[test]
     fn test_tabulate_format_wildcard_formats_every_column() {
         let reader = reader_with_sales();
-        let resolved =
-            resolve_table_with_reader("TABULATE * FROM sales FORMAT * LABEL * => '[{}]'", &reader)
-                .unwrap();
+        let resolved = resolve_table_with_reader(
+            validate("TABULATE * FROM sales FORMAT * LABEL * => '[{}]'"),
+            &reader,
+        )
+        .unwrap();
 
         let mut body: Vec<_> = resolved
             .cells()
@@ -468,7 +489,8 @@ mod integration_tests {
     fn test_tabulate_format_stub_moves_the_column_to_the_front() {
         let reader = reader_with_sales();
         let resolved =
-            resolve_table_with_reader("TABULATE * FROM sales FORMAT STUB name", &reader).unwrap();
+            resolve_table_with_reader(validate("TABULATE * FROM sales FORMAT STUB name"), &reader)
+                .unwrap();
 
         let columns = resolved.columns();
         assert_eq!(columns[0].name, "name");
@@ -494,7 +516,8 @@ mod integration_tests {
     fn test_tabulate_format_stub_head_is_blank_by_default_but_label_can_override() {
         let reader = reader_with_sales();
         let resolved =
-            resolve_table_with_reader("TABULATE * FROM sales FORMAT STUB name", &reader).unwrap();
+            resolve_table_with_reader(validate("TABULATE * FROM sales FORMAT STUB name"), &reader)
+                .unwrap();
         let stub_head = resolved
             .cells()
             .iter()
@@ -503,7 +526,7 @@ mod integration_tests {
         assert_eq!(stub_head.content, "");
 
         let resolved = resolve_table_with_reader(
-            "TABULATE * FROM sales FORMAT STUB name TITLE name => 'Name'",
+            validate("TABULATE * FROM sales FORMAT STUB name TITLE name => 'Name'"),
             &reader,
         )
         .unwrap();
@@ -519,7 +542,7 @@ mod integration_tests {
     fn test_tabulate_span_over_a_stub_column_errors() {
         let reader = reader_with_sales();
         let result = resolve_table_with_reader(
-            "TABULATE * FROM sales FORMAT STUB name SPAN G OVER name, id",
+            validate("TABULATE * FROM sales FORMAT STUB name SPAN G OVER name, id"),
             &reader,
         );
 
@@ -538,7 +561,7 @@ mod integration_tests {
             .unwrap();
 
         let resolved = resolve_table_with_reader(
-            "TABULATE * FROM t FACET region SETTING place => 'top'",
+            validate("TABULATE * FROM t FACET region SETTING place => 'top'"),
             &reader,
         )
         .unwrap();
@@ -586,7 +609,7 @@ mod integration_tests {
             .unwrap();
 
         let resolved = resolve_table_with_reader(
-            "TABULATE * FROM t FACET region, quarter SETTING place => 'top'",
+            validate("TABULATE * FROM t FACET region, quarter SETTING place => 'top'"),
             &reader,
         )
         .unwrap();
@@ -616,8 +639,8 @@ mod integration_tests {
             )
             .unwrap();
 
-        let resolved = resolve_table_with_reader(
-            "TABULATE * FROM t FACET region, quarter SETTING place => 'top', separator => ' - '",
+        let resolved = resolve_table_with_reader(validate(
+            "TABULATE * FROM t FACET region, quarter SETTING place => 'top', separator => ' - '"),
             &reader,
         )
         .unwrap();
@@ -644,8 +667,8 @@ mod integration_tests {
             )
             .unwrap();
 
-        let resolved = resolve_table_with_reader(
-            "TABULATE * FROM t FACET region, quarter SETTING place => 'left', separator => ' - '",
+        let resolved = resolve_table_with_reader(validate(
+            "TABULATE * FROM t FACET region, quarter SETTING place => 'left', separator => ' - '"),
             &reader,
         )
         .unwrap();
@@ -689,7 +712,7 @@ mod integration_tests {
         // NULL and the string 'null' render identically but are distinct
         // groups; their cells must not merge into one rowspan.
         let resolved = resolve_table_with_reader(
-            "TABULATE * FROM t FACET name SETTING place => 'left'",
+            validate("TABULATE * FROM t FACET name SETTING place => 'left'"),
             &reader,
         )
         .unwrap();
@@ -718,7 +741,7 @@ mod integration_tests {
             .unwrap();
 
         let resolved = resolve_table_with_reader(
-            "TABULATE * FROM t FACET name SETTING place => 'top', missing => 'drop'",
+            validate("TABULATE * FROM t FACET name SETTING place => 'top', missing => 'drop'"),
             &reader,
         )
         .unwrap();
@@ -737,15 +760,18 @@ mod integration_tests {
     #[test]
     fn test_tabulate_facet_covering_every_column_errors() {
         let reader = reader_with_sales();
-        let result = resolve_table_with_reader("TABULATE name FROM sales FACET name", &reader);
+        let result =
+            resolve_table_with_reader(validate("TABULATE name FROM sales FACET name"), &reader);
         assert!(result.is_err());
     }
 
     #[test]
     fn test_tabulate_facet_rejects_a_spanner_over_a_facet_column() {
         let reader = reader_with_sales();
-        let result =
-            resolve_table_with_reader("TABULATE * FROM sales FACET name SPAN G OVER name", &reader);
+        let result = resolve_table_with_reader(
+            validate("TABULATE * FROM sales FACET name SPAN G OVER name"),
+            &reader,
+        );
         assert!(result.is_err());
     }
 
@@ -762,7 +788,7 @@ mod integration_tests {
             .unwrap();
 
         let resolved = resolve_table_with_reader(
-            "TABULATE * FROM t FACET region, quarter SETTING place => 'left'",
+            validate("TABULATE * FROM t FACET region, quarter SETTING place => 'left'"),
             &reader,
         )
         .unwrap();
@@ -815,7 +841,7 @@ mod integration_tests {
         // only place that also checks column existence) is skipped here.
         let reader = reader_with_sales();
         match resolve_table_with_reader(
-            "TABULATE * FROM sales SPAN G OVER nope, id SETTING gather => false",
+            validate("TABULATE * FROM sales SPAN G OVER nope, id SETTING gather => false"),
             &reader,
         ) {
             Ok(_) => panic!("expected an unknown OVER column to error"),
@@ -851,9 +877,11 @@ mod integration_tests {
     #[test]
     fn test_tabulate_summarise_grand_without_facet_appends_one_row() {
         let reader = reader_with_sales();
-        let resolved =
-            resolve_table_with_reader("TABULATE * FROM sales SUMMARISE mean OF id", &reader)
-                .unwrap();
+        let resolved = resolve_table_with_reader(
+            validate("TABULATE * FROM sales SUMMARISE mean OF id"),
+            &reader,
+        )
+        .unwrap();
 
         // Header row + 3 body rows + 1 summary row.
         assert_eq!(resolved.rows().len(), 5);
@@ -890,7 +918,9 @@ mod integration_tests {
     fn test_tabulate_summarise_group_rows_follow_their_group() {
         let reader = reader_with_region_sales();
         let resolved = resolve_table_with_reader(
-            "TABULATE * FROM t FACET region SETTING place => 'top' SUMMARISE mean OF sales",
+            validate(
+                "TABULATE * FROM t FACET region SETTING place => 'top' SUMMARISE mean OF sales",
+            ),
             &reader,
         )
         .unwrap();
@@ -914,8 +944,10 @@ mod integration_tests {
     fn test_tabulate_summarise_place_top_sits_before_the_group_rows() {
         let reader = reader_with_region_sales();
         let resolved = resolve_table_with_reader(
-            "TABULATE * FROM t FACET region SETTING place => 'top' \
+            validate(
+                "TABULATE * FROM t FACET region SETTING place => 'top' \
              SUMMARISE mean OF sales SETTING place => 'top'",
+            ),
             &reader,
         )
         .unwrap();
@@ -928,8 +960,10 @@ mod integration_tests {
     fn test_tabulate_summarise_grand_with_facet_uses_all_rows_and_rowlabel() {
         let reader = reader_with_region_sales();
         let resolved = resolve_table_with_reader(
-            "TABULATE * FROM t FACET region SETTING place => 'top' \
+            validate(
+                "TABULATE * FROM t FACET region SETTING place => 'top' \
              SUMMARISE GRAND mean OF sales SETTING rowlabel => 'Average'",
+            ),
             &reader,
         )
         .unwrap();
@@ -960,7 +994,7 @@ mod integration_tests {
     fn test_tabulate_summarise_template_renders_stats_and_strips_the_default_label() {
         let reader = reader_with_sales();
         let resolved = resolve_table_with_reader(
-            "TABULATE * FROM sales SUMMARISE '{mean} +/- {sdev:num %.2f}' OF id",
+            validate("TABULATE * FROM sales SUMMARISE '{mean} +/- {sdev:num %.2f}' OF id"),
             &reader,
         )
         .unwrap();
@@ -983,7 +1017,7 @@ mod integration_tests {
     fn test_tabulate_summarise_template_evaluates_placeholder_arithmetic() {
         let reader = reader_with_sales();
         let resolved = resolve_table_with_reader(
-            "TABULATE * FROM sales SUMMARISE '{mean-sdev:%.2f} - {mean+sdev:%.2f}' OF id",
+            validate("TABULATE * FROM sales SUMMARISE '{mean-sdev:%.2f} - {mean+sdev:%.2f}' OF id"),
             &reader,
         )
         .unwrap();
@@ -1006,7 +1040,7 @@ mod integration_tests {
     fn test_tabulate_summarise_template_expands_the_printf_sugar() {
         let reader = reader_with_sales();
         let resolved = resolve_table_with_reader(
-            "TABULATE * FROM sales SUMMARISE '{sdev:%.2f}' OF id",
+            validate("TABULATE * FROM sales SUMMARISE '{sdev:%.2f}' OF id"),
             &reader,
         )
         .unwrap();
@@ -1023,7 +1057,7 @@ mod integration_tests {
     fn test_tabulate_summarise_template_ignores_the_column_format() {
         let reader = reader_with_sales();
         let resolved = resolve_table_with_reader(
-            "TABULATE * FROM sales FORMAT id LABEL * => '[{}]' SUMMARISE '{mean}' OF id",
+            validate("TABULATE * FROM sales FORMAT id LABEL * => '[{}]' SUMMARISE '{mean}' OF id"),
             &reader,
         )
         .unwrap();
@@ -1045,7 +1079,9 @@ mod integration_tests {
             .execute_sql("CREATE TABLE t AS SELECT * FROM (VALUES (1.0), (NULL)) AS t(x)")
             .unwrap();
         let resolved = resolve_table_with_reader(
-            "TABULATE * FROM t SUMMARISE '{mean} of {count}' OF x FORMAT x LABEL null => ''",
+            validate(
+                "TABULATE * FROM t SUMMARISE '{mean} of {count}' OF x FORMAT x LABEL null => ''",
+            ),
             &reader,
         )
         .unwrap();
@@ -1064,8 +1100,8 @@ mod integration_tests {
         reader
             .execute_sql("CREATE TABLE t AS SELECT * FROM (VALUES (1.0), (2.0)) AS t(x)")
             .unwrap();
-        let resolved = resolve_table_with_reader(
-            "TABULATE * FROM t SUMMARISE '{mean} of {count}' OF x FORMAT x LABEL * => '{:num %.2f}'",
+        let resolved = resolve_table_with_reader(validate(
+            "TABULATE * FROM t SUMMARISE '{mean} of {count}' OF x FORMAT x LABEL * => '{:num %.2f}'"),
             &reader,
         )
         .unwrap();
@@ -1085,7 +1121,7 @@ mod integration_tests {
             .execute_sql("CREATE TABLE t AS SELECT * FROM (VALUES (1.0), (NULL)) AS t(x)")
             .unwrap();
         let resolved = resolve_table_with_reader(
-            "TABULATE * FROM t SUMMARISE '{mean} of {count}' OF x",
+            validate("TABULATE * FROM t SUMMARISE '{mean} of {count}' OF x"),
             &reader,
         )
         .unwrap();
@@ -1107,7 +1143,8 @@ mod integration_tests {
             )
             .unwrap();
         let resolved =
-            resolve_table_with_reader("TABULATE * FROM t SUMMARISE mean OF x", &reader).unwrap();
+            resolve_table_with_reader(validate("TABULATE * FROM t SUMMARISE mean OF x"), &reader)
+                .unwrap();
 
         let contents: Vec<&str> = resolved
             .cells()
@@ -1127,7 +1164,7 @@ mod integration_tests {
             )
             .unwrap();
         let resolved = resolve_table_with_reader(
-            "TABULATE * FROM t SUMMARISE mean OF x SETTING blank => 'N/A'",
+            validate("TABULATE * FROM t SUMMARISE mean OF x SETTING blank => 'N/A'"),
             &reader,
         )
         .unwrap();
@@ -1148,7 +1185,8 @@ mod integration_tests {
             .execute_sql("CREATE TABLE t AS SELECT * FROM (VALUES (1.0), (NULL)) AS t(x)")
             .unwrap();
         let resolved =
-            resolve_table_with_reader("TABULATE * FROM t SUMMARISE mean OF x", &reader).unwrap();
+            resolve_table_with_reader(validate("TABULATE * FROM t SUMMARISE mean OF x"), &reader)
+                .unwrap();
 
         let value = resolved
             .cells()
@@ -1164,8 +1202,10 @@ mod integration_tests {
         reader
             .execute_sql("CREATE TABLE t AS SELECT CAST(1 AS DOUBLE) AS x WHERE 1 = 0")
             .unwrap();
-        let result =
-            resolve_table_with_reader("TABULATE * FROM t SUMMARISE GRAND count OF x", &reader);
+        let result = resolve_table_with_reader(
+            validate("TABULATE * FROM t SUMMARISE GRAND count OF x"),
+            &reader,
+        );
         let Err(error) = result else {
             panic!("SUMMARISE must error on an empty table");
         };
@@ -1192,7 +1232,7 @@ mod integration_tests {
                 "CREATE TABLE t AS SELECT CAST(v AS DOUBLE) AS x FROM (VALUES {values}) AS t(v)"
             ))
             .unwrap();
-        resolve_table_with_reader(query, &reader).unwrap()
+        resolve_table_with_reader(validate(query), &reader).unwrap()
     }
 
     #[test]
@@ -1264,9 +1304,9 @@ mod integration_tests {
     #[test]
     fn test_tabulate_summarise_separated_facet_rekeys_the_summary_chunks() {
         let reader = reader_with_region_sales();
-        let resolved = resolve_table_with_reader(
+        let resolved = resolve_table_with_reader(validate(
             "TABULATE * FROM t FACET region, quarter SETTING place => 'top', separator => ' - ' \
-             SUMMARISE mean OF sales",
+             SUMMARISE mean OF sales"),
             &reader,
         )
         .unwrap();
@@ -1293,7 +1333,10 @@ mod integration_tests {
     #[test]
     fn test_tabulate_summarise_rejects_a_non_numeric_column_for_numeric_ops() {
         let reader = reader_with_sales();
-        match resolve_table_with_reader("TABULATE * FROM sales SUMMARISE mean OF name", &reader) {
+        match resolve_table_with_reader(
+            validate("TABULATE * FROM sales SUMMARISE mean OF name"),
+            &reader,
+        ) {
             Ok(_) => panic!("expected mean OF a text column to error"),
             Err(GgsqlError::ValidationError(msg)) => assert!(msg.contains("numeric")),
             Err(e) => panic!("expected a ValidationError, got {e:?}"),
@@ -1303,7 +1346,10 @@ mod integration_tests {
     #[test]
     fn test_tabulate_summarise_rejects_a_column_outside_the_selection() {
         let reader = reader_with_sales();
-        match resolve_table_with_reader("TABULATE id FROM sales SUMMARISE mean OF name", &reader) {
+        match resolve_table_with_reader(
+            validate("TABULATE id FROM sales SUMMARISE mean OF name"),
+            &reader,
+        ) {
             Ok(_) => panic!("expected a non-selection column to error"),
             Err(GgsqlError::ValidationError(msg)) => {
                 assert!(msg.contains("no column 'name'"))
@@ -1323,8 +1369,10 @@ mod integration_tests {
             .unwrap();
 
         let resolved = resolve_table_with_reader(
-            "TABULATE * FROM t FACET name SETTING place => 'top', missing => 'drop' \
+            validate(
+                "TABULATE * FROM t FACET name SETTING place => 'top', missing => 'drop' \
              SUMMARISE mean OF sales",
+            ),
             &reader,
         )
         .unwrap();
@@ -1338,7 +1386,7 @@ mod integration_tests {
     fn test_tabulate_summarise_clauses_stay_in_clause_order() {
         let reader = reader_with_region_sales();
         let resolved = resolve_table_with_reader(
-            "TABULATE * FROM t SUMMARISE mean OF sales SUMMARISE median OF sales",
+            validate("TABULATE * FROM t SUMMARISE mean OF sales SUMMARISE median OF sales"),
             &reader,
         )
         .unwrap();

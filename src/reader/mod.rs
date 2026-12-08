@@ -34,10 +34,9 @@
 use std::collections::HashMap;
 
 use crate::execute::{prepare_data_with_reader, resolve_table_with_reader};
-use crate::parser::{self, SourceTree};
 use crate::plot::{CastTargetType, Plot};
 use crate::table::TableLayout;
-use crate::validate::{validate, ValidationWarning};
+use crate::validate::{validate, ResolvedQuery, ValidationWarning};
 use crate::{naming, DataFrame, GgsqlError, Result, Spec};
 
 // =============================================================================
@@ -1873,18 +1872,24 @@ pub struct ColumnInfo {
     pub data_type: String,
 }
 
-/// Resolve a VISUALISE query into a `ResolvedPlot`.
+/// Resolve the VISUALISE spec of a `validate()`d query into a `ResolvedPlot`.
 ///
 /// This is the Plot-side counterpart to `execute::resolve_table_with_reader`
 /// — see that function's doc comment for how the two relate.
-pub fn resolve_plot_with_reader(reader: &dyn Reader, query: &str) -> Result<ResolvedPlot> {
-    let resolved = validate(query);
+pub fn resolve_plot_with_reader(
+    reader: &dyn Reader,
+    resolved: ResolvedQuery,
+) -> Result<ResolvedPlot> {
     // No early return on invalid here: plot validation runs before the
     // execution-time transforms (e.g. the rule geom's setup_layer hook moving
     // a SETTING intercept into mappings), so it has false positives.
     let warnings: Vec<ValidationWarning> = resolved.warnings().to_vec();
 
-    let prepared_data = prepare_data_with_reader(query, reader)?;
+    // `None` only accompanies a diagnostics error.
+    let source_tree = resolved
+        .tree
+        .ok_or_else(|| GgsqlError::ValidationError("Query could not be parsed".to_string()))?;
+    let prepared_data = prepare_data_with_reader(&source_tree.source, reader)?;
 
     let plot =
         prepared_data.specs.into_iter().next().ok_or_else(|| {
@@ -1907,17 +1912,24 @@ pub fn resolve_plot_with_reader(reader: &dyn Reader, query: &str) -> Result<Reso
 /// bound on `execute`). Dispatches to the Plot or Table pipeline depending on
 /// which kind of `Spec` the query's first statement is.
 pub fn execute_with_reader(reader: &dyn Reader, query: &str) -> Result<ResolvedSpec> {
-    let source_tree = SourceTree::new(query)?;
-    source_tree.validate()?;
-    let specs = parser::build_ast(&source_tree)?;
+    let resolved = validate(query);
 
-    match specs.into_iter().next() {
+    // `None` specs means the parse or AST build failed; the diagnostics
+    // carry the reason.
+    if resolved.specs.is_none() {
+        resolved.diagnostics.check()?;
+        return Err(GgsqlError::ValidationError(
+            "Query could not be parsed".to_string(),
+        ));
+    }
+
+    match resolved.specs.as_ref().and_then(|specs| specs.first()) {
         Some(Spec::Table(_)) => {
-            let resolved = resolve_table_with_reader(query, reader)?;
+            let resolved = resolve_table_with_reader(resolved, reader)?;
             Ok(ResolvedSpec::Table(Box::new(resolved)))
         }
         Some(Spec::Plot(_)) => {
-            let resolved = resolve_plot_with_reader(reader, query)?;
+            let resolved = resolve_plot_with_reader(reader, resolved)?;
             Ok(ResolvedSpec::Plot(Box::new(resolved)))
         }
         None => Err(GgsqlError::ValidationError(
