@@ -1,3 +1,9 @@
+## Unreleased
+
+### Changed
+
+- The VS Code / Positron extension has moved to its own repository, [posit-dev/ggsql-vscode](https://github.com/posit-dev/ggsql-vscode), and now releases on its own schedule. The kernel bundled into its VSIX builds comes from the `ggsql-jupyter` PyPI release.
+
 ## 0.6.0 - 2026-12-07
 
 ### Added
