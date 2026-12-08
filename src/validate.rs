@@ -18,6 +18,15 @@ pub struct Validated<T> {
 }
 
 impl<T> Validated<T> {
+    /// Assemble from an artifact and its diagnostics.
+    pub(crate) fn from_parts(object: Option<T>, diagnostics: Diagnostics) -> Self {
+        Self {
+            object,
+            errors: diagnostics.errors,
+            warnings: diagnostics.warnings,
+        }
+    }
+
     /// The validated object, consuming the result.
     pub fn into_object(self) -> Option<T> {
         self.object
@@ -51,6 +60,75 @@ impl<T> Validated<T> {
                     .join("\n"),
             )
         }
+    }
+}
+
+/// Errors and warnings produced by a resolution or validation step.
+pub struct Diagnostics {
+    errors: Vec<ValidationError>,
+    warnings: Vec<ValidationWarning>,
+}
+
+impl Diagnostics {
+    /// Empty diagnostics.
+    pub fn new() -> Self {
+        Self {
+            errors: Vec::new(),
+            warnings: Vec::new(),
+        }
+    }
+
+    /// Whether there are no errors.
+    pub fn valid(&self) -> bool {
+        self.errors.is_empty()
+    }
+
+    /// Validation errors.
+    pub fn errors(&self) -> &[ValidationError] {
+        &self.errors
+    }
+
+    /// Validation warnings.
+    pub fn warnings(&self) -> &[ValidationWarning] {
+        &self.warnings
+    }
+
+    /// The errors joined into one message, when there are any.
+    pub fn invalid_reason(&self) -> Option<String> {
+        if self.valid() {
+            None
+        } else {
+            Some(
+                self.errors
+                    .iter()
+                    .map(|e| e.message.as_str())
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            )
+        }
+    }
+
+    /// Merge another step's diagnostics into this one.
+    pub fn extend(&mut self, other: Diagnostics) {
+        self.errors.extend(other.errors);
+        self.warnings.extend(other.warnings);
+    }
+
+    pub(crate) fn push_error(&mut self, message: String, location: Option<Location>) {
+        self.errors.push(ValidationError { message, location });
+    }
+
+    pub(crate) fn push_warning(&mut self, message: String) {
+        self.warnings.push(ValidationWarning {
+            message,
+            location: None,
+        });
+    }
+}
+
+impl Default for Diagnostics {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -93,22 +171,16 @@ fn has_error_ancestor(node: &tree_sitter::Node) -> bool {
 /// Resolution step 1: build the source tree from a query string.
 ///
 /// The tree is returned even when it contains errors, so callers can inspect
-/// how far parsing got; diagnostics describe what went wrong.
-pub fn resolve_query(query: &str) -> Validated<SourceTree> {
-    let mut errors = Vec::new();
+/// how far parsing got; diagnostics describe what went wrong. `None` is
+/// returned only when the tree cannot be built at all.
+pub fn resolve_query(query: &str) -> (Option<SourceTree>, Diagnostics) {
+    let mut diagnostics = Diagnostics::new();
 
     let source_tree = match parser::SourceTree::new(query) {
         Ok(st) => st,
         Err(e) => {
-            errors.push(ValidationError {
-                message: e.to_string(),
-                location: None,
-            });
-            return Validated {
-                object: None,
-                errors,
-                warnings: Vec::new(),
-            };
+            diagnostics.push_error(e.to_string(), None);
+            return (None, diagnostics);
         }
     };
 
@@ -151,14 +223,10 @@ pub fn resolve_query(query: &str) -> Validated<SourceTree> {
         } else {
             (e.to_string(), None)
         };
-        errors.push(ValidationError { message, location });
+        diagnostics.push_error(message, location);
     }
 
-    Validated {
-        object: Some(source_tree),
-        errors,
-        warnings: Vec::new(),
-    }
+    (Some(source_tree), diagnostics)
 }
 
 /// Resolution step 2: build the typed specs from a source tree.
@@ -166,27 +234,20 @@ pub fn resolve_query(query: &str) -> Validated<SourceTree> {
 /// One spec per VISUALISE/TABULATE statement, in source order; a SQL-only
 /// query yields an empty vec. `None` is returned only when the AST cannot
 /// be built at all.
-pub fn resolve_specs(source_tree: &SourceTree) -> Validated<Vec<Spec>> {
+pub fn resolve_specs(source_tree: &SourceTree) -> (Option<Vec<Spec>>, Diagnostics) {
+    let mut diagnostics = Diagnostics::new();
     match parser::build_ast(source_tree) {
-        Ok(specs) => Validated {
-            object: Some(specs),
-            errors: Vec::new(),
-            warnings: Vec::new(),
-        },
-        Err(e) => Validated {
-            object: None,
-            errors: vec![ValidationError {
-                message: e.to_string(),
-                location: None,
-            }],
-            warnings: Vec::new(),
-        },
+        Ok(specs) => (Some(specs), diagnostics),
+        Err(e) => {
+            diagnostics.push_error(e.to_string(), None);
+            (None, diagnostics)
+        }
     }
 }
 
 /// Validation step 3a: semantic checks for a plot spec.
-pub fn validate_plot(source_tree: &SourceTree, plot: &Plot) -> Validated<()> {
-    let mut errors = Vec::new();
+pub fn validate_plot(source_tree: &SourceTree, plot: &Plot) -> Diagnostics {
+    let mut diagnostics = Diagnostics::new();
 
     // A layer without its own source relies on preceding SQL. `extract_sql`
     // synthesizes "SELECT * FROM <source>" for a `VISUALISE FROM`, so an
@@ -212,40 +273,35 @@ pub fn validate_plot(source_tree: &SourceTree, plot: &Plot) -> Validated<()> {
             .map(|(i, _)| i)
             .collect();
         if unsourced.len() == plot.layers.len() {
-            errors.push(ValidationError {
-                message:
-                    "no data source: add a SQL query before VISUALISE (or a FROM to each layer)"
-                        .to_string(),
-                location: None,
-            });
+            diagnostics.push_error(
+                "no data source: add a SQL query before VISUALISE (or a FROM to each layer)"
+                    .to_string(),
+                None,
+            );
         } else {
-            errors.extend(unsourced.into_iter().map(|i| ValidationError {
-                message: format!(
+            let indices: Vec<usize> = unsourced.into_iter().map(|i| i + 1).collect();
+            diagnostics.push_error(
+                format!(
                     "Layer {}: no data source: add a FROM to the layer, or a SQL query before VISUALISE",
-                    i + 1
+                    crate::and_list(&indices)
                 ),
-                location: None,
-            }));
+                None,
+            );
         }
     }
 
     // Validate the plot's layers (mappings, settings, aggregate) — mirrors
     // the clause validation in validate_table.
-    errors.extend(plot.validate().into_iter().map(|message| ValidationError {
-        message,
-        location: None,
-    }));
-
-    Validated {
-        object: None,
-        errors,
-        warnings: Vec::new(),
+    for message in plot.validate() {
+        diagnostics.push_error(message, None);
     }
+
+    diagnostics
 }
 
 /// Validation step 3b: semantic checks for a table spec.
-pub fn validate_table(source_tree: &SourceTree, table: &Table) -> Validated<()> {
-    let mut errors = Vec::new();
+pub fn validate_table(source_tree: &SourceTree, table: &Table) -> Diagnostics {
+    let mut diagnostics = Diagnostics::new();
 
     // `extract_sql` synthesizes "SELECT * FROM <source>" for a `TABULATE
     // FROM`, so the SQL part is only empty when there is neither a `FROM`
@@ -253,109 +309,64 @@ pub fn validate_table(source_tree: &SourceTree, table: &Table) -> Validated<()> 
     // rejects at execution time, caught here before any SQL runs.
     let sql_part = source_tree.extract_sql().unwrap_or_default();
     if sql_part.trim().is_empty() {
-        errors.push(ValidationError {
-            message: "TABULATE has no data source: add a FROM, or a SQL query before it"
-                .to_string(),
-            location: None,
-        });
+        diagnostics.push_error(
+            "TABULATE has no data source: add a FROM, or a SQL query before it".to_string(),
+            None,
+        );
     }
 
     // Validate the table's clauses (settings, spanner ids, boundaries,
     // operations) — mirrors the per-layer settings validation in
     // validate_plot.
     for message in table.validate() {
-        errors.push(ValidationError {
-            message,
-            location: None,
-        });
+        diagnostics.push_error(message, None);
     }
 
-    Validated {
-        object: None,
-        errors,
-        warnings: Vec::new(),
-    }
+    diagnostics
 }
 
 /// Validate query syntax and semantics without executing SQL.
 pub fn validate(query: &str) -> Result<Validated<SourceTree>> {
-    let Validated {
-        object,
-        mut errors,
-        mut warnings,
-    } = resolve_query(query);
+    let (object, mut diagnostics) = resolve_query(query);
 
     // Parse diagnostics are fatal for the remaining steps.
-    if !errors.is_empty() {
-        return Ok(Validated {
-            object,
-            errors,
-            warnings,
-        });
+    if !diagnostics.valid() {
+        return Ok(Validated::from_parts(object, diagnostics));
     }
     // resolve_query with no errors always yields a tree.
     let Some(source_tree) = object else {
-        return Ok(Validated {
-            object: None,
-            errors,
-            warnings,
-        });
+        return Ok(Validated::from_parts(None, diagnostics));
     };
 
     // Build the AST; for a SQL-only query this is an empty vec and the
     // semantic checks below find nothing to check.
-    let Validated {
-        object: specs,
-        errors: spec_errors,
-        warnings: spec_warnings,
-    } = resolve_specs(&source_tree);
-    errors.extend(spec_errors);
-    warnings.extend(spec_warnings);
+    let (specs, spec_diagnostics) = resolve_specs(&source_tree);
+    diagnostics.extend(spec_diagnostics);
     let Some(specs) = specs else {
-        return Ok(Validated {
-            object: Some(source_tree),
-            errors,
-            warnings,
-        });
+        return Ok(Validated::from_parts(Some(source_tree), diagnostics));
     };
     // Reader::execute() resolves only the first VISUALISE/TABULATE statement
     // and silently drops the rest — a query with more than one gets no
     // diagnostic otherwise. This warning is the only signal a caller has that
     // part of their query was ignored.
     if specs.len() > 1 {
-        warnings.push(ValidationWarning {
-            message: format!(
-                "Query has {} VISUALISE/TABULATE statements; only the first is resolved, the rest are ignored.",
-                specs.len()
-            ),
-            location: None,
-        });
+        diagnostics.push_warning(format!(
+            "Query has {} VISUALISE/TABULATE statements; only the first is resolved, the rest are ignored.",
+            specs.len()
+        ));
     }
 
     // Reader::execute() resolves only specs[0], so validate that same spec —
     // checking the first of each kind would flag errors in statements
     // execution ignores.
-    let Validated {
-        errors: semantic_errors,
-        warnings: semantic_warnings,
-        ..
-    } = match specs.first() {
+    let semantic_diagnostics = match specs.first() {
         Some(Spec::Plot(plot)) => validate_plot(&source_tree, plot),
         Some(Spec::Table(table)) => validate_table(&source_tree, table),
-        None => Validated {
-            object: None,
-            errors: Vec::new(),
-            warnings: Vec::new(),
-        },
+        None => Diagnostics::new(),
     };
-    errors.extend(semantic_errors);
-    warnings.extend(semantic_warnings);
+    diagnostics.extend(semantic_diagnostics);
 
-    Ok(Validated {
-        object: Some(source_tree),
-        errors,
-        warnings,
-    })
+    Ok(Validated::from_parts(Some(source_tree), diagnostics))
 }
 
 #[cfg(test)]
@@ -522,13 +533,29 @@ mod tests {
     #[test]
     fn test_validate_mixed_layer_sources_report_per_layer() {
         // One layer has FROM, the other doesn't: the user is deliberately
-        // using per-layer sources and missed one, so the error is per layer.
+        // using per-layer sources and missed one, so the error names the
+        // unsourced layers.
         let validated =
             validate("VISUALISE x AS x, y AS y DRAW point DRAW point MAPPING FROM sales").unwrap();
         assert!(!validated.valid());
         assert!(validated.errors().iter().any(|e| e
             .message
             .contains("Layer 1: no data source: add a FROM to the layer")));
+    }
+
+    #[test]
+    fn test_validate_mixed_layer_sources_list_unsourced_layers() {
+        // Several unsourced layers are listed in one message.
+        let validated = validate(
+            "VISUALISE x AS x, y AS y \
+             DRAW point DRAW point MAPPING FROM sales DRAW line DRAW line",
+        )
+        .unwrap();
+        assert!(!validated.valid());
+        assert!(validated
+            .errors()
+            .iter()
+            .any(|e| e.message.contains("Layer 1, 3, and 4: no data source")));
     }
 
     #[test]
