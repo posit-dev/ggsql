@@ -90,36 +90,31 @@ fn has_error_ancestor(node: &tree_sitter::Node) -> bool {
     false
 }
 
-/// Validate query syntax and semantics without executing SQL.
-pub fn validate(query: &str) -> Result<Validated<SourceTree>> {
+/// Resolution step 1: build the source tree from a query string.
+///
+/// The tree is returned even when it contains errors, so callers can inspect
+/// how far parsing got; diagnostics describe what went wrong.
+pub fn resolve_query(query: &str) -> Validated<SourceTree> {
     let mut errors = Vec::new();
-    let mut warnings = Vec::new();
 
-    // Parse once and create SourceTree
     let source_tree = match parser::SourceTree::new(query) {
         Ok(st) => st,
         Err(e) => {
-            // Parse error - return as validation error
             errors.push(ValidationError {
                 message: e.to_string(),
                 location: None,
             });
-            return Ok(Validated {
+            return Validated {
                 object: None,
                 errors,
-                warnings,
-            });
+                warnings: Vec::new(),
+            };
         }
     };
 
-    // Extract the SQL portion (before VISUALISE/TABULATE)
-    let sql_part = source_tree.extract_sql().unwrap_or_default();
-
-    let root = source_tree.root();
-    let visualise_stmt = source_tree.find_node(&root, "(visualise_statement) @viz");
-    let has_spec = source_tree.has_spec();
-
     if let Err(e) = source_tree.validate() {
+        let root = source_tree.root();
+        let visualise_stmt = source_tree.find_node(&root, "(visualise_statement) @viz");
         // The lexer always tokenises VISUALISE / VISUALIZE as
         // `visualise_keyword` (token prec 10 in grammar.js), so the keyword
         // survives even when parsing fails. We give a ggsql-aware message
@@ -157,15 +152,45 @@ pub fn validate(query: &str) -> Result<Validated<SourceTree>> {
             (e.to_string(), None)
         };
         errors.push(ValidationError { message, location });
+    }
+
+    Validated {
+        object: Some(source_tree),
+        errors,
+        warnings: Vec::new(),
+    }
+}
+
+/// Validate query syntax and semantics without executing SQL.
+pub fn validate(query: &str) -> Result<Validated<SourceTree>> {
+    let Validated {
+        object,
+        mut errors,
+        mut warnings,
+    } = resolve_query(query);
+
+    // Parse diagnostics are fatal for the remaining steps.
+    if !errors.is_empty() {
         return Ok(Validated {
-            object: Some(source_tree),
+            object,
             errors,
             warnings,
         });
     }
+    // resolve_query with no errors always yields a tree.
+    let Some(source_tree) = object else {
+        return Ok(Validated {
+            object: None,
+            errors,
+            warnings,
+        });
+    };
+
+    // Extract the SQL portion (before VISUALISE/TABULATE)
+    let sql_part = source_tree.extract_sql().unwrap_or_default();
 
     // Genuine SQL-only query (no parse errors, no VISUALISE/TABULATE clause).
-    if !has_spec {
+    if !source_tree.has_spec() {
         return Ok(Validated {
             object: None,
             errors,
