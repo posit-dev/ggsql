@@ -161,6 +161,29 @@ pub fn resolve_query(query: &str) -> Validated<SourceTree> {
     }
 }
 
+/// Resolution step 2: build the typed specs from a source tree.
+///
+/// One spec per VISUALISE/TABULATE statement, in source order; a SQL-only
+/// query yields an empty vec. `None` is returned only when the AST cannot
+/// be built at all.
+pub fn resolve_specs(source_tree: &SourceTree) -> Validated<Vec<Spec>> {
+    match parser::build_ast(source_tree) {
+        Ok(specs) => Validated {
+            object: Some(specs),
+            errors: Vec::new(),
+            warnings: Vec::new(),
+        },
+        Err(e) => Validated {
+            object: None,
+            errors: vec![ValidationError {
+                message: e.to_string(),
+                location: None,
+            }],
+            warnings: Vec::new(),
+        },
+    }
+}
+
 /// Validate query syntax and semantics without executing SQL.
 pub fn validate(query: &str) -> Result<Validated<SourceTree>> {
     let Validated {
@@ -189,29 +212,21 @@ pub fn validate(query: &str) -> Result<Validated<SourceTree>> {
     // Extract the SQL portion (before VISUALISE/TABULATE)
     let sql_part = source_tree.extract_sql().unwrap_or_default();
 
-    // Genuine SQL-only query (no parse errors, no VISUALISE/TABULATE clause).
-    if !source_tree.has_spec() {
+    // Build the AST; for a SQL-only query this is an empty vec and the
+    // semantic checks below find nothing to check.
+    let Validated {
+        object: specs,
+        errors: spec_errors,
+        warnings: spec_warnings,
+    } = resolve_specs(&source_tree);
+    errors.extend(spec_errors);
+    warnings.extend(spec_warnings);
+    let Some(specs) = specs else {
         return Ok(Validated {
-            object: None,
+            object: Some(source_tree),
             errors,
             warnings,
         });
-    }
-
-    // Build AST from existing tree for validation.
-    let specs: Vec<Spec> = match parser::build_ast(&source_tree) {
-        Ok(specs) => specs,
-        Err(e) => {
-            errors.push(ValidationError {
-                message: e.to_string(),
-                location: None,
-            });
-            return Ok(Validated {
-                object: Some(source_tree),
-                errors,
-                warnings,
-            });
-        }
     };
     // Reader::execute() resolves only specs[0], so validate that same spec —
     // checking the first of each kind would flag errors in statements
@@ -354,7 +369,7 @@ mod tests {
     fn test_validate_without_visual() {
         let validated = validate("SELECT 1 as x, 2 as y").unwrap();
         assert!(!validated.object.as_ref().is_some_and(SourceTree::has_spec));
-        assert!(validated.object.is_none());
+        assert!(validated.object.is_some());
         assert!(validated.valid());
     }
 

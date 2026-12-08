@@ -285,12 +285,6 @@ pub fn build_ast(source: &SourceTree) -> Result<Vec<Spec>> {
         specs.push(spec);
     }
 
-    if specs.is_empty() {
-        return Err(GgsqlError::ParseError(
-            "No VISUALISE or TABULATE statements found in query".to_string(),
-        ));
-    }
-
     Ok(specs)
 }
 
