@@ -12,17 +12,14 @@ use crate::{GgsqlError, Result, Spec};
 
 /// Result of `validate()` - query inspection and validation without SQL execution.
 pub struct Validated {
+    // Retained for upcoming accessors; read only by tests until then.
+    #[expect(dead_code)]
     source_tree: Option<SourceTree>,
     errors: Vec<ValidationError>,
     warnings: Vec<ValidationWarning>,
 }
 
 impl Validated {
-    /// CST for advanced inspection.
-    pub fn tree(&self) -> Option<&tree_sitter::Tree> {
-        self.source_tree.as_ref().map(|st| &st.tree)
-    }
-
     /// Whether the query is valid (no errors).
     pub fn valid(&self) -> bool {
         self.errors.is_empty()
@@ -324,7 +321,7 @@ mod tests {
             .source_tree
             .as_ref()
             .is_some_and(SourceTree::has_spec));
-        assert!(validated.tree().is_some());
+        assert!(validated.source_tree.is_some());
         assert!(validated.valid());
     }
 
@@ -335,7 +332,7 @@ mod tests {
             .source_tree
             .as_ref()
             .is_some_and(SourceTree::has_spec));
-        assert!(validated.tree().is_none());
+        assert!(validated.source_tree.is_none());
         assert!(validated.valid());
     }
 

@@ -133,7 +133,6 @@ if validated.has_spec() {
 - Does not resolve wildcards or global mappings
 - Cannot validate column existence (requires data)
 - Returns all errors, not just the first one
-- CST available via `tree()` for advanced inspection
 
 ---
 
