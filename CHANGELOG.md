@@ -45,6 +45,9 @@ determines whether text boxes get drawn and additional settings `padding`,
 
 ### Changed
 
+- `validate()` now reports plot layers that have no data source (no layer
+  `FROM` and no preceding SQL), instead of only failing at execution time.
+
 - **Breaking**: The `SCALE ... RENAMING` sub clause is renamed to 
   `SCALE ... LABEL`.
 - **Breaking**: The `LABEL` clause is renamed to `TITLE`. The keyword `title`

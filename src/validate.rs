@@ -185,11 +185,49 @@ pub fn resolve_specs(source_tree: &SourceTree) -> Validated<Vec<Spec>> {
 }
 
 /// Validation step 3a: semantic checks for a plot spec.
-///
-/// Takes the source tree for uniformity with the other steps; the plot
-/// checks draw only on the spec itself.
-pub fn validate_plot(_source_tree: &SourceTree, plot: &Plot) -> Validated<()> {
+pub fn validate_plot(source_tree: &SourceTree, plot: &Plot) -> Validated<()> {
     let mut errors = Vec::new();
+
+    // A layer without its own source relies on preceding SQL. `extract_sql`
+    // synthesizes "SELECT * FROM <source>" for a `VISUALISE FROM`, so an
+    // empty SQL part means no global data — the same condition execution
+    // rejects per layer, caught here before any SQL runs. Annotation layers
+    // carry Some(DataSource::Annotation) and need no data.
+    let has_global_data = !source_tree
+        .extract_sql()
+        .unwrap_or_default()
+        .trim()
+        .is_empty();
+
+    // When no layer has its own source, a missing global query is the likely
+    // mistake — report once, pointing at the global fix. When some layers do
+    // have sources, the user is deliberately using per-layer FROM and missed
+    // one, so report per layer.
+    if !has_global_data {
+        let unsourced: Vec<usize> = plot
+            .layers
+            .iter()
+            .enumerate()
+            .filter(|(_, l)| l.source.is_none())
+            .map(|(i, _)| i)
+            .collect();
+        if unsourced.len() == plot.layers.len() {
+            errors.push(ValidationError {
+                message:
+                    "no data source: add a SQL query before VISUALISE (or a FROM to each layer)"
+                        .to_string(),
+                location: None,
+            });
+        } else {
+            errors.extend(unsourced.into_iter().map(|i| ValidationError {
+                message: format!(
+                    "Layer {}: no data source: add a FROM to the layer, or a SQL query before VISUALISE",
+                    i + 1
+                ),
+                location: None,
+            }));
+        }
+    }
 
     for (layer_idx, layer) in plot.layers.iter().enumerate() {
         let context = format!("Layer {}", layer_idx + 1);
@@ -511,6 +549,69 @@ mod tests {
         assert!(validated.object.as_ref().is_some_and(SourceTree::has_spec));
         assert!(validated.valid());
         assert!(validated.errors().is_empty());
+    }
+
+    #[test]
+    fn test_validate_bare_visualise_layer_has_no_data_source() {
+        // A layer without its own FROM and with no preceding SQL has no data
+        // source — caught here before any SQL runs, mirroring execution's
+        // rejection of the same query. With no layer sourced anywhere, the
+        // message points at the global fix.
+        let validated = validate("VISUALISE x AS x, y AS y DRAW point").unwrap();
+        assert!(!validated.valid());
+        assert!(validated.errors()[0]
+            .message
+            .contains("no data source: add a SQL query before VISUALISE"));
+    }
+
+    #[test]
+    fn test_validate_multi_layer_without_any_source_reports_once() {
+        // With no layer sourced, one global error rather than one per layer.
+        let validated = validate("VISUALISE x AS x, y AS y DRAW point DRAW line").unwrap();
+        assert!(!validated.valid());
+        let no_source_errors: Vec<_> = validated
+            .errors()
+            .iter()
+            .filter(|e| e.message.contains("no data source"))
+            .collect();
+        assert_eq!(no_source_errors.len(), 1);
+        assert!(no_source_errors[0]
+            .message
+            .contains("add a SQL query before VISUALISE"));
+    }
+
+    #[test]
+    fn test_validate_mixed_layer_sources_report_per_layer() {
+        // One layer has FROM, the other doesn't: the user is deliberately
+        // using per-layer sources and missed one, so the error is per layer.
+        let validated =
+            validate("VISUALISE x AS x, y AS y DRAW point DRAW point MAPPING FROM sales").unwrap();
+        assert!(!validated.valid());
+        assert!(validated.errors().iter().any(|e| e
+            .message
+            .contains("Layer 1: no data source: add a FROM to the layer")));
+    }
+
+    #[test]
+    fn test_validate_visualise_from_has_a_data_source() {
+        let validated = validate("VISUALISE x AS x, y AS y FROM sales DRAW point").unwrap();
+        assert!(
+            validated.valid(),
+            "VISUALISE FROM should validate: {:?}",
+            validated.errors()
+        );
+    }
+
+    #[test]
+    fn test_validate_leading_from_has_a_data_source() {
+        // DuckDB-style FROM-first: `FROM t` counts as SQL, so layers without
+        // their own source still have global data.
+        let validated = validate("FROM sales VISUALISE x AS x, y AS y DRAW point").unwrap();
+        assert!(
+            validated.valid(),
+            "leading FROM should validate: {:?}",
+            validated.errors()
+        );
     }
 
     #[test]
