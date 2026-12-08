@@ -566,6 +566,61 @@ mod tests {
     }
 
     #[test]
+    fn test_validate_facet_rejects_ncol_on_grid() {
+        let validated = validate(
+            "SELECT 1 AS x, 2 AS y, 'a' AS g, 'b' AS h VISUALISE x AS x, y AS y DRAW point \
+             FACET g BY h SETTING ncol => 2",
+        )
+        .unwrap();
+        assert!(!validated.valid());
+        assert!(validated.errors().iter().any(|e| e
+            .message
+            .contains("FACET: Setting 'ncol' is only allowed for 1 dimensional facets")));
+    }
+
+    #[test]
+    fn test_validate_facet_rejects_unknown_setting() {
+        let validated = validate(
+            "SELECT 1 AS x, 2 AS y, 'a' AS g VISUALISE x AS x, y AS y DRAW point \
+             FACET g SETTING bogus => 2",
+        )
+        .unwrap();
+        assert!(!validated.valid());
+        assert!(validated
+            .errors()
+            .iter()
+            .any(|e| e.message.starts_with("FACET: ")));
+    }
+
+    #[test]
+    fn test_validate_facet_rejects_invalid_free() {
+        let validated = validate(
+            "SELECT 1 AS x, 2 AS y, 'a' AS g VISUALISE x AS x, y AS y DRAW point \
+             FACET g SETTING free => 'z'",
+        )
+        .unwrap();
+        assert!(!validated.valid());
+        assert!(validated
+            .errors()
+            .iter()
+            .any(|e| e.message.contains("invalid 'free' value 'z'")));
+    }
+
+    #[test]
+    fn test_validate_facet_accepts_valid_settings() {
+        let validated = validate(
+            "SELECT 1 AS x, 2 AS y, 'a' AS g VISUALISE x AS x, y AS y DRAW point \
+             FACET g SETTING ncol => 2, free => 'x'",
+        )
+        .unwrap();
+        assert!(
+            validated.valid(),
+            "valid FACET settings should validate: {:?}",
+            validated.errors()
+        );
+    }
+
+    #[test]
     fn test_validate_valid_query() {
         let validated =
             validate("SELECT 1 as x, 2 as y VISUALISE DRAW point MAPPING x AS x, y AS y").unwrap();

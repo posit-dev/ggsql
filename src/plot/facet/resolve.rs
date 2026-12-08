@@ -2,6 +2,7 @@
 //!
 //! Validates facet properties and applies data-aware defaults.
 
+use crate::plot::types::Parameters;
 use crate::plot::ParameterValue;
 use crate::DataFrame;
 use std::collections::HashMap;
@@ -140,8 +141,22 @@ pub fn resolve_properties(
 ///
 /// This allows the writer to use the vector directly without any parsing.
 fn resolve_free_property(facet: &mut Facet, position_names: &[&str]) -> Result<(), String> {
+    let normalized = validate_free_property(&facet.properties, position_names)?;
+    facet
+        .properties
+        .insert("free".to_string(), ParameterValue::Array(normalized));
+    Ok(())
+}
+
+/// Validate `free` against the coord's position names and return its
+/// normalized form: a position-indexed boolean vector. Absent or null means
+/// shared scales (all `false`).
+pub(crate) fn validate_free_property(
+    properties: &Parameters,
+    position_names: &[&str],
+) -> Result<Vec<crate::plot::ArrayElement>, String> {
     // Collect the names the user freed, whatever the shape
-    let names: Vec<&str> = match facet.properties.get("free") {
+    let names: Vec<&str> = match properties.get("free") {
         Some(ParameterValue::String(s)) => vec![s.as_str()],
         Some(ParameterValue::Array(arr)) => {
             if arr.is_empty() || arr.len() > position_names.len() {
@@ -181,14 +196,10 @@ fn resolve_free_property(facet: &mut Facet, position_names: &[&str]) -> Result<(
         free_vec[idx] = true;
     }
 
-    let bool_array: Vec<crate::plot::ArrayElement> = free_vec
+    Ok(free_vec
         .iter()
         .map(|&b| crate::plot::ArrayElement::Boolean(b))
-        .collect();
-    facet
-        .properties
-        .insert("free".to_string(), ParameterValue::Array(bool_array));
-    Ok(())
+        .collect())
 }
 
 /// Resolve ncol/nrow into a concrete ncol for wrap facets.

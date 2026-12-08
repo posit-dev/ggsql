@@ -147,11 +147,18 @@ impl Plot {
     }
 
     /// Validate everything checkable without the query result's schema:
-    /// each layer's mappings, SETTING parameters, and `aggregate` setting.
-    /// Column existence is execution's job. Returns one message per problem
-    /// found, prefixed with the layer index.
+    /// each layer's mappings, SETTING parameters, and `aggregate` setting,
+    /// plus the facet's properties. Column existence is execution's job.
+    /// Returns one message per problem found, prefixed with the layer index
+    /// or clause name.
+    ///
+    /// Coords need no validation here: their properties are resolved at parse
+    /// time, so `resolve_specs` has already rejected bad ones. Scales can't
+    /// be validated here: their property definitions depend on the scale
+    /// type, which is inferred from the data when not given explicitly.
     pub fn validate(&self) -> Vec<String> {
-        self.layers
+        let mut errors: Vec<String> = self
+            .layers
             .iter()
             .enumerate()
             .flat_map(|(idx, layer)| {
@@ -160,7 +167,25 @@ impl Plot {
                     .into_iter()
                     .map(move |e| format!("Layer {}: {}", idx + 1, e))
             })
-            .collect()
+            .collect();
+
+        if let Some(facet) = &self.facet {
+            // `free` is validated against the coord's position names; without
+            // a PROJECT clause those are the cartesian x/y.
+            let names = self
+                .project
+                .as_ref()
+                .map(Projection::position_names)
+                .unwrap_or_else(|| vec!["x", "y"]);
+            errors.extend(
+                facet
+                    .validate(&names)
+                    .into_iter()
+                    .map(|e| format!("FACET: {e}")),
+            );
+        }
+
+        errors
     }
 
     /// Transform all aesthetic keys from user-facing to internal names.

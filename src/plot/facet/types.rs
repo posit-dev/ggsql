@@ -64,6 +64,37 @@ impl Facet {
         self.layout.is_grid()
     }
 
+    /// Validate everything checkable without the data: property names and
+    /// value shapes against this layout's defaults, the wrap-only restriction
+    /// on ncol/nrow, and `free` against the coord's position names.
+    /// Resolving ncol/nrow to a concrete value needs the data and is
+    /// execution's job. Returns one message per problem found.
+    pub fn validate(&self, position_names: &[&str]) -> Vec<String> {
+        let mut errors = Vec::new();
+
+        // ncol/nrow are wrap-only: on grid facets they get a targeted error.
+        let defaults = self.layout.default_properties();
+        for key in ["ncol", "nrow"] {
+            if self.properties.contains_key(key) && !defaults.iter().any(|p| p.name == key) {
+                errors.push(format!(
+                    "Setting '{key}' is only allowed for 1 dimensional facets, not 2 dimensional facets"
+                ));
+            }
+        }
+
+        if let Err(e) =
+            crate::params::validate_parameters(&self.properties, defaults, "FACET setting")
+        {
+            errors.push(e);
+        }
+
+        if let Err(e) = super::resolve::validate_free_property(&self.properties, position_names) {
+            errors.push(e);
+        }
+
+        errors
+    }
+
     /// Whether the given position aesthetic has free (independent) scales.
     ///
     /// Accepts internal position names and their variants:
