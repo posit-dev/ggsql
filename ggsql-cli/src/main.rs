@@ -705,28 +705,22 @@ fn cmd_parse(query: String, format: String) {
 }
 
 fn cmd_validate(query: String, _reader: Option<String>) {
-    match validate(&query) {
-        Ok(validated) if validated.valid() => {
-            println!("✓ Query syntax is valid");
-        }
-        Ok(validated) => {
-            println!("✗ Validation errors:");
-            for err in validated.errors() {
-                println!("  - {}", err.message);
-            }
-            if !validated.warnings().is_empty() {
-                println!("\nWarnings:");
-                for warning in validated.warnings() {
-                    println!("  - {}", warning.message);
-                }
-            }
-            std::process::exit(1);
-        }
-        Err(e) => {
-            eprintln!("Error during validation: {}", e);
-            std::process::exit(1);
+    let resolved = validate(&query);
+    if resolved.valid() {
+        println!("✓ Query syntax is valid");
+        return;
+    }
+    println!("✗ Validation errors:");
+    for err in resolved.errors() {
+        println!("  - {}", err.message);
+    }
+    if !resolved.warnings().is_empty() {
+        println!("\nWarnings:");
+        for warning in resolved.warnings() {
+            println!("  - {}", warning.message);
         }
     }
+    std::process::exit(1);
 }
 
 /// Print a query's table, for a query with nothing to draw.

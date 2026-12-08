@@ -4,62 +4,38 @@
 //! any SQL. Use this for IDE integration, syntax checking, and query inspection.
 
 use crate::parser::{self, SourceTree};
-use crate::{GgsqlError, Plot, Result, Spec, Table};
+use crate::{GgsqlError, Plot, Spec, Table};
 
 // ============================================================================
 // Core Types
 // ============================================================================
 
-/// Result of `validate()` - query inspection and validation without SQL execution.
-pub struct Validated<T> {
-    object: Option<T>,
-    errors: Vec<ValidationError>,
-    warnings: Vec<ValidationWarning>,
+/// Result of `validate()` — query inspection and validation without SQL execution.
+pub struct ResolvedQuery {
+    /// The parsed source tree; `None` only when the query could not be
+    /// parsed at all.
+    pub tree: Option<SourceTree>,
+    /// The built specs; `None` when the AST could not be built (a SQL-only
+    /// query yields `Some(vec![])`).
+    pub specs: Option<Vec<Spec>>,
+    /// The diagnostics gathered during resolution.
+    pub diagnostics: Diagnostics,
 }
 
-impl<T> Validated<T> {
-    /// Assemble from an artifact and its diagnostics.
-    pub(crate) fn from_parts(object: Option<T>, diagnostics: Diagnostics) -> Self {
-        Self {
-            object,
-            errors: diagnostics.errors,
-            warnings: diagnostics.warnings,
-        }
-    }
-
-    /// The validated object, consuming the result.
-    pub fn into_object(self) -> Option<T> {
-        self.object
-    }
-
+impl ResolvedQuery {
     /// Whether the query is valid (no errors).
     pub fn valid(&self) -> bool {
-        self.errors.is_empty()
+        self.diagnostics.valid()
     }
 
     /// Validation errors.
     pub fn errors(&self) -> &[ValidationError] {
-        &self.errors
+        self.diagnostics.errors()
     }
 
     /// Validation warnings.
     pub fn warnings(&self) -> &[ValidationWarning] {
-        &self.warnings
-    }
-
-    /// The validation errors joined into one message, when the query is invalid.
-    pub fn invalid_reason(&self) -> Option<String> {
-        if self.valid() {
-            None
-        } else {
-            Some(
-                self.errors
-                    .iter()
-                    .map(|e| e.message.as_str())
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-            )
-        }
+        self.diagnostics.warnings()
     }
 }
 
@@ -93,19 +69,18 @@ impl Diagnostics {
         &self.warnings
     }
 
-    /// The errors joined into one message, when there are any.
-    pub fn invalid_reason(&self) -> Option<String> {
+    /// `Err` with the joined error messages when invalid, `Ok` when valid.
+    pub fn check(&self) -> Result<(), GgsqlError> {
         if self.valid() {
-            None
-        } else {
-            Some(
-                self.errors
-                    .iter()
-                    .map(|e| e.message.as_str())
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-            )
+            return Ok(());
         }
+        let message = self
+            .errors
+            .iter()
+            .map(|e| e.message.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        Err(GgsqlError::ValidationError(message))
     }
 
     /// Merge another step's diagnostics into this one.
@@ -326,16 +301,24 @@ pub fn validate_table(source_tree: &SourceTree, table: &Table) -> Diagnostics {
 }
 
 /// Validate query syntax and semantics without executing SQL.
-pub fn validate(query: &str) -> Result<Validated<SourceTree>> {
-    let (object, mut diagnostics) = resolve_query(query);
+pub fn validate(query: &str) -> ResolvedQuery {
+    let (tree, mut diagnostics) = resolve_query(query);
 
     // Parse diagnostics are fatal for the remaining steps.
     if !diagnostics.valid() {
-        return Ok(Validated::from_parts(object, diagnostics));
+        return ResolvedQuery {
+            tree,
+            specs: None,
+            diagnostics,
+        };
     }
     // resolve_query with no errors always yields a tree.
-    let Some(source_tree) = object else {
-        return Ok(Validated::from_parts(None, diagnostics));
+    let Some(source_tree) = tree else {
+        return ResolvedQuery {
+            tree: None,
+            specs: None,
+            diagnostics,
+        };
     };
 
     // Build the AST; for a SQL-only query this is an empty vec and the
@@ -343,7 +326,11 @@ pub fn validate(query: &str) -> Result<Validated<SourceTree>> {
     let (specs, spec_diagnostics) = resolve_specs(&source_tree);
     diagnostics.extend(spec_diagnostics);
     let Some(specs) = specs else {
-        return Ok(Validated::from_parts(Some(source_tree), diagnostics));
+        return ResolvedQuery {
+            tree: Some(source_tree),
+            specs: None,
+            diagnostics,
+        };
     };
     // Reader::execute() resolves only the first VISUALISE/TABULATE statement
     // and silently drops the rest — a query with more than one gets no
@@ -366,7 +353,11 @@ pub fn validate(query: &str) -> Result<Validated<SourceTree>> {
     };
     diagnostics.extend(semantic_diagnostics);
 
-    Ok(Validated::from_parts(Some(source_tree), diagnostics))
+    ResolvedQuery {
+        tree: Some(source_tree),
+        specs: Some(specs),
+        diagnostics,
+    }
 }
 
 #[cfg(test)]
@@ -376,17 +367,17 @@ mod tests {
     #[test]
     fn test_validate_with_visual() {
         let validated =
-            validate("SELECT 1 as x, 2 as y VISUALISE DRAW point MAPPING x AS x, y AS y").unwrap();
-        assert!(validated.object.as_ref().is_some_and(SourceTree::has_spec));
-        assert!(validated.object.is_some());
+            validate("SELECT 1 as x, 2 as y VISUALISE DRAW point MAPPING x AS x, y AS y");
+        assert!(validated.tree.as_ref().is_some_and(SourceTree::has_spec));
+        assert!(validated.tree.is_some());
         assert!(validated.valid());
     }
 
     #[test]
     fn test_validate_without_visual() {
-        let validated = validate("SELECT 1 as x, 2 as y").unwrap();
-        assert!(!validated.object.as_ref().is_some_and(SourceTree::has_spec));
-        assert!(validated.object.is_some());
+        let validated = validate("SELECT 1 as x, 2 as y");
+        assert!(!validated.tree.as_ref().is_some_and(SourceTree::has_spec));
+        assert!(validated.tree.is_some());
         assert!(validated.valid());
     }
 
@@ -395,7 +386,7 @@ mod tests {
         // Reader::execute() only ever resolves the first VISUALISE/TABULATE
         // statement; a query with more than one should warn rather than
         // silently drop the rest with no diagnostic at all.
-        let validated = validate("SELECT 1 AS x VISUALISE x DRAW point TABULATE *").unwrap();
+        let validated = validate("SELECT 1 AS x VISUALISE x DRAW point TABULATE *");
         assert!(validated.valid());
         assert!(!validated.warnings().is_empty());
         assert!(validated.warnings()[0]
@@ -409,8 +400,7 @@ mod tests {
         // later statement must not flip valid — the multi-spec warning is the
         // only signal for it.
         let validated =
-            validate("SELECT 1 AS x VISUALISE x DRAW point TABULATE * FORMAT x SETTING bogus => 1")
-                .unwrap();
+            validate("SELECT 1 AS x VISUALISE x DRAW point TABULATE * FORMAT x SETTING bogus => 1");
         assert!(validated.valid());
         assert!(validated.warnings()[0]
             .message
@@ -418,26 +408,25 @@ mod tests {
 
         // And the other way around: an ignored plot's bad setting, table first.
         let validated =
-            validate("SELECT 1 AS x TABULATE * VISUALISE x DRAW point SETTING bogus => 1").unwrap();
+            validate("SELECT 1 AS x TABULATE * VISUALISE x DRAW point SETTING bogus => 1");
         assert!(validated.valid());
 
         // The same bad setting in the resolved first spec still fails.
         let validated =
-            validate("SELECT 1 AS x TABULATE * FORMAT x SETTING bogus => 1 VISUALISE x DRAW point")
-                .unwrap();
+            validate("SELECT 1 AS x TABULATE * FORMAT x SETTING bogus => 1 VISUALISE x DRAW point");
         assert!(!validated.valid());
     }
 
     #[test]
     fn test_validate_table_facet_rejects_an_unknown_setting() {
-        let validated = validate("TABULATE * FROM sales FACET region SETTING bogus => 1").unwrap();
+        let validated = validate("TABULATE * FROM sales FACET region SETTING bogus => 1");
         assert!(!validated.valid());
         assert!(validated.errors()[0].message.starts_with("FACET: "));
     }
 
     #[test]
     fn test_validate_summarise_rejects_an_unknown_operation() {
-        let validated = validate("TABULATE * FROM sales SUMMARISE meen OF foo").unwrap();
+        let validated = validate("TABULATE * FROM sales SUMMARISE meen OF foo");
         assert!(!validated.valid());
         assert!(validated.errors()[0]
             .message
@@ -446,28 +435,26 @@ mod tests {
 
     #[test]
     fn test_validate_summarise_accepts_operations_case_insensitively() {
-        let validated = validate("TABULATE * FROM sales SUMMARISE MEAN OF foo").unwrap();
+        let validated = validate("TABULATE * FROM sales SUMMARISE MEAN OF foo");
         assert!(validated.valid());
     }
 
     #[test]
     fn test_validate_summarise_rejects_positional_operations() {
-        let validated = validate("TABULATE * FROM sales SUMMARISE first OF foo").unwrap();
+        let validated = validate("TABULATE * FROM sales SUMMARISE first OF foo");
         assert!(!validated.valid());
     }
 
     #[test]
     fn test_validate_summarise_accepts_a_template_with_known_stats() {
         let validated =
-            validate("TABULATE * FROM sales SUMMARISE '{mean:num %.2f} +/- {SDEV}' OF foo")
-                .unwrap();
+            validate("TABULATE * FROM sales SUMMARISE '{mean:num %.2f} +/- {SDEV}' OF foo");
         assert!(validated.valid());
     }
 
     #[test]
     fn test_validate_summarise_rejects_a_template_with_an_unknown_stat() {
-        let validated =
-            validate("TABULATE * FROM sales SUMMARISE '{mean} of {meen}' OF foo").unwrap();
+        let validated = validate("TABULATE * FROM sales SUMMARISE '{mean} of {meen}' OF foo");
         assert!(!validated.valid());
         assert!(validated.errors()[0]
             .message
@@ -476,7 +463,7 @@ mod tests {
 
     #[test]
     fn test_validate_summarise_rejects_a_malformed_template() {
-        let validated = validate("TABULATE * FROM sales SUMMARISE '{mean' OF foo").unwrap();
+        let validated = validate("TABULATE * FROM sales SUMMARISE '{mean' OF foo");
         assert!(!validated.valid());
         assert!(validated.errors()[0].message.contains("Missing '}'"));
     }
@@ -484,8 +471,7 @@ mod tests {
     #[test]
     fn test_validate_summarise_rejects_a_bad_setting() {
         let validated =
-            validate("TABULATE * FROM sales SUMMARISE mean OF foo SETTING place => 'middle'")
-                .unwrap();
+            validate("TABULATE * FROM sales SUMMARISE mean OF foo SETTING place => 'middle'");
         assert!(!validated.valid());
         assert!(validated.errors()[0].message.contains("SUMMARISE 1:"));
     }
@@ -495,8 +481,8 @@ mod tests {
         // A TABULATE FROM has a data source (extract_sql injects
         // "SELECT * FROM <source>" the same way it does for VISUALISE FROM),
         // so it's recognized as having a Spec and reported valid.
-        let validated = validate("TABULATE * FROM sales").unwrap();
-        assert!(validated.object.as_ref().is_some_and(SourceTree::has_spec));
+        let validated = validate("TABULATE * FROM sales");
+        assert!(validated.tree.as_ref().is_some_and(SourceTree::has_spec));
         assert!(validated.valid());
         assert!(validated.errors().is_empty());
     }
@@ -507,7 +493,7 @@ mod tests {
         // source — caught here before any SQL runs, mirroring execution's
         // rejection of the same query. With no layer sourced anywhere, the
         // message points at the global fix.
-        let validated = validate("VISUALISE x AS x, y AS y DRAW point").unwrap();
+        let validated = validate("VISUALISE x AS x, y AS y DRAW point");
         assert!(!validated.valid());
         assert!(validated.errors()[0]
             .message
@@ -517,7 +503,7 @@ mod tests {
     #[test]
     fn test_validate_multi_layer_without_any_source_reports_once() {
         // With no layer sourced, one global error rather than one per layer.
-        let validated = validate("VISUALISE x AS x, y AS y DRAW point DRAW line").unwrap();
+        let validated = validate("VISUALISE x AS x, y AS y DRAW point DRAW line");
         assert!(!validated.valid());
         let no_source_errors: Vec<_> = validated
             .errors()
@@ -536,7 +522,7 @@ mod tests {
         // using per-layer sources and missed one, so the error names the
         // unsourced layers.
         let validated =
-            validate("VISUALISE x AS x, y AS y DRAW point DRAW point MAPPING FROM sales").unwrap();
+            validate("VISUALISE x AS x, y AS y DRAW point DRAW point MAPPING FROM sales");
         assert!(!validated.valid());
         assert!(validated.errors().iter().any(|e| e
             .message
@@ -549,8 +535,7 @@ mod tests {
         let validated = validate(
             "VISUALISE x AS x, y AS y \
              DRAW point DRAW point MAPPING FROM sales DRAW line DRAW line",
-        )
-        .unwrap();
+        );
         assert!(!validated.valid());
         assert!(validated
             .errors()
@@ -560,7 +545,7 @@ mod tests {
 
     #[test]
     fn test_validate_visualise_from_has_a_data_source() {
-        let validated = validate("VISUALISE x AS x, y AS y FROM sales DRAW point").unwrap();
+        let validated = validate("VISUALISE x AS x, y AS y FROM sales DRAW point");
         assert!(
             validated.valid(),
             "VISUALISE FROM should validate: {:?}",
@@ -572,7 +557,7 @@ mod tests {
     fn test_validate_leading_from_has_a_data_source() {
         // DuckDB-style FROM-first: `FROM t` counts as SQL, so layers without
         // their own source still have global data.
-        let validated = validate("FROM sales VISUALISE x AS x, y AS y DRAW point").unwrap();
+        let validated = validate("FROM sales VISUALISE x AS x, y AS y DRAW point");
         assert!(
             validated.valid(),
             "leading FROM should validate: {:?}",
@@ -586,8 +571,8 @@ mod tests {
         // no data source — caught here before any SQL runs, mirroring
         // `resolve_table_with_reader`'s execution-time rejection of the same
         // query.
-        let validated = validate("TABULATE *").unwrap();
-        assert!(validated.object.as_ref().is_some_and(SourceTree::has_spec));
+        let validated = validate("TABULATE *");
+        assert!(validated.tree.as_ref().is_some_and(SourceTree::has_spec));
         assert!(!validated.valid());
         assert!(validated.errors()[0].message.contains("no data source"));
     }
@@ -597,8 +582,7 @@ mod tests {
         let validated = validate(
             "SELECT 1 AS x, 2 AS y, 'a' AS g, 'b' AS h VISUALISE x AS x, y AS y DRAW point \
              FACET g BY h SETTING ncol => 2",
-        )
-        .unwrap();
+        );
         assert!(!validated.valid());
         assert!(validated.errors().iter().any(|e| e
             .message
@@ -610,8 +594,7 @@ mod tests {
         let validated = validate(
             "SELECT 1 AS x, 2 AS y, 'a' AS g VISUALISE x AS x, y AS y DRAW point \
              FACET g SETTING bogus => 2",
-        )
-        .unwrap();
+        );
         assert!(!validated.valid());
         assert!(validated
             .errors()
@@ -624,8 +607,7 @@ mod tests {
         let validated = validate(
             "SELECT 1 AS x, 2 AS y, 'a' AS g VISUALISE x AS x, y AS y DRAW point \
              FACET g SETTING free => 'z'",
-        )
-        .unwrap();
+        );
         assert!(!validated.valid());
         assert!(validated
             .errors()
@@ -638,8 +620,7 @@ mod tests {
         let validated = validate(
             "SELECT 1 AS x, 2 AS y, 'a' AS g VISUALISE x AS x, y AS y DRAW point \
              FACET g SETTING ncol => 2, free => 'x'",
-        )
-        .unwrap();
+        );
         assert!(
             validated.valid(),
             "valid FACET settings should validate: {:?}",
@@ -650,7 +631,7 @@ mod tests {
     #[test]
     fn test_validate_valid_query() {
         let validated =
-            validate("SELECT 1 as x, 2 as y VISUALISE DRAW point MAPPING x AS x, y AS y").unwrap();
+            validate("SELECT 1 as x, 2 as y VISUALISE DRAW point MAPPING x AS x, y AS y");
         assert!(
             validated.valid(),
             "Expected valid query: {:?}",
@@ -662,8 +643,7 @@ mod tests {
     #[test]
     fn test_validate_missing_required_aesthetic() {
         // Line requires both x and y; mapping only x is invalid.
-        let validated =
-            validate("SELECT 1 as x, 2 as y VISUALISE DRAW line MAPPING x AS x").unwrap();
+        let validated = validate("SELECT 1 as x, 2 as y VISUALISE DRAW line MAPPING x AS x");
         assert!(!validated.valid());
         assert!(!validated.errors().is_empty());
         assert!(validated.errors()[0].message.contains("y"));
@@ -671,7 +651,7 @@ mod tests {
 
     #[test]
     fn test_validate_syntax_error() {
-        let validated = validate("SELECT 1 VISUALISE DRAW invalidgeom").unwrap();
+        let validated = validate("SELECT 1 VISUALISE DRAW invalidgeom");
         assert!(!validated.valid());
         assert!(!validated.errors().is_empty());
     }
@@ -679,7 +659,7 @@ mod tests {
     #[test]
     fn test_validate_sql_only() {
         let query = "SELECT 1 as x, 2 as y";
-        let validated = validate(query).unwrap();
+        let validated = validate(query);
 
         // SQL-only queries should be valid (just syntax check)
         assert!(validated.valid());
@@ -691,8 +671,7 @@ mod tests {
         // color should be valid on line geom (has stroke)
         let validated = validate(
             "SELECT 1 as x, 2 as y VISUALISE DRAW line MAPPING x AS x, y AS y, region AS color",
-        )
-        .unwrap();
+        );
         assert!(
             validated.valid(),
             "color should be accepted on line geom: {:?}",
@@ -705,8 +684,7 @@ mod tests {
         // color should be valid on point geom (has stroke + fill)
         let validated = validate(
             "SELECT 1 as x, 2 as y VISUALISE DRAW point MAPPING x AS x, y AS y, cat AS color",
-        )
-        .unwrap();
+        );
         assert!(
             validated.valid(),
             "color should be accepted on point geom: {:?}",
@@ -722,7 +700,7 @@ mod tests {
             "SELECT 1 as x, 2 as y, 'a' as lbl, 'c' as cat VISUALISE DRAW text MAPPING x AS x, y AS y, lbl AS label, cat AS background",
             "SELECT 1 as x, 2 as y, 'a' as lbl VISUALISE DRAW text MAPPING x AS x, y AS y, lbl AS label SETTING background => 'white'",
         ] {
-            let validated = validate(query).unwrap();
+            let validated = validate(query);
             assert!(
                 validated.valid(),
                 "background should be accepted on text geom: {:?}",
@@ -736,8 +714,7 @@ mod tests {
         // British spelling 'colour' should work (normalized by parser to 'color')
         let validated = validate(
             "SELECT 1 as x, 2 as y VISUALISE DRAW line MAPPING x AS x, y AS y, region AS colour",
-        )
-        .unwrap();
+        );
         assert!(
             validated.valid(),
             "colour (British) should be accepted: {:?}",
@@ -749,8 +726,7 @@ mod tests {
     fn test_validate_global_color_mapping() {
         // Global color mapping should validate correctly
         let validated =
-            validate("SELECT 1 as x, 2 as y VISUALISE x AS x, y AS y, region AS color DRAW line")
-                .unwrap();
+            validate("SELECT 1 as x, 2 as y VISUALISE x AS x, y AS y, region AS color DRAW line");
         assert!(
             validated.valid(),
             "global color mapping should be accepted: {:?}",
@@ -768,7 +744,7 @@ mod tests {
         let query = "SELECT sex, survived, COUNT(*) AS n FROM titanic GROUP BY sex, survived\n\
                      VISUALISE sex AS x, n AS y, CAST(survived AS VARCHAR) AS fill\n\
                      DRAW bar";
-        let validated = validate(query).unwrap();
+        let validated = validate(query);
         assert!(!validated.valid());
         assert!(!validated.errors().is_empty());
         let msg = &validated.errors()[0].message;
@@ -782,7 +758,7 @@ mod tests {
     #[test]
     fn test_validate_function_call_in_visualise_mapping() {
         let query = "SELECT t, v FROM data VISUALISE date_trunc('day', t) AS x, v AS y DRAW line";
-        let validated = validate(query).unwrap();
+        let validated = validate(query);
         assert!(!validated.valid());
         assert!(!validated.errors().is_empty());
         assert!(validated.errors()[0].message.contains("VISUALISE"));
@@ -791,7 +767,7 @@ mod tests {
     #[test]
     fn test_validate_lowercase_visualise_keyword_with_expression() {
         let query = "SELECT a, b FROM t visualise cast(a as varchar) as x, b as y draw point";
-        let validated = validate(query).unwrap();
+        let validated = validate(query);
         assert!(!validated.valid());
         assert!(!validated.errors().is_empty());
     }
@@ -799,7 +775,7 @@ mod tests {
     #[test]
     fn test_validate_us_visualize_spelling_with_expression() {
         let query = "SELECT a, b FROM t VISUALIZE CAST(a AS VARCHAR) AS x, b AS y DRAW point";
-        let validated = validate(query).unwrap();
+        let validated = validate(query);
         assert!(!validated.valid());
         assert!(!validated.errors().is_empty());
     }
@@ -810,7 +786,7 @@ mod tests {
         // is fully recovered, we must not emit the "VISUALISE clause was not
         // recognized" message — the VISUALISE clause is fine.
         let query = "SELECT @@@ FROM t VISUALISE a AS x, b AS y DRAW point";
-        let validated = validate(query).unwrap();
+        let validated = validate(query);
         assert!(!validated.valid());
         assert!(!validated.errors().is_empty());
         let msg = &validated.errors()[0].message;
@@ -824,25 +800,25 @@ mod tests {
     fn test_validate_visualise_in_string_literal_is_valid() {
         // VISUALISE inside a string literal must NOT trigger the new error —
         // tree-sitter classifies it as part of a string node.
-        let validated = validate("SELECT 'VISUALISE' AS s").unwrap();
+        let validated = validate("SELECT 'VISUALISE' AS s");
         assert!(
             validated.valid(),
             "string literal containing VISUALISE should be valid: {:?}",
             validated.errors()
         );
-        assert!(!validated.object.as_ref().is_some_and(SourceTree::has_spec));
+        assert!(!validated.tree.as_ref().is_some_and(SourceTree::has_spec));
     }
 
     #[test]
     fn test_validate_visualise_in_comment_is_valid() {
         // VISUALISE inside a comment must NOT trigger the new error.
-        let validated = validate("SELECT 1 AS x -- VISUALISE here\n").unwrap();
+        let validated = validate("SELECT 1 AS x -- VISUALISE here\n");
         assert!(
             validated.valid(),
             "comment containing VISUALISE should be valid: {:?}",
             validated.errors()
         );
-        assert!(!validated.object.as_ref().is_some_and(SourceTree::has_spec));
+        assert!(!validated.tree.as_ref().is_some_and(SourceTree::has_spec));
     }
 
     #[test]
@@ -852,7 +828,7 @@ mod tests {
         // schema at execution time, so schema-less validation must not
         // require an explicit `geometry` mapping.
         let query = "SELECT name, geom, gdp FROM world VISUALISE DRAW spatial MAPPING gdp AS fill";
-        let validated = validate(query).unwrap();
+        let validated = validate(query);
         assert!(
             validated.valid(),
             "spatial layer without explicit geometry mapping should be valid: {:?}",
@@ -861,7 +837,7 @@ mod tests {
 
         // An explicit geometry mapping remains valid too.
         let query = "SELECT name, geom, gdp FROM world VISUALISE DRAW spatial MAPPING geom AS geometry, gdp AS fill";
-        let validated = validate(query).unwrap();
+        let validated = validate(query);
         assert!(
             validated.valid(),
             "spatial layer with explicit geometry mapping should be valid: {:?}",
@@ -877,7 +853,7 @@ mod tests {
 
         // Choropleth: user data joined to ggsql:world, fill mapping only.
         let choropleth = "SELECT w.name, w.geom, s.revenue FROM ggsql:world w JOIN sales_by_country s ON w.iso_a3 = s.country_code VISUALISE DRAW spatial MAPPING revenue AS fill";
-        let validated = validate(choropleth).unwrap();
+        let validated = validate(choropleth);
         assert!(
             validated.valid(),
             "choropleth should be valid: {:?}",
@@ -886,7 +862,7 @@ mod tests {
 
         // Point map: null-sentinel fill, layer-level FROM, named projection.
         let point_map = "SELECT city, lon, lat, passengers FROM airports VISUALISE DRAW spatial MAPPING null AS fill FROM ggsql:world DRAW point MAPPING lon, lat, passengers AS size PROJECT TO natural";
-        let validated = validate(point_map).unwrap();
+        let validated = validate(point_map);
         assert!(
             validated.valid(),
             "point map should be valid: {:?}",
@@ -895,7 +871,7 @@ mod tests {
 
         // Orthographic globe with an explicit origin.
         let globe = "SELECT longitude, latitude, mag FROM quakes VISUALISE DRAW spatial MAPPING null AS fill FROM ggsql:world DRAW point MAPPING longitude AS lon, latitude AS lat, mag AS size PROJECT TO orthographic SETTING origin => (-165, 25)";
-        let validated = validate(globe).unwrap();
+        let validated = validate(globe);
         assert!(
             validated.valid(),
             "orthographic globe should be valid: {:?}",

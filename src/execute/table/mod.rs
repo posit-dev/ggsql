@@ -36,11 +36,9 @@ use crate::{DataFrame, GgsqlError, Result, SelectionItem, Spec};
 /// further. Setup (INSTALL, LOAD, SET) and side-effect DML (CREATE, INSERT,
 /// UPDATE, DELETE) ahead of a TABULATE run here.
 pub fn resolve_table_with_reader(query: &str, reader: &dyn Reader) -> Result<ResolvedTable> {
-    let validated = validate(query)?;
-    if let Some(message) = validated.invalid_reason() {
-        return Err(GgsqlError::ValidationError(message));
-    }
-    let warnings: Vec<ValidationWarning> = validated.warnings().to_vec();
+    let resolved = validate(query);
+    resolved.diagnostics.check()?;
+    let warnings: Vec<ValidationWarning> = resolved.warnings().to_vec();
 
     let source_tree = SourceTree::new(query)?;
     source_tree.validate()?;
