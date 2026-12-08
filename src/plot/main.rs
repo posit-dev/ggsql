@@ -146,6 +146,23 @@ impl Plot {
         self.aesthetic_context = Some(self.build_aesthetic_context());
     }
 
+    /// Validate everything checkable without the query result's schema:
+    /// each layer's mappings, SETTING parameters, and `aggregate` setting.
+    /// Column existence is execution's job. Returns one message per problem
+    /// found, prefixed with the layer index.
+    pub fn validate(&self) -> Vec<String> {
+        self.layers
+            .iter()
+            .enumerate()
+            .flat_map(|(idx, layer)| {
+                layer
+                    .validate(&self.global_mappings, self.aesthetic_context.as_ref())
+                    .into_iter()
+                    .map(move |e| format!("Layer {}: {}", idx + 1, e))
+            })
+            .collect()
+    }
+
     /// Transform all aesthetic keys from user-facing to internal names.
     ///
     /// This should be called after the Plot is fully built and the aesthetic context

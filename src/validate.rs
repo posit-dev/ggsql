@@ -229,73 +229,12 @@ pub fn validate_plot(source_tree: &SourceTree, plot: &Plot) -> Validated<()> {
         }
     }
 
-    for (layer_idx, layer) in plot.layers.iter().enumerate() {
-        let context = format!("Layer {}", layer_idx + 1);
-
-        // Check required aesthetics
-        // Note: Without schema data, we can only check if mappings exist,
-        // not if the columns are valid. We skip this check for wildcards
-        // (either layer or global).
-        let is_annotation = matches!(
-            layer.source,
-            Some(crate::plot::types::DataSource::Annotation)
-        );
-        let has_wildcard =
-            layer.mappings.wildcard || (!is_annotation && plot.global_mappings.wildcard);
-        if !has_wildcard {
-            // Merge global mappings into a temporary copy for validation
-            // (mirrors execution-time merge, layer takes precedence)
-            let mut merged = layer.clone();
-            if !is_annotation {
-                for (aesthetic, value) in &plot.global_mappings.aesthetics {
-                    merged
-                        .mappings
-                        .aesthetics
-                        .entry(aesthetic.clone())
-                        .or_insert(value.clone());
-                }
-            }
-            // Geoms with a `geometry` aesthetic (e.g. spatial) auto-detect
-            // the geometry column from the result schema at execution time
-            // (see detect_geometry_column in execute/mod.rs), so don't
-            // require an explicit mapping in schema-less validation.
-            if merged.geom.aesthetics().is_required("geometry") {
-                merged
-                    .mappings
-                    .aesthetics
-                    .entry("geometry".to_string())
-                    .or_insert(crate::plot::AestheticValue::standard_column(
-                        "geometry".to_string(),
-                    ));
-            }
-            if let Err(e) = merged.validate_mapping(&plot.aesthetic_context, false) {
-                errors.push(ValidationError {
-                    message: format!("{}: {}", context, e),
-                    location: None,
-                });
-            }
-        }
-
-        // Validate SETTING parameters
-        if let Err(e) = layer.validate_settings() {
-            errors.push(ValidationError {
-                message: format!("{}: {}", context, e),
-                location: None,
-            });
-        }
-
-        // The aggregate setting is validated in isolation here so the
-        // standalone validate path (which doesn't run the stat) still
-        // catches malformed `aggregate` values and unmapped/duplicate
-        // targets. The execute path skips this; `stat_aggregate::apply`
-        // parses + reports there.
-        if let Err(e) = layer.validate_aggregate_setting(plot.aesthetic_context.as_ref()) {
-            errors.push(ValidationError {
-                message: format!("{}: {}", context, e),
-                location: None,
-            });
-        }
-    }
+    // Validate the plot's layers (mappings, settings, aggregate) — mirrors
+    // the clause validation in validate_table.
+    errors.extend(plot.validate().into_iter().map(|message| ValidationError {
+        message,
+        location: None,
+    }));
 
     Validated {
         object: None,

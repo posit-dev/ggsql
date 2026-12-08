@@ -418,6 +418,68 @@ impl Layer {
         }
     }
 
+    /// Validate everything checkable without the query result's schema:
+    /// mappings (merged with the plot's global mappings), SETTING
+    /// parameters, and the `aggregate` setting. Column existence is
+    /// execution's job. Returns one message per problem found.
+    pub fn validate(
+        &self,
+        global_mappings: &Mappings,
+        aesthetic_context: Option<&AestheticContext>,
+    ) -> Vec<String> {
+        let mut errors = Vec::new();
+
+        // Check required aesthetics. Only whether mappings exist can be
+        // checked here, not whether the columns are valid. Skipped for
+        // wildcards (either layer or global).
+        let is_annotation = matches!(self.source, Some(DataSource::Annotation));
+        let has_wildcard = self.mappings.wildcard || (!is_annotation && global_mappings.wildcard);
+        if !has_wildcard {
+            // Merge global mappings into a temporary copy for validation
+            // (mirrors execution-time merge, layer takes precedence)
+            let mut merged = self.clone();
+            if !is_annotation {
+                for (aesthetic, value) in &global_mappings.aesthetics {
+                    merged
+                        .mappings
+                        .aesthetics
+                        .entry(aesthetic.clone())
+                        .or_insert(value.clone());
+                }
+            }
+            // Geoms with a `geometry` aesthetic (e.g. spatial) auto-detect
+            // the geometry column from the result schema at execution time
+            // (see detect_geometry_column in execute/mod.rs), so don't
+            // require an explicit mapping in schema-less validation.
+            if merged.geom.aesthetics().is_required("geometry") {
+                merged
+                    .mappings
+                    .aesthetics
+                    .entry("geometry".to_string())
+                    .or_insert(AestheticValue::standard_column("geometry".to_string()));
+            }
+            if let Err(e) = merged.validate_mapping(&aesthetic_context.cloned(), false) {
+                errors.push(e);
+            }
+        }
+
+        // Validate SETTING parameters
+        if let Err(e) = self.validate_settings() {
+            errors.push(e);
+        }
+
+        // The aggregate setting is validated in isolation here so the
+        // standalone validate path (which doesn't run the stat) still
+        // catches malformed `aggregate` values and unmapped/duplicate
+        // targets. The execute path skips this; `stat_aggregate::apply`
+        // parses + reports there.
+        if let Err(e) = self.validate_aggregate_setting(aesthetic_context) {
+            errors.push(e);
+        }
+
+        errors
+    }
+
     /// Validate the `aggregate` SETTING in isolation: per-entry vocabulary
     /// (function names exist in `AGG_NAMES`, band syntax, recycling rules)
     /// **and**, when `aesthetic_ctx` is supplied, target resolution (every
