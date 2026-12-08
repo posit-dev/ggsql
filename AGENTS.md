@@ -26,7 +26,6 @@ The user-facing site is at <https://ggsql.org>. The README at [`README.md`](READ
 | [`tree-sitter-ggsql/`](tree-sitter-ggsql/) | Tree-sitter grammar + multi-language bindings | Cargo workspace member (also npm + PyPI) | [`tree-sitter-ggsql/AGENTS.md`](tree-sitter-ggsql/AGENTS.md) |
 | [`ggsql-jupyter/`](ggsql-jupyter/) | Jupyter kernel | Cargo workspace member (also PyPI via maturin) | [`ggsql-jupyter/AGENTS.md`](ggsql-jupyter/AGENTS.md) |
 | [`ggsql-wasm/`](ggsql-wasm/) | WebAssembly bindings + browser playground | Cargo workspace member | [`ggsql-wasm/AGENTS.md`](ggsql-wasm/AGENTS.md) |
-| [`ggsql-vscode/`](ggsql-vscode/) | VS Code / Positron extension | Standalone TypeScript / npm | [`ggsql-vscode/AGENTS.md`](ggsql-vscode/AGENTS.md) |
 | [`doc/`](doc/) | Quarto documentation site (ggsql.org) | Quarto project | [`doc/AGENTS.md`](doc/AGENTS.md) |
 
 The Cargo workspace (`/Cargo.toml`) has five members: `tree-sitter-ggsql`, `src`, `ggsql-cli`, `ggsql-jupyter`, `ggsql-wasm`. Default workspace members exclude `ggsql-wasm` (it needs the wasm32 target and is built separately).
@@ -63,9 +62,6 @@ cargo build --package ggsql-cli
 
 # Wasm build (separate, not in default workspace members)
 cd ggsql-wasm && ./build-wasm.sh
-
-# VS Code extension
-cd ggsql-vscode && npm install && npm run package
 
 # Tree-sitter parser (regenerate after editing grammar.js)
 cd tree-sitter-ggsql && npx tree-sitter generate
@@ -134,6 +130,6 @@ Per-folder AGENTS.md files cover component-specific test guidance.
 - *How does `ggsql view` show a plot in a window?* → [`ggsql-cli/AGENTS.md`](ggsql-cli/AGENTS.md), then `PlotViewer` in [`src/writer/hephaestus/window.rs`](src/writer/hephaestus/window.rs).
 - *How does a query become rendered output end-to-end?* → [`src/AGENTS.md`](src/AGENTS.md) (execution pipeline), then `src/execute/`.
 - *How does the Jupyter kernel route messages?* → [`ggsql-jupyter/AGENTS.md`](ggsql-jupyter/AGENTS.md).
-- *How does the VS Code / Positron extension talk to the kernel?* → [`ggsql-vscode/AGENTS.md`](ggsql-vscode/AGENTS.md).
+- *How does the VS Code / Positron extension talk to the kernel?* → the extension lives in its own repo now: [posit-dev/ggsql-vscode](https://github.com/posit-dev/ggsql-vscode).
 - *How is the wasm playground built and embedded into the docs?* → [`ggsql-wasm/AGENTS.md`](ggsql-wasm/AGENTS.md) and [`doc/AGENTS.md`](doc/AGENTS.md).
 - *How do I add new ggsql syntax?* → grammar in [`tree-sitter-ggsql/AGENTS.md`](tree-sitter-ggsql/AGENTS.md), then AST building in `src/parser/builder.rs` (covered in [`src/AGENTS.md`](src/AGENTS.md)), then docs in [`doc/AGENTS.md`](doc/AGENTS.md).
