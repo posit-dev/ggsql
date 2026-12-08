@@ -780,39 +780,7 @@ fn process_annotation_layer(layer: &mut Layer, dialect: &dyn SqlDialect) -> Resu
     // Step 1: Identify which parameters to use for annotation data
     // Only process position aesthetics, required aesthetics, and array parameters
     // (material non-required scalars stay in parameters as geom settings)
-    let required_aesthetics = layer.geom.aesthetics().required();
-    let supported_aesthetics = layer.geom.aesthetics().supported();
-    let param_keys: Vec<String> = layer.parameters.keys().cloned().collect();
-
-    // Collect parameters we'll use, checking criteria and filtering NULLs
-    let mut annotation_params: Vec<(String, ParameterValue)> = Vec::new();
-
-    for param_name in param_keys {
-        // Skip if already in mappings
-        if layer.mappings.contains_key(&param_name) {
-            continue;
-        }
-
-        let Some(value) = layer.parameters.get(&param_name) else {
-            continue;
-        };
-
-        // Filter out NULL aesthetics - they mean "use geom default"
-        if value.is_null() {
-            continue;
-        }
-
-        // Check if this is a position aesthetic OR a required aesthetic OR an array for supported aesthetic
-        let is_position = crate::plot::aesthetic::is_position_aesthetic(&param_name);
-        let is_required = required_aesthetics.contains(&param_name.as_str());
-        let is_array = matches!(value, ParameterValue::Array(_))
-            && supported_aesthetics.contains(&param_name.as_str());
-
-        // Only process position/required/array parameters
-        if is_position || is_required || is_array {
-            annotation_params.push((param_name.clone(), value.clone()));
-        }
-    }
+    let mut annotation_params: Vec<(String, ParameterValue)> = layer.annotation_promotions();
 
     // Step 2: Handle empty annotation_params by adding a dummy column
     // This occurs when geoms have no required aesthetics and user provides only

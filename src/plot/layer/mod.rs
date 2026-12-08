@@ -285,8 +285,13 @@ impl Layer {
         // Check if any unsupported mappings are present
         let mut extra = Vec::new();
 
-        for aesthetic in self.mappings.aesthetics.keys() {
+        for (aesthetic, value) in &self.mappings.aesthetics {
             if is_facet_aesthetic(aesthetic) {
+                continue;
+            }
+            // A null literal is a removal sentinel (opts out of an inherited
+            // global mapping), not a real mapping.
+            if matches!(value, AestheticValue::Literal(ParameterValue::Null)) {
                 continue;
             }
             if !supported.contains(aesthetic) {
@@ -418,6 +423,71 @@ impl Layer {
         }
     }
 
+    /// Parameters that execution promotes to mappings for an annotation
+    /// layer (see `execute::layer::process_annotation_layer`): position or
+    /// required aesthetics, and arrays of supported aesthetics. Nulls and
+    /// already-mapped names are not promoted.
+    pub(crate) fn annotation_promotions(&self) -> Vec<(String, ParameterValue)> {
+        let required = self.geom.aesthetics().required();
+        let supported = self.geom.aesthetics().supported();
+        let mut promoted = Vec::new();
+
+        for (name, value) in &self.parameters {
+            // Skip if already in mappings
+            if self.mappings.contains_key(name) {
+                continue;
+            }
+
+            // Filter out NULL aesthetics - they mean "use geom default"
+            if value.is_null() {
+                continue;
+            }
+
+            // Only process position aesthetics, required aesthetics, and
+            // arrays of supported aesthetics
+            let is_position = crate::plot::aesthetic::is_position_aesthetic(name);
+            let is_required = required.contains(&name.as_str());
+            let is_array =
+                matches!(value, ParameterValue::Array(_)) && supported.contains(&name.as_str());
+
+            if is_position || is_required || is_array {
+                promoted.push((name.clone(), value.clone()));
+            }
+        }
+
+        promoted
+    }
+
+    /// Split aesthetic aliases (see `AESTHETIC_ALIASES`) in this layer's
+    /// mappings and SETTING parameters into their concrete targets, where
+    /// the geom supports them. Removes the alias afterwards.
+    pub fn resolve_aesthetic_aliases(&mut self) {
+        use geom::types::AESTHETIC_ALIASES;
+        for &(alias, targets) in AESTHETIC_ALIASES {
+            if let Some(value) = self.mappings.aesthetics.get(alias).cloned() {
+                for &target in targets {
+                    if self.geom.aesthetics().is_supported(target) {
+                        self.mappings
+                            .aesthetics
+                            .entry(target.to_string())
+                            .or_insert(value.clone());
+                    }
+                }
+                self.mappings.aesthetics.remove(alias);
+            }
+            if let Some(value) = self.parameters.get(alias).cloned() {
+                for &target in targets {
+                    if self.geom.aesthetics().is_supported(target) {
+                        self.parameters
+                            .entry(target.to_string())
+                            .or_insert(value.clone());
+                    }
+                }
+                self.parameters.remove(alias);
+            }
+        }
+    }
+
     /// Validate everything checkable without the query result's schema:
     /// mappings (merged with the plot's global mappings), SETTING
     /// parameters, and the `aggregate` setting. Column existence is
@@ -429,42 +499,54 @@ impl Layer {
     ) -> Vec<String> {
         let mut errors = Vec::new();
 
+        let is_annotation = matches!(self.source, Some(DataSource::Annotation));
+
+        // Work on a copy that mirrors how execution sees the layer:
+        // annotation layers get their position/required/array SETTING
+        // parameters promoted to mappings, other layers get the plot's
+        // global mappings merged in (layer mappings take precedence).
+        let mut layer = self.clone();
+        if is_annotation {
+            for (name, value) in self.annotation_promotions() {
+                layer.parameters.remove(&name);
+                layer.mappings.insert(name, AestheticValue::Literal(value));
+            }
+        } else {
+            for (aesthetic, value) in &global_mappings.aesthetics {
+                layer
+                    .mappings
+                    .aesthetics
+                    .entry(aesthetic.clone())
+                    .or_insert(value.clone());
+            }
+        }
+        // Execution splits aliases into their concrete targets before the
+        // per-layer checks run; mirror that here.
+        layer.resolve_aesthetic_aliases();
+
         // Check required aesthetics. Only whether mappings exist can be
         // checked here, not whether the columns are valid. Skipped for
         // wildcards (either layer or global).
-        let is_annotation = matches!(self.source, Some(DataSource::Annotation));
-        let has_wildcard = self.mappings.wildcard || (!is_annotation && global_mappings.wildcard);
+        let has_wildcard = layer.mappings.wildcard || (!is_annotation && global_mappings.wildcard);
         if !has_wildcard {
-            // Merge global mappings into a temporary copy for validation
-            // (mirrors execution-time merge, layer takes precedence)
-            let mut merged = self.clone();
-            if !is_annotation {
-                for (aesthetic, value) in &global_mappings.aesthetics {
-                    merged
-                        .mappings
-                        .aesthetics
-                        .entry(aesthetic.clone())
-                        .or_insert(value.clone());
-                }
-            }
             // Geoms with a `geometry` aesthetic (e.g. spatial) auto-detect
             // the geometry column from the result schema at execution time
             // (see detect_geometry_column in execute/mod.rs), so don't
             // require an explicit mapping in schema-less validation.
-            if merged.geom.aesthetics().is_required("geometry") {
-                merged
+            if layer.geom.aesthetics().is_required("geometry") {
+                layer
                     .mappings
                     .aesthetics
                     .entry("geometry".to_string())
                     .or_insert(AestheticValue::standard_column("geometry".to_string()));
             }
-            if let Err(e) = merged.validate_mapping(&aesthetic_context.cloned(), false) {
+            if let Err(e) = layer.validate_mapping(&aesthetic_context.cloned(), false) {
                 errors.push(e);
             }
         }
 
         // Validate SETTING parameters
-        if let Err(e) = self.validate_settings() {
+        if let Err(e) = layer.validate_settings() {
             errors.push(e);
         }
 
@@ -473,7 +555,7 @@ impl Layer {
         // catches malformed `aggregate` values and unmapped/duplicate
         // targets. The execute path skips this; `stat_aggregate::apply`
         // parses + reports there.
-        if let Err(e) = self.validate_aggregate_setting(aesthetic_context) {
+        if let Err(e) = layer.validate_aggregate_setting(aesthetic_context) {
             errors.push(e);
         }
 

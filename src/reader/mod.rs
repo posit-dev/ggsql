@@ -1880,12 +1880,10 @@ pub fn resolve_plot_with_reader(
     reader: &dyn Reader,
     resolved: ResolvedQuery,
 ) -> Result<ResolvedPlot> {
-    // No early return on invalid here: plot validation runs before the
-    // execution-time transforms (e.g. the rule geom's setup_layer hook moving
-    // a SETTING intercept into mappings), so it has false positives.
+    resolved.diagnostics.check()?;
     let warnings: Vec<ValidationWarning> = resolved.warnings().to_vec();
 
-    // `None` only accompanies a diagnostics error.
+    // `None` only accompanies a diagnostics error, which check() returned.
     let source_tree = resolved
         .tree
         .ok_or_else(|| GgsqlError::ValidationError("Query could not be parsed".to_string()))?;

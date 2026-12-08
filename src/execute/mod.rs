@@ -413,38 +413,11 @@ fn resolve_aesthetic_aliases(spec: &mut Plot) {
             }
             spec.scales.remove(idx);
         }
+    }
 
-        // 2. Split alias mapping and parameters in each layer
-        for layer in &mut spec.layers {
-            let aesthetics = layer.geom.aesthetics();
-
-            // Split mapping
-            if let Some(value) = layer.mappings.aesthetics.get(alias).cloned() {
-                for &target in targets {
-                    if aesthetics.is_supported(target) {
-                        layer
-                            .mappings
-                            .aesthetics
-                            .entry(target.to_string())
-                            .or_insert(value.clone());
-                    }
-                }
-                layer.mappings.aesthetics.remove(alias);
-            }
-
-            // Split parameter (SETTING)
-            if let Some(value) = layer.parameters.get(alias).cloned() {
-                for &target in targets {
-                    if aesthetics.is_supported(target) {
-                        layer
-                            .parameters
-                            .entry(target.to_string())
-                            .or_insert(value.clone());
-                    }
-                }
-                layer.parameters.remove(alias);
-            }
-        }
+    // 2. Split alias mappings and parameters in each layer
+    for layer in &mut spec.layers {
+        layer.resolve_aesthetic_aliases();
     }
 }
 

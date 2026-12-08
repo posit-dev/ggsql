@@ -253,7 +253,7 @@ pub fn validate_plot(source_tree: &SourceTree, plot: &Plot) -> Diagnostics {
                     .to_string(),
                 None,
             );
-        } else {
+        } else if !unsourced.is_empty() {
             let indices: Vec<usize> = unsourced.into_iter().map(|i| i + 1).collect();
             diagnostics.push_error(
                 format!(
@@ -563,6 +563,88 @@ mod tests {
             "leading FROM should validate: {:?}",
             validated.errors()
         );
+    }
+
+    #[test]
+    fn test_validate_annotation_setting_position_counts_as_mapping() {
+        // PLACE layers get position/required SETTING parameters promoted to
+        // mappings at execution (process_annotation_layer), so a SETTING-only
+        // position is not a missing mapping.
+        let validated = validate(
+            "VISUALISE FROM ggsql:penguins DRAW point MAPPING bill_len AS x, bill_dep AS y \
+             PLACE rule SETTING x => 45",
+        );
+        assert!(validated.valid(), "{:?}", validated.errors());
+    }
+
+    #[test]
+    fn test_validate_annotation_diagonal_rule() {
+        // `y` becomes the undeclared `pos2` setting, which annotation
+        // promotion still accepts (it goes by position, not supported list).
+        let validated = validate(
+            "VISUALISE FROM ggsql:penguins DRAW point MAPPING bill_len AS x, bill_dep AS y \
+             PLACE rule SETTING slope => 0.4, y => -1",
+        );
+        assert!(validated.valid(), "{:?}", validated.errors());
+    }
+
+    #[test]
+    fn test_validate_annotation_missing_position_still_errors() {
+        let validated = validate(
+            "VISUALISE FROM ggsql:penguins DRAW point MAPPING bill_len AS x, bill_dep AS y \
+             PLACE rule SETTING slope => 0.4",
+        );
+        assert!(!validated.valid());
+        assert!(validated
+            .errors()
+            .iter()
+            .any(|e| e.message.contains("requires the aesthetic")));
+    }
+
+    #[test]
+    fn test_validate_draw_setting_position_still_errors() {
+        // DRAW layers get no SETTING→mapping promotion at execution, so a
+        // SETTING-only position stays a missing-mapping error.
+        let validated = validate(
+            "VISUALISE FROM ggsql:penguins DRAW point MAPPING bill_len AS x, bill_dep AS y \
+             DRAW rule SETTING y => 70",
+        );
+        assert!(!validated.valid());
+        assert!(validated
+            .errors()
+            .iter()
+            .any(|e| e.message.contains("requires the aesthetic")));
+    }
+
+    #[test]
+    fn test_validate_aggregate_target_via_alias() {
+        // Execution splits the `color` mapping alias into stroke/fill before
+        // the stat runs (resolve_aesthetic_aliases), so an aggregate target
+        // of `color` resolves; validation mirrors the split.
+        let validated = validate(
+            "VISUALISE date AS x, lo AS ymin, hi AS ymax, temp AS color FROM weather \
+             DRAW range SETTING aggregate => ('color:diff')",
+        );
+        assert!(validated.valid(), "{:?}", validated.errors());
+    }
+
+    #[test]
+    fn test_validate_null_mapping_opt_out() {
+        // `null AS fill` removes an inherited global mapping (execution's
+        // null sentinel), so it is valid even on a geom without fill.
+        let validated = validate(
+            "SELECT 1 AS x, 2 AS y, 'A' AS region \
+             VISUALISE x, y, region AS fill DRAW point DRAW line MAPPING null AS fill",
+        );
+        assert!(validated.valid(), "{:?}", validated.errors());
+    }
+
+    #[test]
+    fn test_validate_all_layers_sourced_needs_no_global_sql() {
+        // Every layer carries its own FROM, so a missing global query is no
+        // mistake.
+        let validated = validate("VISUALISE DRAW point MAPPING id AS x, val AS y FROM sales");
+        assert!(validated.valid(), "{:?}", validated.errors());
     }
 
     #[test]
