@@ -1,0 +1,425 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "ggsql",
+  "scopeName": "source.ggsql",
+  "patterns": [
+    { "include": "#comments" },
+    { "include": "#strings" },
+    { "include": "#numbers" },
+    { "include": "#sql-functions" },
+    { "include": "#draw-clause" },
+    { "include": "#place-clause" },
+    { "include": "#scale-clause" },
+    { "include": "#facet-clause" },
+    { "include": "#project-clause" },
+    { "include": "#title-clause" },
+    { "include": "#sql-keywords" },
+    { "include": "#visualise-clause" },
+    { "include": "#operators" }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.line.double-dash.ggsql",
+          "match": "--.*$"
+        },
+        {
+          "name": "comment.block.ggsql",
+          "begin": "/\\*",
+          "end": "\\*/"
+        }
+      ]
+    },
+    "strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.single.ggsql",
+          "begin": "'",
+          "end": "'",
+          "patterns": [
+            {
+              "name": "constant.character.escape.ggsql",
+              "match": "\\\\."
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.double.ggsql",
+          "begin": "\"",
+          "end": "\"",
+          "patterns": [
+            {
+              "name": "constant.character.escape.ggsql",
+              "match": "\\\\."
+            }
+          ]
+        }
+      ]
+    },
+    "numbers": {
+      "patterns": [
+        {
+          "name": "constant.numeric.ggsql",
+          "match": "\\b-?\\d+(\\.\\d+)?\\b"
+        }
+      ]
+    },
+    "operators": {
+      "patterns": [
+        {
+          "name": "keyword.operator.fatarrow.ggsql",
+          "match": "=>"
+        },
+        {
+          "name": "keyword.operator.comparison.ggsql",
+          "match": "<=|>=|<>|!=|<|>|="
+        },
+        {
+          "name": "keyword.operator.arithmetic.ggsql",
+          "match": "\\+|-|\\*|/|%|\\|\\|"
+        },
+        {
+          "name": "keyword.operator.cast.ggsql",
+          "match": "::"
+        },
+        {
+          "name": "keyword.operator.regex.ggsql",
+          "match": "!~\\*|~\\*|!~|~"
+        },
+        {
+          "name": "punctuation.separator.comma.ggsql",
+          "match": ","
+        },
+        {
+          "name": "punctuation.bracket.square.ggsql",
+          "match": "\\[|\\]"
+        },
+        {
+          "name": "punctuation.bracket.round.ggsql",
+          "match": "\\(|\\)"
+        }
+      ]
+    },
+    "sql-functions": {
+      "patterns": [
+        {
+          "comment": "Aggregate functions",
+          "match": "(?i)\\b(count|sum|avg|min|max|stddev|variance|array_agg|string_agg|group_concat)\\b\\s*\\(",
+          "captures": {
+            "1": { "name": "support.function.aggregate.sql" }
+          }
+        },
+        {
+          "comment": "Window/ranking functions",
+          "match": "(?i)\\b(row_number|rank|dense_rank|ntile|lag|lead|first_value|last_value|nth_value|cume_dist|percent_rank)\\b\\s*\\(",
+          "captures": {
+            "1": { "name": "support.function.window.sql" }
+          }
+        },
+        {
+          "comment": "DateTime functions",
+          "match": "(?i)\\b(date_trunc|date_part|datepart|datename|dateadd|datediff|extract|now|current_date|current_time|current_timestamp|getdate|getutcdate|strftime|strptime|make_date|make_time|make_timestamp)\\b\\s*\\(",
+          "captures": {
+            "1": { "name": "support.function.datetime.sql" }
+          }
+        },
+        {
+          "comment": "String functions",
+          "match": "(?i)\\b(concat|substring|substr|left|right|length|len|char_length|lower|upper|trim|ltrim|rtrim|replace|reverse|repeat|lpad|rpad|split_part|string_split|format|printf|regexp_replace|regexp_extract|regexp_matches)\\b\\s*\\(",
+          "captures": {
+            "1": { "name": "support.function.string.sql" }
+          }
+        },
+        {
+          "comment": "Mathematical functions",
+          "match": "(?i)\\b(abs|ceil|ceiling|floor|round|trunc|truncate|mod|power|sqrt|exp|ln|log|log10|log2|sign|sin|cos|tan|asin|acos|atan|atan2|pi|degrees|radians|random|rand)\\b\\s*\\(",
+          "captures": {
+            "1": { "name": "support.function.math.sql" }
+          }
+        },
+        {
+          "comment": "Conversion/type functions",
+          "match": "(?i)\\b(cast|convert|coalesce|nullif|ifnull|isnull|nvl|try_cast|typeof)\\b\\s*\\(",
+          "captures": {
+            "1": { "name": "support.function.conversion.sql" }
+          }
+        },
+        {
+          "comment": "Conditional functions",
+          "match": "(?i)\\b(if|iff|iif|greatest|least|decode)\\b\\s*\\(",
+          "captures": {
+            "1": { "name": "support.function.conditional.sql" }
+          }
+        },
+        {
+          "comment": "JSON functions",
+          "match": "(?i)\\b(json|json_extract|json_extract_path|json_extract_string|json_value|json_query|json_object|json_array|json_array_length|to_json|from_json)\\b\\s*\\(",
+          "captures": {
+            "1": { "name": "support.function.json.sql" }
+          }
+        },
+        {
+          "comment": "List/array functions",
+          "match": "(?i)\\b(list|list_value|list_aggregate|array_length|unnest|generate_series|range)\\b\\s*\\(",
+          "captures": {
+            "1": { "name": "support.function.array.sql" }
+          }
+        }
+      ]
+    },
+    "sql-keywords": {
+      "patterns": [
+        {
+          "name": "keyword.other.ggsql",
+          "match": "\\b(?i:SELECT|FROM|WHERE|GROUP|ORDER|BY|HAVING|LIMIT|OFFSET|DISTINCT|ALL)\\b"
+        },
+        {
+          "name": "keyword.other.ggsql",
+          "match": "\\b(?i:JOIN|LEFT|RIGHT|INNER|OUTER|CROSS|FULL|NATURAL|LATERAL|ON)\\b"
+        },
+        {
+          "name": "keyword.other.ggsql",
+          "match": "\\b(?i:WITH|RECURSIVE|AS)\\b"
+        },
+        {
+          "name": "keyword.other.ggsql",
+          "match": "\\b(?i:INSERT|UPDATE|DELETE|CREATE|DROP|ALTER|TRUNCATE|INTO|VALUES|SET)\\b"
+        },
+        {
+          "name": "keyword.other.ggsql",
+          "match": "\\b(?i:TABLE|VIEW|INDEX|DATABASE|SCHEMA|TEMP|TEMPORARY)\\b"
+        },
+        {
+          "name": "keyword.other.ggsql",
+          "match": "\\b(?i:CASE|WHEN|THEN|ELSE|END)\\b"
+        },
+        {
+          "name": "keyword.other.ggsql",
+          "match": "\\b(?i:OVER|PARTITION|ROWS|RANGE|UNBOUNDED|PRECEDING|FOLLOWING|CURRENT|ROW|NULLS|FIRST|LAST)\\b"
+        },
+        {
+          "name": "keyword.other.ggsql",
+          "match": "\\b(?i:UNION|INTERSECT|EXCEPT)\\b"
+        },
+        {
+          "name": "keyword.other.ggsql",
+          "match": "\\b(?i:AND|OR|NOT|IN|BETWEEN|LIKE|ILIKE|EXISTS|IS|ANY)\\b"
+        },
+        {
+          "name": "keyword.other.ggsql",
+          "match": "\\b(?i:ASC|DESC)\\b"
+        },
+        {
+          "name": "constant.language.null.ggsql",
+          "match": "\\b(?i:NULL|TRUE|FALSE)\\b"
+        }
+      ]
+    },
+    "visualise-clause": {
+      "begin": "(?i)\\b(VISUALISE|VISUALIZE)\\b",
+      "beginCaptures": {
+        "1": { "name": "keyword.other.ggsql" }
+      },
+      "end": "(?i)(?=\\b(DRAW|PLACE|SCALE|PROJECT|FACET|TITLE|VISUALISE|VISUALIZE|SELECT|WHERE|WITH)\\b)",
+      "patterns": [
+        { "include": "#comments" },
+        { "include": "#strings" },
+        { "include": "#numbers" },
+        { "include": "#aesthetics" },
+        {
+          "name": "keyword.other.ggsql",
+          "match": "\\b(?i:AS|FROM|FILTER)\\b"
+        },
+        {
+          "name": "keyword.operator.fatarrow.ggsql",
+          "match": "=>"
+        },
+        {
+          "name": "punctuation.separator.comma.ggsql",
+          "match": ","
+        },
+        {
+          "name": "punctuation.bracket.round.ggsql",
+          "match": "\\(|\\)"
+        },
+        {
+          "name": "keyword.operator.wildcard.ggsql",
+          "match": "\\*"
+        }
+      ]
+    },
+    "aesthetics": {
+      "patterns": [
+        {
+          "comment": "Position aesthetics (cartesian and polar)",
+          "name": "support.type.aesthetic.ggsql",
+          "match": "\\b(x|y|xmin|xmax|ymin|ymax|xend|yend|theta|radius|thetamin|thetamax|radiusmin|radiusmax|thetaend|radiusend)\\b"
+        },
+        {
+          "comment": "Color and appearance aesthetics",
+          "name": "support.type.aesthetic.ggsql",
+          "match": "\\b(color|colour|fill|stroke|opacity|size|shape|linetype|linewidth|width|height)\\b"
+        },
+        {
+          "comment": "Text aesthetics",
+          "name": "support.type.aesthetic.ggsql",
+          "match": "\\b(label|family|fontface|hjust|vjust)\\b"
+        },
+        {
+          "comment": "Specialty and computed aesthetics",
+          "name": "support.type.aesthetic.ggsql",
+          "match": "\\b(weight|coef|intercept|offset|density|count|intensity|geometry)\\b"
+        },
+        {
+          "comment": "Facet aesthetics",
+          "name": "support.type.aesthetic.ggsql",
+          "match": "\\b(panel|row|column)\\b"
+        }
+      ]
+    },
+    "common-clause-patterns": {
+      "patterns": [
+        { "include": "#comments" },
+        { "include": "#strings" },
+        { "include": "#numbers" },
+        { "include": "#aesthetics" },
+        {
+          "name": "keyword.operator.fatarrow.ggsql",
+          "match": "=>"
+        },
+        {
+          "name": "keyword.other.ggsql",
+          "match": "\\b(?i:MAPPING|REMAPPING|SETTING|FILTER|FROM|ORDER|BY|PARTITION|LABEL)\\b"
+        },
+        {
+          "name": "constant.language.null.ggsql",
+          "match": "\\b(?i:NULL|TRUE|FALSE)\\b"
+        },
+        {
+          "name": "punctuation.separator.comma.ggsql",
+          "match": ","
+        },
+        {
+          "name": "punctuation.bracket.square.ggsql",
+          "match": "\\[|\\]"
+        },
+        {
+          "name": "punctuation.bracket.round.ggsql",
+          "match": "\\(|\\)"
+        }
+      ]
+    },
+    "draw-clause": {
+      "begin": "(?i)\\b(DRAW)\\b",
+      "beginCaptures": {
+        "1": { "name": "keyword.other.ggsql" }
+      },
+      "end": "(?i)(?=\\b(DRAW|PLACE|SCALE|PROJECT|FACET|TITLE|VISUALISE|VISUALIZE|SELECT|WHERE|WITH)\\b)",
+      "patterns": [
+        {
+          "comment": "Geom types from grammar.js",
+          "name": "support.type.geom.ggsql",
+          "match": "\\b(point|line|path|bar|col|area|tile|polygon|ribbon|histogram|density|smooth|boxplot|violin|text|label|segment|arrow|rule|range|spatial)\\b"
+        },
+        { "include": "#common-clause-patterns" }
+      ]
+    },
+    "place-clause": {
+      "begin": "(?i)\\b(PLACE)\\b",
+      "beginCaptures": {
+        "1": { "name": "keyword.other.ggsql" }
+      },
+      "end": "(?i)(?=\\b(DRAW|PLACE|SCALE|PROJECT|FACET|TITLE|VISUALISE|VISUALIZE|SELECT|WHERE|WITH)\\b)",
+      "patterns": [
+        {
+          "name": "support.type.geom.ggsql",
+          "match": "\\b(point|line|path|bar|col|area|tile|polygon|ribbon|histogram|density|smooth|boxplot|violin|text|label|segment|arrow|rule|range|spatial)\\b"
+        },
+        { "include": "#common-clause-patterns" }
+      ]
+    },
+    "scale-clause": {
+      "begin": "(?i)\\b(SCALE)\\b",
+      "beginCaptures": {
+        "1": { "name": "keyword.other.ggsql" }
+      },
+      "end": "(?i)(?=\\b(DRAW|PLACE|SCALE|PROJECT|FACET|TITLE|VISUALISE|VISUALIZE|SELECT|WHERE|WITH)\\b)",
+      "patterns": [
+        {
+          "comment": "Scale type identifiers from grammar.js",
+          "name": "keyword.control.scale-modifier.ggsql",
+          "match": "\\b(?i:CONTINUOUS|DISCRETE|BINNED|ORDINAL|IDENTITY)\\b"
+        },
+        {
+          "name": "keyword.other.ggsql",
+          "match": "\\b(?i:TO|VIA|LABEL)\\b"
+        },
+        {
+          "comment": "Transform/palette names",
+          "name": "constant.language.scale-type.ggsql",
+          "match": "\\b(linear|log|log10|log2|sqrt|reverse|date|datetime|time|viridis|plasma|magma|inferno|cividis|diverging|sequential|identity)\\b"
+        },
+        {
+          "comment": "Scale properties",
+          "name": "support.type.property.ggsql",
+          "match": "\\b(type|limits|breaks|labels|expand|direction|na_value|palette|domain|range)\\b"
+        },
+        { "include": "#common-clause-patterns" }
+      ]
+    },
+    "facet-clause": {
+      "begin": "(?i)\\b(FACET)\\b",
+      "beginCaptures": {
+        "1": { "name": "keyword.other.ggsql" }
+      },
+      "end": "(?i)(?=\\b(DRAW|PLACE|SCALE|PROJECT|FACET|TITLE|VISUALISE|VISUALIZE|SELECT|WHERE|WITH)\\b)",
+      "patterns": [
+        {
+          "name": "support.type.property.ggsql",
+          "match": "\\b(free|ncol|missing)\\b"
+        },
+        {
+          "name": "keyword.operator.wildcard.ggsql",
+          "match": "\\*"
+        },
+        { "include": "#common-clause-patterns" }
+      ]
+    },
+    "project-clause": {
+      "begin": "(?i)\\b(PROJECT)\\b",
+      "beginCaptures": {
+        "1": { "name": "keyword.other.ggsql" }
+      },
+      "end": "(?i)(?=\\b(DRAW|PLACE|SCALE|PROJECT|FACET|TITLE|VISUALISE|VISUALIZE|SELECT|WHERE|WITH)\\b)",
+      "patterns": [
+        {
+          "comment": "Coord types (currently implemented: cartesian, polar)",
+          "name": "support.type.project.ggsql",
+          "match": "\\b(cartesian|polar)\\b"
+        },
+        {
+          "comment": "Project properties",
+          "name": "support.type.property.ggsql",
+          "match": "\\b(xlim|ylim|ratio|angle|clip|start)\\b"
+        },
+        { "include": "#common-clause-patterns" }
+      ]
+    },
+    "title-clause": {
+      "begin": "(?i)\\b(TITLE)\\b",
+      "beginCaptures": {
+        "1": { "name": "keyword.other.ggsql" }
+      },
+      "end": "(?i)(?=\\b(DRAW|PLACE|SCALE|PROJECT|FACET|TITLE|VISUALISE|VISUALIZE|SELECT|WHERE|WITH)\\b)",
+      "patterns": [
+        {
+          "comment": "Label types",
+          "name": "support.type.property.ggsql",
+          "match": "\\b(main|sub|x|y|caption|tag|color|colour|fill|size|shape|linetype)\\b"
+        },
+        { "include": "#common-clause-patterns" }
+      ]
+    }
+  }
+}

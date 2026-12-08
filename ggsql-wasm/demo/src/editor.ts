@@ -93,7 +93,8 @@ export class EditorManager {
     // Register ggsql language
     monaco.languages.register({ id: "ggsql" });
 
-    // Apply language configuration from ggsql-vscode/language-configuration.json
+    // Language configuration matching the extension's
+    // language-configuration.json (posit-dev/ggsql-vscode)
     monaco.languages.setLanguageConfiguration("ggsql", {
       comments: {
         lineComment: "--",
