@@ -4,7 +4,7 @@
 //! any SQL. Use this for IDE integration, syntax checking, and query inspection.
 
 use crate::parser::{self, SourceTree};
-use crate::{GgsqlError, Result, Spec};
+use crate::{GgsqlError, Plot, Result, Spec, Table};
 
 // ============================================================================
 // Core Types
@@ -184,6 +184,122 @@ pub fn resolve_specs(source_tree: &SourceTree) -> Validated<Vec<Spec>> {
     }
 }
 
+/// Validation step 3a: semantic checks for a plot spec.
+///
+/// Takes the source tree for uniformity with the other steps; the plot
+/// checks draw only on the spec itself.
+pub fn validate_plot(_source_tree: &SourceTree, plot: &Plot) -> Validated<()> {
+    let mut errors = Vec::new();
+
+    for (layer_idx, layer) in plot.layers.iter().enumerate() {
+        let context = format!("Layer {}", layer_idx + 1);
+
+        // Check required aesthetics
+        // Note: Without schema data, we can only check if mappings exist,
+        // not if the columns are valid. We skip this check for wildcards
+        // (either layer or global).
+        let is_annotation = matches!(
+            layer.source,
+            Some(crate::plot::types::DataSource::Annotation)
+        );
+        let has_wildcard =
+            layer.mappings.wildcard || (!is_annotation && plot.global_mappings.wildcard);
+        if !has_wildcard {
+            // Merge global mappings into a temporary copy for validation
+            // (mirrors execution-time merge, layer takes precedence)
+            let mut merged = layer.clone();
+            if !is_annotation {
+                for (aesthetic, value) in &plot.global_mappings.aesthetics {
+                    merged
+                        .mappings
+                        .aesthetics
+                        .entry(aesthetic.clone())
+                        .or_insert(value.clone());
+                }
+            }
+            // Geoms with a `geometry` aesthetic (e.g. spatial) auto-detect
+            // the geometry column from the result schema at execution time
+            // (see detect_geometry_column in execute/mod.rs), so don't
+            // require an explicit mapping in schema-less validation.
+            if merged.geom.aesthetics().is_required("geometry") {
+                merged
+                    .mappings
+                    .aesthetics
+                    .entry("geometry".to_string())
+                    .or_insert(crate::plot::AestheticValue::standard_column(
+                        "geometry".to_string(),
+                    ));
+            }
+            if let Err(e) = merged.validate_mapping(&plot.aesthetic_context, false) {
+                errors.push(ValidationError {
+                    message: format!("{}: {}", context, e),
+                    location: None,
+                });
+            }
+        }
+
+        // Validate SETTING parameters
+        if let Err(e) = layer.validate_settings() {
+            errors.push(ValidationError {
+                message: format!("{}: {}", context, e),
+                location: None,
+            });
+        }
+
+        // The aggregate setting is validated in isolation here so the
+        // standalone validate path (which doesn't run the stat) still
+        // catches malformed `aggregate` values and unmapped/duplicate
+        // targets. The execute path skips this; `stat_aggregate::apply`
+        // parses + reports there.
+        if let Err(e) = layer.validate_aggregate_setting(plot.aesthetic_context.as_ref()) {
+            errors.push(ValidationError {
+                message: format!("{}: {}", context, e),
+                location: None,
+            });
+        }
+    }
+
+    Validated {
+        object: None,
+        errors,
+        warnings: Vec::new(),
+    }
+}
+
+/// Validation step 3b: semantic checks for a table spec.
+pub fn validate_table(source_tree: &SourceTree, table: &Table) -> Validated<()> {
+    let mut errors = Vec::new();
+
+    // `extract_sql` synthesizes "SELECT * FROM <source>" for a `TABULATE
+    // FROM`, so the SQL part is only empty when there is neither a `FROM`
+    // nor preceding SQL — the same condition `resolve_table_with_reader`
+    // rejects at execution time, caught here before any SQL runs.
+    let sql_part = source_tree.extract_sql().unwrap_or_default();
+    if sql_part.trim().is_empty() {
+        errors.push(ValidationError {
+            message: "TABULATE has no data source: add a FROM, or a SQL query before it"
+                .to_string(),
+            location: None,
+        });
+    }
+
+    // Validate the table's clauses (settings, spanner ids, boundaries,
+    // operations) — mirrors the per-layer settings validation in
+    // validate_plot.
+    for message in table.validate() {
+        errors.push(ValidationError {
+            message,
+            location: None,
+        });
+    }
+
+    Validated {
+        object: None,
+        errors,
+        warnings: Vec::new(),
+    }
+}
+
 /// Validate query syntax and semantics without executing SQL.
 pub fn validate(query: &str) -> Result<Validated<SourceTree>> {
     let Validated {
@@ -209,9 +325,6 @@ pub fn validate(query: &str) -> Result<Validated<SourceTree>> {
         });
     };
 
-    // Extract the SQL portion (before VISUALISE/TABULATE)
-    let sql_part = source_tree.extract_sql().unwrap_or_default();
-
     // Build the AST; for a SQL-only query this is an empty vec and the
     // semantic checks below find nothing to check.
     let Validated {
@@ -228,12 +341,6 @@ pub fn validate(query: &str) -> Result<Validated<SourceTree>> {
             warnings,
         });
     };
-    // Reader::execute() resolves only specs[0], so validate that same spec —
-    // checking the first of each kind would flag errors in statements
-    // execution ignores.
-    let first_plot = specs.first().and_then(Spec::as_plot);
-    let first_table = specs.first().and_then(Spec::as_table);
-
     // Reader::execute() resolves only the first VISUALISE/TABULATE statement
     // and silently drops the rest — a query with more than one gets no
     // diagnostic otherwise. This warning is the only signal a caller has that
@@ -248,102 +355,24 @@ pub fn validate(query: &str) -> Result<Validated<SourceTree>> {
         });
     }
 
-    // Validate the plot, when the resolved spec is one.
-    if let Some(plot) = first_plot {
-        // Validate each layer
-        for (layer_idx, layer) in plot.layers.iter().enumerate() {
-            let context = format!("Layer {}", layer_idx + 1);
-
-            // Check required aesthetics
-            // Note: Without schema data, we can only check if mappings exist,
-            // not if the columns are valid. We skip this check for wildcards
-            // (either layer or global).
-            let is_annotation = matches!(
-                layer.source,
-                Some(crate::plot::types::DataSource::Annotation)
-            );
-            let has_wildcard =
-                layer.mappings.wildcard || (!is_annotation && plot.global_mappings.wildcard);
-            if !has_wildcard {
-                // Merge global mappings into a temporary copy for validation
-                // (mirrors execution-time merge, layer takes precedence)
-                let mut merged = layer.clone();
-                if !is_annotation {
-                    for (aesthetic, value) in &plot.global_mappings.aesthetics {
-                        merged
-                            .mappings
-                            .aesthetics
-                            .entry(aesthetic.clone())
-                            .or_insert(value.clone());
-                    }
-                }
-                // Geoms with a `geometry` aesthetic (e.g. spatial) auto-detect
-                // the geometry column from the result schema at execution time
-                // (see detect_geometry_column in execute/mod.rs), so don't
-                // require an explicit mapping in schema-less validation.
-                if merged.geom.aesthetics().is_required("geometry") {
-                    merged
-                        .mappings
-                        .aesthetics
-                        .entry("geometry".to_string())
-                        .or_insert(crate::plot::AestheticValue::standard_column(
-                            "geometry".to_string(),
-                        ));
-                }
-                if let Err(e) = merged.validate_mapping(&plot.aesthetic_context, false) {
-                    errors.push(ValidationError {
-                        message: format!("{}: {}", context, e),
-                        location: None,
-                    });
-                }
-            }
-
-            // Validate SETTING parameters
-            if let Err(e) = layer.validate_settings() {
-                errors.push(ValidationError {
-                    message: format!("{}: {}", context, e),
-                    location: None,
-                });
-            }
-
-            // The aggregate setting is validated in isolation here so the
-            // standalone validate path (which doesn't run the stat) still
-            // catches malformed `aggregate` values and unmapped/duplicate
-            // targets. The execute path skips this; `stat_aggregate::apply`
-            // parses + reports there.
-            if let Err(e) = layer.validate_aggregate_setting(plot.aesthetic_context.as_ref()) {
-                errors.push(ValidationError {
-                    message: format!("{}: {}", context, e),
-                    location: None,
-                });
-            }
-        }
-    }
-
-    // Validate the table, when the resolved spec is one.
-    // `sql_part` already reflects `Table.source`: `extract_sql` synthesizes
-    // "SELECT * FROM <source>" for a `TABULATE FROM`, so `sql_part` is only
-    // empty when there is neither a `FROM` nor preceding SQL — the same
-    // condition `resolve_table_with_reader` rejects at execution time,
-    // caught here before any SQL runs.
-    if first_table.is_some() && sql_part.trim().is_empty() {
-        errors.push(ValidationError {
-            message: "TABULATE has no data source: add a FROM, or a SQL query before it"
-                .to_string(),
-            location: None,
-        });
-    }
-
-    // Validate the table's clauses (settings, spanner ids, boundaries,
-    // operations) — mirrors the per-layer settings validation above.
-    if let Some(table) = first_table {
-        for message in table.validate() {
-            errors.push(ValidationError {
-                message,
-                location: None,
-            });
-        }
-    }
+    // Reader::execute() resolves only specs[0], so validate that same spec —
+    // checking the first of each kind would flag errors in statements
+    // execution ignores.
+    let Validated {
+        errors: semantic_errors,
+        warnings: semantic_warnings,
+        ..
+    } = match specs.first() {
+        Some(Spec::Plot(plot)) => validate_plot(&source_tree, plot),
+        Some(Spec::Table(table)) => validate_table(&source_tree, table),
+        None => Validated {
+            object: None,
+            errors: Vec::new(),
+            warnings: Vec::new(),
+        },
+    };
+    errors.extend(semantic_errors);
+    warnings.extend(semantic_warnings);
 
     Ok(Validated {
         object: Some(source_tree),
