@@ -31,11 +31,10 @@ use crate::{DataFrame, GgsqlError, Result, SelectionItem, Spec};
 
 /// Resolve the TABULATE spec of a `validate()`d query into a `ResolvedTable`.
 ///
-/// Takes the *first* `Table` spec found in the query — several TABULATE
-/// statements, or a mix of VISUALISE and TABULATE, aren't disambiguated
-/// further. Setup (INSTALL, LOAD, SET) and side-effect DML (CREATE, INSERT,
-/// UPDATE, DELETE) ahead of a TABULATE run here.
-pub fn resolve_table_with_reader(
+/// Takes the query's first spec, which must be a `Table`. Setup (INSTALL,
+/// LOAD, SET) and side-effect DML (CREATE, INSERT, UPDATE, DELETE) ahead of a
+/// TABULATE run here.
+pub(crate) fn resolve_table_with_reader(
     resolved: ResolvedQuery,
     reader: &dyn Reader,
 ) -> Result<ResolvedTable> {
@@ -46,10 +45,15 @@ pub fn resolve_table_with_reader(
     let source_tree = resolved
         .tree
         .ok_or_else(|| GgsqlError::ValidationError("Query could not be parsed".to_string()))?;
+    // Dispatch is on the first spec, matching `execute_with_reader`.
     let table = resolved
         .specs
-        .and_then(|specs| specs.into_iter().find_map(Spec::into_table))
-        .ok_or_else(|| GgsqlError::ValidationError("No table specification found".to_string()))?;
+        .and_then(|specs| specs.into_iter().next().and_then(Spec::into_table))
+        .ok_or_else(|| {
+            GgsqlError::ValidationError(
+                "Query does not start with a TABULATE statement".to_string(),
+            )
+        })?;
 
     let facet =
         crate::table::resolve_facet_settings(&table.facet).map_err(GgsqlError::ValidationError)?;
@@ -439,6 +443,23 @@ mod integration_tests {
             &reader,
         );
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_resolve_table_visualise_first_is_an_error() {
+        // Dispatch is on the first spec: a VISUALISE-first query is rejected,
+        // not skipped ahead to a later TABULATE.
+        let reader = reader_with_sales();
+        let result = resolve_table_with_reader(
+            validate("VISUALISE FROM sales DRAW point TABULATE * FROM sales"),
+            &reader,
+        );
+        match result {
+            Err(e) => assert!(e
+                .to_string()
+                .contains("Query does not start with a TABULATE statement")),
+            Ok(_) => panic!("expected an error for a VISUALISE-first query"),
+        }
     }
 
     #[test]

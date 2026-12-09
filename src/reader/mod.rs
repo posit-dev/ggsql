@@ -1876,7 +1876,7 @@ pub struct ColumnInfo {
 ///
 /// This is the Plot-side counterpart to `execute::resolve_table_with_reader`
 /// — see that function's doc comment for how the two relate.
-pub fn resolve_plot_with_reader(
+pub(crate) fn resolve_plot_with_reader(
     reader: &dyn Reader,
     resolved: ResolvedQuery,
 ) -> Result<ResolvedPlot> {

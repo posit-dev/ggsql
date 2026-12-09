@@ -145,32 +145,6 @@ The semantic checks also exist as struct methods — `Plot::validate()`, `Layer:
 
 ---
 
-### `resolve_plot_with_reader` / `resolve_table_with_reader`
-
-```rust
-pub fn resolve_plot_with_reader(reader: &dyn Reader, resolved: ResolvedQuery) -> Result<ResolvedPlot>
-pub fn resolve_table_with_reader(resolved: ResolvedQuery, reader: &dyn Reader) -> Result<ResolvedTable>
-```
-
-Execute an already-`validate()`d query against a reader without re-parsing it. These are the halves of `Reader::execute()`, which is `validate()` plus a dispatch on the first spec's kind. `ResolvedPlot` and `ResolvedTable` are the same types `Reader::execute()` returns inside `ResolvedSpec`.
-
-They live in their respective modules: `ggsql::reader::resolve_plot_with_reader` and `ggsql::execute::resolve_table_with_reader`.
-
-**Example:**
-
-```rust
-use ggsql::{execute::resolve_table_with_reader, reader::resolve_plot_with_reader, Spec};
-
-let resolved = ggsql::validate(query);
-let spec = match resolved.specs.as_ref().and_then(|s| s.first()) {
-    Some(Spec::Plot(_)) => resolve_plot_with_reader(&reader, resolved)?,
-    Some(Spec::Table(_)) => resolve_table_with_reader(resolved, &reader)?,
-    None => return Err(/* no VISUALISE or TABULATE */),
-};
-```
-
----
-
 ## Type Reference
 
 ### `ResolvedQuery`
