@@ -33,7 +33,7 @@
 
 use std::collections::HashMap;
 
-use crate::execute::{prepare_data_with_reader, resolve_table_with_reader};
+use crate::execute::{prepare_plot_data, resolve_table_with_reader};
 use crate::plot::{CastTargetType, Plot};
 use crate::table::TableLayout;
 use crate::validate::{validate, ResolvedQuery, ValidationWarning};
@@ -1880,14 +1880,8 @@ pub fn resolve_plot_with_reader(
     reader: &dyn Reader,
     resolved: ResolvedQuery,
 ) -> Result<ResolvedPlot> {
-    resolved.diagnostics.check()?;
     let warnings: Vec<ValidationWarning> = resolved.warnings().to_vec();
-
-    // `None` only accompanies a diagnostics error, which check() returned.
-    let source_tree = resolved
-        .tree
-        .ok_or_else(|| GgsqlError::ValidationError("Query could not be parsed".to_string()))?;
-    let prepared_data = prepare_data_with_reader(&source_tree.source, reader)?;
+    let prepared_data = prepare_plot_data(resolved, reader)?;
 
     let plot =
         prepared_data.specs.into_iter().next().ok_or_else(|| {

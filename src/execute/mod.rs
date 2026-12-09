@@ -34,6 +34,7 @@ use crate::plot::facet::{resolve_properties as resolve_facet_properties, FacetDa
 use crate::plot::layer::is_transposed;
 use crate::plot::projection::resolve_projection_properties;
 use crate::plot::{AestheticValue, Layer, Scale, ScaleTypeKind, Schema};
+use crate::validate::ResolvedQuery;
 use crate::{DataFrame, DataSource, GgsqlError, Plot, Result, Spec};
 use std::collections::{HashMap, HashSet};
 
@@ -1074,51 +1075,40 @@ fn execute_setup_statements(source_tree: &parser::SourceTree, reader: &dyn Reade
     Ok(())
 }
 
-/// Build data map from a query using a Reader
-///
-/// This is the main entry point for preparing visualization data from a ggsql query.
-///
-/// # Arguments
-/// * `query` - The full ggsql query string
-/// * `reader` - A Reader implementation for executing SQL
-pub fn prepare_data_with_reader(query: &str, reader: &dyn Reader) -> Result<PreparedData> {
-    // `execute_query` is the COMPUTE surface for derived/dialect-generated SQL
-    // over internal `__ggsql_*` tables. Base source reads (user setup/DML, the
-    // global query) call `reader.execute_sql(...)` directly.
-    let dialect = reader.dialect();
-    let execute_query = |sql: &str| reader.execute_sql_cached(sql);
+/// Test helper: prepare plot data straight from a query string.
+#[cfg(test)]
+pub(crate) fn prepare_data_with_reader(query: &str, reader: &dyn Reader) -> Result<PreparedData> {
+    prepare_plot_data(crate::validate::validate(query), reader)
+}
 
-    // Parse once and create SourceTree
-    let source_tree = parser::SourceTree::new(query)?;
-    source_tree.validate()?;
+/// Prepare visualization data from an already-resolved query. Called by
+/// `reader::resolve_plot_with_reader`, which holds the `ResolvedQuery` from
+/// `validate()`.
+pub(crate) fn prepare_plot_data(
+    resolved: ResolvedQuery,
+    reader: &dyn Reader,
+) -> Result<PreparedData> {
+    resolved.diagnostics.check()?;
 
-    // This function only prepares Plot data, so a TABULATE-only query is
-    // rejected here, pointing at `Reader::execute()` instead.
-    let root = source_tree.root();
-    if !source_tree.has_node(&root, &["visualise_statement"]) {
-        let message = if source_tree.has_node(&root, &["tabulate_statement"]) {
-            "Query has a TABULATE statement but no VISUALISE; \
-             prepare_data_with_reader() only prepares plot data — \
-             use Reader::execute() instead"
-        } else {
-            "No visualization specifications found"
-        };
-        return Err(GgsqlError::ValidationError(message.to_string()));
-    }
-
-    // Build AST from existing tree. Table specs are silently dropped here too
-    // (belt-and-braces after the check above): only visualizations flow
-    // through this pipeline.
-    let mut specs: Vec<Plot> = parser::build_ast(&source_tree)?
-        .into_iter()
-        .filter_map(Spec::into_plot)
-        .collect();
-
+    // `None` only accompanies a diagnostics error, which check() returned.
+    let source_tree = resolved
+        .tree
+        .ok_or_else(|| GgsqlError::ValidationError("Query could not be parsed".to_string()))?;
+    let specs = resolved
+        .specs
+        .ok_or_else(|| GgsqlError::ValidationError("Query could not be parsed".to_string()))?;
+    let mut specs: Vec<Plot> = specs.into_iter().filter_map(Spec::into_plot).collect();
     if specs.is_empty() {
         return Err(GgsqlError::ValidationError(
             "No visualization specifications found".to_string(),
         ));
     }
+
+    // `execute_query` is the COMPUTE surface for derived/dialect-generated SQL
+    // over internal `__ggsql_*` tables. Base source reads (user setup/DML, the
+    // global query) call `reader.execute_sql(...)` directly.
+    let dialect = reader.dialect();
+    let execute_query = |sql: &str| reader.execute_sql_cached(sql);
 
     execute_setup_statements(&source_tree, reader)?;
 
@@ -1851,18 +1841,15 @@ mod tests {
 
     #[cfg(feature = "duckdb")]
     #[test]
-    fn test_prepare_data_tabulate_only_points_at_reader_execute() {
-        // A TABULATE-only query points at Reader::execute() instead of the
-        // generic "no specifications" message.
+    fn test_prepare_data_tabulate_only_is_an_error() {
+        // A TABULATE-only query has no plot specs to prepare.
         let reader = DuckDBReader::from_connection_string("duckdb://memory").unwrap();
         let query = "TABULATE * FROM sales";
 
         let result = prepare_data_with_reader(query, &reader);
         match result {
             Err(e) => {
-                let message = e.to_string();
-                assert!(message.contains("TABULATE"));
-                assert!(message.contains("Reader::execute()"));
+                assert!(e.to_string().contains("No visualization specifications"));
             }
             Ok(_) => panic!("expected an error for a TABULATE-only query"),
         }
