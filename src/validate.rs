@@ -698,6 +698,57 @@ mod tests {
     }
 
     #[test]
+    fn test_validate_facet_rejects_ncol_and_nrow() {
+        let validated = validate(
+            "SELECT 1 AS x, 2 AS y, 'a' AS g VISUALISE x AS x, y AS y DRAW point \
+             FACET g SETTING ncol => 2, nrow => 3",
+        );
+        assert!(!validated.valid());
+        assert!(validated
+            .errors()
+            .iter()
+            .any(|e| e.message.contains("cannot both be specified")));
+    }
+
+    #[test]
+    fn test_validate_facet_rejects_column_without_row() {
+        let validated = validate(
+            "SELECT 1 AS x, 2 AS y, 'a' AS g VISUALISE x AS x, y AS y \
+             DRAW point MAPPING g AS column",
+        );
+        assert!(!validated.valid());
+        assert!(validated
+            .errors()
+            .iter()
+            .any(|e| e.message.contains("requires both 'row' and 'column'")));
+    }
+
+    #[test]
+    fn test_validate_facet_rejects_row_column_under_wrap_clause() {
+        let validated = validate(
+            "SELECT 1 AS x, 2 AS y, 'a' AS g, 'b' AS h VISUALISE x AS x, y AS y \
+             DRAW point MAPPING g AS row, h AS column FACET g",
+        );
+        assert!(!validated.valid());
+        assert!(validated
+            .errors()
+            .iter()
+            .any(|e| e.message.contains("FACET clause uses Wrap layout")));
+    }
+
+    #[test]
+    fn test_validate_scale_rejects_continuous_on_facet() {
+        let validated = validate(
+            "SELECT 1 AS x, 2 AS y, 'a' AS region VISUALISE x AS x, y AS y \
+             DRAW point FACET region SCALE CONTINUOUS panel",
+        );
+        assert!(!validated.valid());
+        assert!(validated.errors().iter().any(|e| e
+            .message
+            .contains("SCALE panel: facet variables require Discrete or Binned scales")));
+    }
+
+    #[test]
     fn test_validate_facet_accepts_valid_settings() {
         let validated = validate(
             "SELECT 1 AS x, 2 AS y, 'a' AS g VISUALISE x AS x, y AS y DRAW point \

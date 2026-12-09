@@ -492,6 +492,21 @@ impl Layer {
     /// mappings (merged with the plot's global mappings), SETTING
     /// parameters, and the `aggregate` setting. Column existence is
     /// execution's job. Returns one message per problem found.
+    /// A copy of the layer with the plot's global mappings merged in (layer
+    /// mappings take precedence), mirroring how execution sees it. Used by
+    /// validation, which runs before execution's merge.
+    pub(crate) fn with_global_mappings(&self, global_mappings: &Mappings) -> Layer {
+        let mut layer = self.clone();
+        for (aesthetic, value) in &global_mappings.aesthetics {
+            layer
+                .mappings
+                .aesthetics
+                .entry(aesthetic.clone())
+                .or_insert(value.clone());
+        }
+        layer
+    }
+
     pub fn validate(
         &self,
         global_mappings: &Mappings,
@@ -504,22 +519,17 @@ impl Layer {
         // Work on a copy that mirrors how execution sees the layer:
         // annotation layers get their position/required/array SETTING
         // parameters promoted to mappings, other layers get the plot's
-        // global mappings merged in (layer mappings take precedence).
-        let mut layer = self.clone();
-        if is_annotation {
+        // global mappings merged in.
+        let mut layer = if is_annotation {
+            let mut layer = self.clone();
             for (name, value) in self.annotation_promotions() {
                 layer.parameters.remove(&name);
                 layer.mappings.insert(name, AestheticValue::Literal(value));
             }
+            layer
         } else {
-            for (aesthetic, value) in &global_mappings.aesthetics {
-                layer
-                    .mappings
-                    .aesthetics
-                    .entry(aesthetic.clone())
-                    .or_insert(value.clone());
-            }
-        }
+            self.with_global_mappings(global_mappings)
+        };
         // Execution splits aliases into their concrete targets before the
         // per-layer checks run; mirror that here.
         layer.resolve_aesthetic_aliases();

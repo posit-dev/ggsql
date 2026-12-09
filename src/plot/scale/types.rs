@@ -118,6 +118,33 @@ impl Scale {
         }
     }
 
+    /// Whether the scale has an explicit Continuous type.
+    pub fn is_continuous(&self) -> bool {
+        self.scale_type
+            .as_ref()
+            .is_some_and(|t| t.scale_type_kind() == super::scale_type::ScaleTypeKind::Continuous)
+    }
+
+    /// Validate everything checkable without the query result's schema:
+    /// a facet aesthetic must not get an explicit Continuous type. Returns
+    /// one message per problem found, prefixed with the user-facing aesthetic
+    /// name (scale aesthetics are internal by validation time).
+    pub fn validate(&self, aesthetic_context: &crate::plot::AestheticContext) -> Vec<String> {
+        let mut errors = Vec::new();
+
+        // Facets subdivide the panel into discrete groups, so a Continuous
+        // scale on one is meaningless.
+        if self.is_continuous() && super::is_facet_aesthetic(&self.aesthetic) {
+            let display = aesthetic_context.map_internal_to_user(&self.aesthetic);
+            errors.push(format!(
+                "SCALE {display}: facet variables require Discrete or Binned scales, got Continuous. \
+                 Use SCALE BINNED {display} to bin continuous data."
+            ));
+        }
+
+        errors
+    }
+
     /// Whether the scale's domain consists solely of the stat-dummy sentinel.
     ///
     /// Dummy scales are injected when a stat requires a position channel that

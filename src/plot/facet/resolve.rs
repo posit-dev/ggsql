@@ -1,6 +1,8 @@
 //! Facet property resolution
 //!
-//! Validates facet properties and applies data-aware defaults.
+//! Applies data-aware defaults. Validity (allowed settings, value shapes,
+//! ncol/nrow placement, `free` membership) is checked earlier by
+//! `Facet::validate` in the validate step; this module assumes it passed.
 
 use crate::plot::types::Parameters;
 use crate::plot::ParameterValue;
@@ -77,13 +79,13 @@ fn compute_default_ncol(num_levels: usize) -> i64 {
     }
 }
 
-/// Resolve and validate facet properties
+/// Resolve facet properties
 ///
 /// This function:
 /// 1. Skips if already resolved
-/// 2. Validates all properties are allowed for this layout, validates
-///    their values, and fills defaults (`resolve_parameters`)
-/// 3. Validates and normalizes `free` against position aesthetic names (coord-dependent)
+/// 2. Fills defaults (`with_defaults` — validity was checked by
+///    `Facet::validate` in the validate step)
+/// 3. Normalizes `free` against position aesthetic names (coord-dependent)
 /// 4. Resolves ncol/nrow into a concrete ncol (wrap only: converted from
 ///    nrow or computed from `context.num_levels`)
 /// 5. Sets `resolved = true`
@@ -93,59 +95,39 @@ fn compute_default_ncol(num_levels: usize) -> i64 {
 /// * `facet` - The facet to resolve
 /// * `context` - Data context with unique values
 /// * `position_names` - Valid position aesthetic names (e.g., ["x", "y"] or ["angle", "radius"])
-pub fn resolve_properties(
-    facet: &mut Facet,
-    context: &FacetDataContext,
-    position_names: &[&str],
-) -> Result<(), String> {
+pub fn resolve_properties(facet: &mut Facet, context: &FacetDataContext, position_names: &[&str]) {
     // Skip if already resolved
     if facet.resolved {
-        return Ok(());
+        return;
     }
 
-    let defaults = facet.layout.default_properties();
-
-    // ncol/nrow are wrap-only: on grid facets they get a targeted error.
-    for key in ["ncol", "nrow"] {
-        if facet.properties.contains_key(key) && !defaults.iter().any(|p| p.name == key) {
-            return Err(format!(
-                "Setting '{key}' is only allowed for 1 dimensional facets, not 2 dimensional facets"
-            ));
-        }
-    }
     facet.properties =
-        crate::params::resolve_parameters(&facet.properties, defaults, "FACET setting")?;
+        crate::params::with_defaults(&facet.properties, facet.layout.default_properties());
 
-    // Validate and normalize free against coord-dependent position names
-    resolve_free_property(facet, position_names)?;
+    // Normalize free against coord-dependent position names
+    resolve_free_property(facet, position_names);
 
     // Resolve ncol/nrow into a concrete ncol
-    resolve_layout(facet, context)?;
+    resolve_layout(facet, context);
 
     // Mark as resolved
     facet.resolved = true;
-
-    Ok(())
 }
 
-/// Validate and normalize the free property against the coord's position names.
-///
-/// The facet definitions' constraint has already pinned the shape (string /
-/// array of strings / null); this validates what the constraint system can't
-/// express statically — membership in `position_names`, element uniqueness,
-/// and array length bounds (both derived from `position_names`) — and
-/// normalizes the value to a position-indexed boolean vector:
+/// Normalize the free property against the coord's position names to a
+/// position-indexed boolean vector:
 /// - User writes: `free => 'x'` → stored as: `free => [true, false]`
 /// - User writes: `free => ['x', 'y']` → stored as: `free => [true, true]`
 /// - User writes: `free => null` or absent → stored as: `free => [false, false]`
 ///
 /// This allows the writer to use the vector directly without any parsing.
-fn resolve_free_property(facet: &mut Facet, position_names: &[&str]) -> Result<(), String> {
-    let normalized = validate_free_property(&facet.properties, position_names)?;
+fn resolve_free_property(facet: &mut Facet, position_names: &[&str]) {
+    // Validated by `Facet::validate` in the validate step
+    let normalized = validate_free_property(&facet.properties, position_names)
+        .expect("free property validated by Facet::validate");
     facet
         .properties
         .insert("free".to_string(), ParameterValue::Array(normalized));
-    Ok(())
 }
 
 /// Validate `free` against the coord's position names and return its
@@ -204,14 +186,11 @@ pub(crate) fn validate_free_property(
 
 /// Resolve ncol/nrow into a concrete ncol for wrap facets.
 ///
-/// ncol and nrow are mutually exclusive (type and range validation is
-/// handled by the constraint system). A given nrow is converted to the
-/// ncol it implies; with neither, ncol is computed from the panel count.
-/// Grid facets take neither (rejected in step 1).
-fn resolve_layout(facet: &mut Facet, context: &FacetDataContext) -> Result<(), String> {
-    // ncol/nrow are wrap-only; grid facets have already been rejected in step 1.
+/// A given nrow is converted to the ncol it implies; with neither, ncol is
+/// computed from the panel count. Grid facets take neither.
+fn resolve_layout(facet: &mut Facet, context: &FacetDataContext) {
     if !facet.is_wrap() {
-        return Ok(());
+        return;
     }
 
     // Null is the "computed from data" marker, so an explicit null counts as absent.
@@ -219,11 +198,8 @@ fn resolve_layout(facet: &mut Facet, context: &FacetDataContext) -> Result<(), S
     let nrow = facet.properties.get("nrow").and_then(|v| v.as_number());
 
     let ncol: f64 = match (ncol, nrow) {
-        (Some(_), Some(_)) => {
-            return Err(
-                "'ncol' and 'nrow' cannot both be specified. Use one or the other.".to_string(),
-            )
-        }
+        // Rejected by `Facet::validate`
+        (Some(_), Some(_)) => unreachable!("ncol and nrow together rejected by Facet::validate"),
         (Some(ncol), None) => ncol,
         // User provided nrow: compute ncol from it
         (None, Some(nrow)) => (context.num_levels as f64 / nrow).ceil(),
@@ -235,8 +211,6 @@ fn resolve_layout(facet: &mut Facet, context: &FacetDataContext) -> Result<(), S
         .properties
         .insert("ncol".to_string(), ParameterValue::Number(ncol));
     facet.properties.remove("nrow");
-
-    Ok(())
 }
 
 #[cfg(test)]
@@ -303,7 +277,7 @@ mod tests {
         let mut facet = make_wrap_facet();
         let context = make_context(5);
 
-        resolve_properties(&mut facet, &context, CARTESIAN).unwrap();
+        resolve_properties(&mut facet, &context, CARTESIAN);
 
         assert!(facet.resolved);
         // After resolution, free is normalized to boolean array (all false = fixed)
@@ -324,7 +298,7 @@ mod tests {
         facet.properties.insert("ncol".to_string(), 2.0.into());
 
         let context = make_context(10);
-        resolve_properties(&mut facet, &context, CARTESIAN).unwrap();
+        resolve_properties(&mut facet, &context, CARTESIAN);
 
         // free => ['x', 'y'] is normalized to [true, true]
         assert_eq!(get_free_bools(&facet), Some(vec![true, true]));
@@ -337,7 +311,7 @@ mod tests {
         facet.resolved = true;
 
         let context = make_context(5);
-        resolve_properties(&mut facet, &context, CARTESIAN).unwrap();
+        resolve_properties(&mut facet, &context, CARTESIAN);
 
         // Should not have applied defaults since it was already resolved
         assert!(!facet.properties.contains_key("ncol"));
@@ -348,11 +322,7 @@ mod tests {
         let mut facet = make_grid_facet();
         facet.properties = crate::params! { "ncol" => 3.0 };
 
-        let context = make_context(10);
-        let result = resolve_properties(&mut facet, &context, CARTESIAN);
-
-        assert!(result.is_err());
-        let err = result.unwrap_err();
+        let err = facet.validate(CARTESIAN).join("; ");
         assert!(err.contains("ncol"));
         assert!(err.contains("1 dimensional"));
     }
@@ -364,11 +334,7 @@ mod tests {
             .properties
             .insert("free".to_string(), "invalid".into());
 
-        let context = make_context(5);
-        let result = resolve_properties(&mut facet, &context, CARTESIAN);
-
-        assert!(result.is_err());
-        let err = result.unwrap_err();
+        let err = facet.validate(CARTESIAN).join("; ");
         assert!(err.contains("invalid"));
         assert!(err.contains("free"));
     }
@@ -378,11 +344,7 @@ mod tests {
         let mut facet = make_wrap_facet();
         facet.properties = crate::params! { "ncol" => -1.0 };
 
-        let context = make_context(5);
-        let result = resolve_properties(&mut facet, &context, CARTESIAN);
-
-        assert!(result.is_err());
-        let err = result.unwrap_err();
+        let err = facet.validate(CARTESIAN).join("; ");
         assert!(err.contains("ncol"));
         assert!(err.contains(">= 1")); // count constraint: >= 1
     }
@@ -392,11 +354,7 @@ mod tests {
         let mut facet = make_wrap_facet();
         facet.properties = crate::params! { "ncol" => 2.5 };
 
-        let context = make_context(5);
-        let result = resolve_properties(&mut facet, &context, CARTESIAN);
-
-        assert!(result.is_err());
-        let err = result.unwrap_err();
+        let err = facet.validate(CARTESIAN).join("; ");
         assert!(err.contains("ncol"));
         assert!(err.contains("whole number")); // count constraint checks for whole numbers
     }
@@ -406,7 +364,7 @@ mod tests {
         let mut facet = make_grid_facet();
         let context = make_context(10);
 
-        resolve_properties(&mut facet, &context, CARTESIAN).unwrap();
+        resolve_properties(&mut facet, &context, CARTESIAN);
 
         // Grid facets should not get ncol default
         assert!(!facet.properties.contains_key("ncol"));
@@ -461,8 +419,7 @@ mod tests {
             .insert("missing".to_string(), "repeat".into());
 
         let context = make_context(5);
-        let result = resolve_properties(&mut facet, &context, CARTESIAN);
-        assert!(result.is_ok());
+        resolve_properties(&mut facet, &context, CARTESIAN);
     }
 
     #[test]
@@ -473,8 +430,7 @@ mod tests {
             .insert("missing".to_string(), "null".into());
 
         let context = make_context(5);
-        let result = resolve_properties(&mut facet, &context, CARTESIAN);
-        assert!(result.is_ok());
+        resolve_properties(&mut facet, &context, CARTESIAN);
     }
 
     #[test]
@@ -484,11 +440,7 @@ mod tests {
             .properties
             .insert("missing".to_string(), "invalid".into());
 
-        let context = make_context(5);
-        let result = resolve_properties(&mut facet, &context, CARTESIAN);
-
-        assert!(result.is_err());
-        let err = result.unwrap_err();
+        let err = facet.validate(CARTESIAN).join("; ");
         assert!(err.contains("invalid"));
         assert!(err.contains("missing"));
     }
@@ -498,11 +450,7 @@ mod tests {
         let mut facet = make_wrap_facet();
         facet.properties = crate::params! { "missing" => 1.0 };
 
-        let context = make_context(5);
-        let result = resolve_properties(&mut facet, &context, CARTESIAN);
-
-        assert!(result.is_err());
-        let err = result.unwrap_err();
+        let err = facet.validate(CARTESIAN).join("; ");
         assert!(err.contains("missing"));
         assert!(err.contains("String")); // type error uses capitalized type names
     }
@@ -515,8 +463,7 @@ mod tests {
             .insert("missing".to_string(), "repeat".into());
 
         let context = make_context(5);
-        let result = resolve_properties(&mut facet, &context, CARTESIAN);
-        assert!(result.is_ok());
+        resolve_properties(&mut facet, &context, CARTESIAN);
     }
 
     // ========================================
@@ -529,8 +476,7 @@ mod tests {
         facet.properties = crate::params! { "free" => "x" };
 
         let context = make_context(5);
-        let result = resolve_properties(&mut facet, &context, CARTESIAN);
-        assert!(result.is_ok());
+        resolve_properties(&mut facet, &context, CARTESIAN);
         // x is first position -> [true, false]
         assert_eq!(get_free_bools(&facet), Some(vec![true, false]));
     }
@@ -541,8 +487,7 @@ mod tests {
         facet.properties = crate::params! { "free" => "y" };
 
         let context = make_context(5);
-        let result = resolve_properties(&mut facet, &context, CARTESIAN);
-        assert!(result.is_ok());
+        resolve_properties(&mut facet, &context, CARTESIAN);
         // y is second position -> [false, true]
         assert_eq!(get_free_bools(&facet), Some(vec![false, true]));
     }
@@ -559,8 +504,7 @@ mod tests {
         );
 
         let context = make_context(5);
-        let result = resolve_properties(&mut facet, &context, CARTESIAN);
-        assert!(result.is_ok());
+        resolve_properties(&mut facet, &context, CARTESIAN);
         // Both -> [true, true]
         assert_eq!(get_free_bools(&facet), Some(vec![true, true]));
     }
@@ -577,8 +521,7 @@ mod tests {
         );
 
         let context = make_context(5);
-        let result = resolve_properties(&mut facet, &context, CARTESIAN);
-        assert!(result.is_ok());
+        resolve_properties(&mut facet, &context, CARTESIAN);
         // Order doesn't matter, both are set -> [true, true]
         assert_eq!(get_free_bools(&facet), Some(vec![true, true]));
     }
@@ -591,8 +534,7 @@ mod tests {
             .insert("free".to_string(), ParameterValue::Null);
 
         let context = make_context(5);
-        let result = resolve_properties(&mut facet, &context, CARTESIAN);
-        assert!(result.is_ok());
+        resolve_properties(&mut facet, &context, CARTESIAN);
         // Explicit null -> [false, false]
         assert_eq!(get_free_bools(&facet), Some(vec![false, false]));
     }
@@ -607,8 +549,7 @@ mod tests {
         );
 
         let context = make_context(5);
-        let result = resolve_properties(&mut facet, &context, CARTESIAN);
-        assert!(result.is_ok());
+        resolve_properties(&mut facet, &context, CARTESIAN);
         // Single element -> [true, false]
         assert_eq!(get_free_bools(&facet), Some(vec![true, false]));
     }
@@ -624,11 +565,7 @@ mod tests {
             ]),
         );
 
-        let context = make_context(5);
-        let result = resolve_properties(&mut facet, &context, CARTESIAN);
-
-        assert!(result.is_err());
-        let err = result.unwrap_err();
+        let err = facet.validate(CARTESIAN).join("; ");
         assert!(err.contains("free"));
         assert!(err.contains("'z'"));
     }
@@ -638,11 +575,7 @@ mod tests {
         let mut facet = make_wrap_facet();
         facet.properties = crate::params! { "free" => 1.0 };
 
-        let context = make_context(5);
-        let result = resolve_properties(&mut facet, &context, CARTESIAN);
-
-        assert!(result.is_err());
-        let err = result.unwrap_err();
+        let err = facet.validate(CARTESIAN).join("; ");
         assert!(err.contains("free"));
     }
 
@@ -657,11 +590,7 @@ mod tests {
             ]),
         );
 
-        let context = make_context(5);
-        let result = resolve_properties(&mut facet, &context, CARTESIAN);
-
-        assert!(result.is_err());
-        let err = result.unwrap_err();
+        let err = facet.validate(CARTESIAN).join("; ");
         assert!(err.contains("duplicate"));
     }
 
@@ -675,8 +604,7 @@ mod tests {
         facet.properties = crate::params! { "free" => "angle" };
 
         let context = make_context(5);
-        let result = resolve_properties(&mut facet, &context, POLAR);
-        assert!(result.is_ok());
+        resolve_properties(&mut facet, &context, POLAR);
         // angle is first position -> [true, false]
         assert_eq!(get_free_bools(&facet), Some(vec![true, false]));
     }
@@ -687,8 +615,7 @@ mod tests {
         facet.properties = crate::params! { "free" => "radius" };
 
         let context = make_context(5);
-        let result = resolve_properties(&mut facet, &context, POLAR);
-        assert!(result.is_ok());
+        resolve_properties(&mut facet, &context, POLAR);
         // radius is second position -> [false, true]
         assert_eq!(get_free_bools(&facet), Some(vec![false, true]));
     }
@@ -705,8 +632,7 @@ mod tests {
         );
 
         let context = make_context(5);
-        let result = resolve_properties(&mut facet, &context, POLAR);
-        assert!(result.is_ok());
+        resolve_properties(&mut facet, &context, POLAR);
         // Both -> [true, true]
         assert_eq!(get_free_bools(&facet), Some(vec![true, true]));
     }
@@ -717,11 +643,7 @@ mod tests {
         let mut facet = make_wrap_facet();
         facet.properties = crate::params! { "free" => "x" };
 
-        let context = make_context(5);
-        let result = resolve_properties(&mut facet, &context, POLAR);
-
-        assert!(result.is_err());
-        let err = result.unwrap_err();
+        let err = facet.validate(POLAR).join("; ");
         assert!(err.contains("'x'"));
         assert!(err.contains("angle") || err.contains("radius"));
     }
@@ -732,11 +654,7 @@ mod tests {
         let mut facet = make_wrap_facet();
         facet.properties = crate::params! { "free" => "angle" };
 
-        let context = make_context(5);
-        let result = resolve_properties(&mut facet, &context, CARTESIAN);
-
-        assert!(result.is_err());
-        let err = result.unwrap_err();
+        let err = facet.validate(CARTESIAN).join("; ");
         assert!(err.contains("'angle'"));
         assert!(err.contains("'x'") || err.contains("'y'"));
     }
@@ -752,7 +670,7 @@ mod tests {
         facet.properties = crate::params! { "nrow" => 2.0 };
 
         let context = make_context(10);
-        resolve_properties(&mut facet, &context, CARTESIAN).unwrap();
+        resolve_properties(&mut facet, &context, CARTESIAN);
 
         // nrow should be removed and ncol computed
         assert!(!facet.properties.contains_key("nrow"));
@@ -769,7 +687,7 @@ mod tests {
             .insert("nrow".to_string(), ParameterValue::Null);
 
         let context = make_context(5);
-        resolve_properties(&mut facet, &context, CARTESIAN).unwrap();
+        resolve_properties(&mut facet, &context, CARTESIAN);
 
         assert!(!facet.properties.contains_key("nrow"));
         assert_eq!(facet.properties.get("ncol"), Some(&3.0.into()));
@@ -786,7 +704,7 @@ mod tests {
         facet.properties = crate::params! { "nrow" => 2.0 };
 
         let context = make_context(10);
-        resolve_properties(&mut facet, &context, CARTESIAN).unwrap();
+        resolve_properties(&mut facet, &context, CARTESIAN);
 
         assert!(!facet.properties.contains_key("nrow"));
         assert_eq!(facet.properties.get("ncol"), Some(&5.0.into()));
@@ -799,7 +717,7 @@ mod tests {
         facet.properties = crate::params! { "nrow" => 3.0 };
 
         let context = make_context(10);
-        resolve_properties(&mut facet, &context, CARTESIAN).unwrap();
+        resolve_properties(&mut facet, &context, CARTESIAN);
 
         assert!(!facet.properties.contains_key("nrow"));
         assert_eq!(facet.properties.get("ncol"), Some(&4.0.into()));
@@ -812,7 +730,7 @@ mod tests {
         facet.properties = crate::params! { "nrow" => 10.0 };
 
         let context = make_context(3);
-        resolve_properties(&mut facet, &context, CARTESIAN).unwrap();
+        resolve_properties(&mut facet, &context, CARTESIAN);
 
         assert!(!facet.properties.contains_key("nrow"));
         assert_eq!(facet.properties.get("ncol"), Some(&1.0.into()));
@@ -825,7 +743,7 @@ mod tests {
         facet.properties = crate::params! { "nrow" => 5.0 };
 
         let context = make_context(5);
-        resolve_properties(&mut facet, &context, CARTESIAN).unwrap();
+        resolve_properties(&mut facet, &context, CARTESIAN);
 
         assert!(!facet.properties.contains_key("nrow"));
         assert_eq!(facet.properties.get("ncol"), Some(&1.0.into()));
@@ -836,11 +754,7 @@ mod tests {
         let mut facet = make_wrap_facet();
         facet.properties = crate::params! { "ncol" => 3.0, "nrow" => 2.0 };
 
-        let context = make_context(10);
-        let result = resolve_properties(&mut facet, &context, CARTESIAN);
-
-        assert!(result.is_err());
-        let err = result.unwrap_err();
+        let err = facet.validate(CARTESIAN).join("; ");
         assert!(err.contains("ncol"));
         assert!(err.contains("nrow"));
         assert!(err.contains("cannot both be specified"));
@@ -851,11 +765,7 @@ mod tests {
         let mut facet = make_wrap_facet();
         facet.properties = crate::params! { "nrow" => -1.0 };
 
-        let context = make_context(5);
-        let result = resolve_properties(&mut facet, &context, CARTESIAN);
-
-        assert!(result.is_err());
-        let err = result.unwrap_err();
+        let err = facet.validate(CARTESIAN).join("; ");
         assert!(err.contains("nrow"));
         assert!(err.contains(">= 1")); // count constraint: >= 1
     }
@@ -865,11 +775,7 @@ mod tests {
         let mut facet = make_wrap_facet();
         facet.properties = crate::params! { "nrow" => 2.5 };
 
-        let context = make_context(5);
-        let result = resolve_properties(&mut facet, &context, CARTESIAN);
-
-        assert!(result.is_err());
-        let err = result.unwrap_err();
+        let err = facet.validate(CARTESIAN).join("; ");
         assert!(err.contains("nrow"));
         assert!(err.contains("whole number")); // count constraint checks for whole numbers
     }
@@ -879,11 +785,7 @@ mod tests {
         let mut facet = make_grid_facet();
         facet.properties = crate::params! { "nrow" => 2.0 };
 
-        let context = make_context(10);
-        let result = resolve_properties(&mut facet, &context, CARTESIAN);
-
-        assert!(result.is_err());
-        let err = result.unwrap_err();
+        let err = facet.validate(CARTESIAN).join("; ");
         assert!(err.contains("nrow"));
         assert!(err.contains("1 dimensional"));
     }
@@ -893,11 +795,7 @@ mod tests {
         let mut facet = make_wrap_facet();
         facet.properties = crate::params! { "nrow" => "2" };
 
-        let context = make_context(5);
-        let result = resolve_properties(&mut facet, &context, CARTESIAN);
-
-        assert!(result.is_err());
-        let err = result.unwrap_err();
+        let err = facet.validate(CARTESIAN).join("; ");
         assert!(err.contains("nrow"));
         assert!(err.contains("Number")); // type error uses capitalized type names
     }
@@ -909,7 +807,7 @@ mod tests {
         facet.properties = crate::params! { "ncol" => 2.0 };
 
         let context = make_context(10);
-        resolve_properties(&mut facet, &context, CARTESIAN).unwrap();
+        resolve_properties(&mut facet, &context, CARTESIAN);
 
         // User's ncol should be preserved, not overwritten
         assert_eq!(facet.properties.get("ncol"), Some(&2.0.into()));

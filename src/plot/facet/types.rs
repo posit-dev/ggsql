@@ -3,8 +3,60 @@
 //! This module defines faceting configuration for small multiples.
 
 use crate::plot::types::{DefaultParamValue, ParamConstraint, ParamDefinition, Parameters};
-use crate::plot::ParameterValue;
+use crate::plot::{AestheticValue, Layer, Mappings, ParameterValue};
 use serde::{Deserialize, Serialize};
+
+/// Check facet layout compatibility between the layer mappings and the FACET
+/// clause, mirroring `resolve_facet` on the execute path: `column` (facet2)
+/// without `row` (facet1), or row/column mappings under a wrap FACET clause.
+/// Null literals count as absent; wildcard layers expand to position/material
+/// aesthetics, never facet ones. Runs when no FACET clause exists too, since
+/// the first rule fires exactly then.
+pub(crate) fn validate_layout(
+    layers: &[Layer],
+    global_mappings: &Mappings,
+    facet: Option<&Facet>,
+) -> Vec<String> {
+    // Aesthetic names are internal by now: panel → facet1, row → facet1,
+    // column → facet2. facet1 + facet2 together mean a grid (row AND column).
+    let non_null = |v: &AestheticValue| !matches!(v, AestheticValue::Literal(ParameterValue::Null));
+    let mut has_facet1 = false;
+    let mut has_facet2 = false;
+    for layer in layers.iter().filter(|l| !l.mappings.wildcard) {
+        let merged = layer.with_global_mappings(global_mappings);
+        has_facet1 = has_facet1
+            || merged
+                .mappings
+                .aesthetics
+                .get("facet1")
+                .is_some_and(non_null);
+        has_facet2 = has_facet2
+            || merged
+                .mappings
+                .aesthetics
+                .get("facet2")
+                .is_some_and(non_null);
+    }
+
+    let mut errors = Vec::new();
+    if has_facet2 && !has_facet1 {
+        errors.push(
+            "Grid facet layout requires both 'row' and 'column' aesthetics. Missing: 'row'"
+                .to_string(),
+        );
+    }
+    if let Some(facet) = facet {
+        if facet.is_wrap() && has_facet2 {
+            errors.push(
+                "FACET clause uses Wrap layout, but layer mappings use 'row'/'column' (Grid layout). \
+                 Remove FACET clause to infer Grid layout, or use 'panel' aesthetic instead."
+                    .to_string(),
+            );
+        }
+        // A grid FACET clause with only facet1 is fine: the row mapping is used.
+    }
+    errors
+}
 
 /// Faceting specification (from FACET clause)
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -90,6 +142,17 @@ impl Facet {
 
         if let Err(e) = super::resolve::validate_free_property(&self.properties, position_names) {
             errors.push(e);
+        }
+
+        // ncol and nrow are mutually exclusive; an explicit null counts as absent.
+        if self.is_wrap() {
+            let ncol = self.properties.get("ncol").and_then(|v| v.as_number());
+            let nrow = self.properties.get("nrow").and_then(|v| v.as_number());
+            if ncol.is_some() && nrow.is_some() {
+                errors.push(
+                    "'ncol' and 'nrow' cannot both be specified. Use one or the other.".to_string(),
+                );
+            }
         }
 
         errors

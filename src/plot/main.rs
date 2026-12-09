@@ -153,17 +153,20 @@ impl Plot {
     /// or clause name.
     ///
     /// Coords need no validation here: their properties are resolved at parse
-    /// time, so `resolve_specs` has already rejected bad ones. Scales can't
-    /// be validated here: their property definitions depend on the scale
-    /// type, which is inferred from the data when not given explicitly.
+    /// time, so `resolve_specs` has already rejected bad ones. Scales are
+    /// validated only where the check needs no data: full property validation
+    /// depends on the scale type, which is inferred from the data when not
+    /// given explicitly.
     pub fn validate(&self) -> Vec<String> {
+        let aesthetic_ctx = self.get_aesthetic_context();
+
         let mut errors: Vec<String> = self
             .layers
             .iter()
             .enumerate()
             .flat_map(|(idx, layer)| {
                 layer
-                    .validate(&self.global_mappings, self.aesthetic_context.as_ref())
+                    .validate(&self.global_mappings, Some(&aesthetic_ctx))
                     .into_iter()
                     .map(move |e| format!("Layer {}: {}", idx + 1, e))
             })
@@ -183,6 +186,18 @@ impl Plot {
                     .into_iter()
                     .map(|e| format!("FACET: {e}")),
             );
+        }
+
+        // Facet layout compatibility between the layer mappings and the FACET
+        // clause (column without row, row/column under a wrap clause)
+        errors.extend(crate::plot::facet::validate_layout(
+            &self.layers,
+            &self.global_mappings,
+            self.facet.as_ref(),
+        ));
+
+        for scale in &self.scales {
+            errors.extend(scale.validate(&aesthetic_ctx));
         }
 
         errors

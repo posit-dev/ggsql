@@ -191,8 +191,8 @@ fn detect_from_scales(
     }
 
     // Both scales present
-    let pos1_continuous = pos1_scale.is_some_and(is_continuous_scale);
-    let pos2_continuous = pos2_scale.is_some_and(is_continuous_scale);
+    let pos1_continuous = pos1_scale.is_some_and(Scale::is_continuous);
+    let pos2_continuous = pos2_scale.is_some_and(Scale::is_continuous);
 
     // Rule 2: Both continuous - range mapping axis is secondary
     // Range mappings include min/max pairs and primary/end pairs
@@ -223,14 +223,6 @@ fn detect_from_scales(
 
     // Default
     ALIGNED
-}
-
-/// Check if a scale is continuous (numeric/temporal).
-fn is_continuous_scale(scale: &Scale) -> bool {
-    scale
-        .scale_type
-        .as_ref()
-        .is_some_and(|st| st.scale_type_kind() == ScaleTypeKind::Continuous)
 }
 
 /// Check if a scale is discrete for orientation purposes.

@@ -698,13 +698,15 @@ fn handle_missing_facet_columns(
 /// 5. If no FACET clause: infer layout from layer mappings
 ///
 /// Returns:
-/// - `Ok(Some(Facet))` - Resolved facet configuration
-/// - `Ok(None)` - No faceting needed
-/// - `Err(...)` - Validation error
+/// - `Some(Facet)` - Resolved facet configuration
+/// - `None` - No faceting needed
+///
+/// Layout/mapping compatibility (column without row, row/column under a wrap
+/// FACET clause) is checked by `Plot::validate` in the validate step.
 fn resolve_facet(
     layers: &[crate::plot::Layer],
     existing_facet: Option<crate::plot::Facet>,
-) -> Result<Option<crate::plot::Facet>> {
+) -> Option<crate::plot::Facet> {
     use crate::plot::facet::FacetLayout;
     use crate::plot::scale::is_facet_aesthetic;
 
@@ -727,15 +729,6 @@ fn resolve_facet(
         }
     }
 
-    // Validate: Grid requires both facet1 and facet2 (row and column)
-    // Having only facet2 is an error (column without row)
-    if has_facet2 && !has_facet1 {
-        return Err(GgsqlError::ValidationError(
-            "Grid facet layout requires both 'row' and 'column' aesthetics. Missing: 'row'"
-                .to_string(),
-        ));
-    }
-
     // Determine inferred layout from layer mappings
     // facet1 only → wrap layout (originally 'panel')
     // facet1 AND facet2 → grid layout (originally 'row' AND 'column')
@@ -754,38 +747,16 @@ fn resolve_facet(
 
     // If no layer mappings and no FACET clause, no faceting
     if inferred_layout.is_none() && existing_facet.is_none() {
-        return Ok(None);
+        return None;
     }
 
-    // If FACET clause exists, validate compatibility with layer mappings
+    // If FACET clause exists, it wins (layer mappings will override columns)
     if let Some(ref facet) = existing_facet {
-        let is_wrap = facet.is_wrap();
-
-        // Wrap layout (FACET var) but layer has both facet1 AND facet2 (row/column)
-        // This indicates the layer was declared with Grid aesthetics
-        if is_wrap && has_facet2 {
-            return Err(GgsqlError::ValidationError(
-                "FACET clause uses Wrap layout, but layer mappings use 'row'/'column' (Grid layout). \
-                 Remove FACET clause to infer Grid layout, or use 'panel' aesthetic instead.".to_string()
-            ));
-        }
-
-        // Grid layout (FACET row BY col) but layer has only facet1 without facet2
-        // This indicates the layer was declared with Wrap aesthetic (panel only)
-        // Note: Grid layout declared by user means they expect both row and column
-        // If layer only has facet1, it's compatible (will use only row mapping)
-        // This is actually okay - we don't need to error here
-
-        // FACET clause exists and is compatible - use it (layer mappings will override columns)
-        return Ok(Some(facet.clone()));
+        return Some(facet.clone());
     }
 
     // No FACET clause - infer from layer mappings
-    if let Some(layout) = inferred_layout {
-        return Ok(Some(crate::plot::Facet::new(layout)));
-    }
-
-    Ok(None)
+    inferred_layout.map(crate::plot::Facet::new)
 }
 
 // =============================================================================
@@ -1252,7 +1223,7 @@ pub(crate) fn prepare_plot_data(
 
     // Resolve facet: infer from layer mappings or validate against FACET clause
     // This must happen AFTER merge_global_mappings_into_layers so layer mappings include global aesthetics
-    specs[0].facet = resolve_facet(&specs[0].layers, specs[0].facet.clone())?;
+    specs[0].facet = resolve_facet(&specs[0].layers, specs[0].facet.clone());
 
     // Inject facet variable mappings into layers (only for missing aesthetics)
     // This allows facet aesthetics (facet1, facet2) to flow through the same
@@ -1571,8 +1542,7 @@ pub(crate) fn prepare_plot_data(
                 .map(|aes| naming::aesthetic_column(aes))
                 .collect();
             let context = FacetDataContext::from_dataframe(facet_df, &aesthetic_cols);
-            resolve_facet_properties(facet, &context, &position_refs)
-                .map_err(|e| GgsqlError::ValidationError(format!("Facet: {}", e)))?;
+            resolve_facet_properties(facet, &context, &position_refs);
         }
     }
 
@@ -2417,10 +2387,8 @@ mod tests {
             // Use internal name "facet1" since resolve_facet is called after transformation
             let layers = vec![make_layer_with_mapping("facet1", "region")];
 
-            let result = resolve_facet(&layers, None).unwrap();
+            let facet = resolve_facet(&layers, None).unwrap();
 
-            assert!(result.is_some());
-            let facet = result.unwrap();
             assert!(facet.is_wrap());
             // Variables should be empty (each layer has its own mapping)
             assert!(facet.get_variables().is_empty());
@@ -2440,26 +2408,11 @@ mod tests {
             );
             let layers = vec![layer];
 
-            let result = resolve_facet(&layers, None).unwrap();
+            let facet = resolve_facet(&layers, None).unwrap();
 
-            assert!(result.is_some());
-            let facet = result.unwrap();
             assert!(facet.is_grid());
             // Variables should be empty
             assert!(facet.get_variables().is_empty());
-        }
-
-        #[test]
-        fn test_resolve_facet_error_incomplete_grid() {
-            // Only facet2 without facet1 is an error (column without row)
-            let layers = vec![make_layer_with_mapping("facet2", "region")];
-
-            let result = resolve_facet(&layers, None);
-
-            assert!(result.is_err());
-            let err = result.unwrap_err().to_string();
-            assert!(err.contains("requires both"));
-            assert!(err.contains("row"));
         }
 
         #[test]
@@ -2470,48 +2423,17 @@ mod tests {
                 variables: vec!["region".to_string()],
             });
 
-            let result = resolve_facet(&layers, Some(existing_facet.clone())).unwrap();
+            let facet = resolve_facet(&layers, Some(existing_facet.clone())).unwrap();
 
-            assert!(result.is_some());
-            let facet = result.unwrap();
             assert!(facet.is_wrap());
             assert_eq!(facet.get_variables(), vec!["region".to_string()]);
-        }
-
-        #[test]
-        fn test_resolve_facet_error_wrap_clause_with_grid_mapping() {
-            // When layer has both facet1 AND facet2 (grid), but FACET clause is Wrap
-            // This should error because the user declared grid aesthetics but FACET says wrap
-            let mut layer = Layer::new(Geom::point());
-            layer.mappings.aesthetics.insert(
-                "facet1".to_string(),
-                AestheticValue::standard_column("category"),
-            );
-            layer.mappings.aesthetics.insert(
-                "facet2".to_string(),
-                AestheticValue::standard_column("year"),
-            );
-            let layers = vec![layer];
-
-            let existing_facet = Facet::new(FacetLayout::Wrap {
-                variables: vec!["region".to_string()],
-            });
-
-            let result = resolve_facet(&layers, Some(existing_facet));
-
-            assert!(result.is_err());
-            let err = result.unwrap_err().to_string();
-            assert!(err.contains("Wrap layout"));
-            assert!(err.contains("row")); // mentions the user-facing name in error
         }
 
         #[test]
         fn test_resolve_facet_no_mappings_no_clause() {
             let layers = vec![Layer::new(Geom::point())];
 
-            let result = resolve_facet(&layers, None).unwrap();
-
-            assert!(result.is_none());
+            assert!(resolve_facet(&layers, None).is_none());
         }
 
         #[test]
@@ -2523,10 +2445,9 @@ mod tests {
                 variables: vec!["region".to_string()],
             });
 
-            // Should succeed - layer mapping takes precedence over FACET clause columns
-            let result = resolve_facet(&layers, Some(existing_facet)).unwrap();
-            assert!(result.is_some());
-            assert!(result.unwrap().is_wrap());
+            // Layer mapping takes precedence over FACET clause columns
+            let facet = resolve_facet(&layers, Some(existing_facet)).unwrap();
+            assert!(facet.is_wrap());
         }
     }
 
