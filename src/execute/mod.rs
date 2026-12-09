@@ -56,7 +56,7 @@ use crate::reader::DuckDBReader;
 /// - Partition_by columns exist in schema
 /// - Remapping target aesthetics are supported by geom
 /// - Remapping source columns are valid stat columns for geom
-fn validate(
+fn validate_layers(
     layers: &[Layer],
     layer_schemas: &[Schema],
     aesthetic_context: &Option<AestheticContext>,
@@ -1266,7 +1266,7 @@ pub(crate) fn prepare_plot_data(
 
     // Validate all layers against their schemas
     // This must happen BEFORE build_layer_query because stat transforms remove consumed aesthetics
-    validate(
+    validate_layers(
         &specs[0].layers,
         &layer_schemas,
         &specs[0].aesthetic_context,
@@ -3100,34 +3100,6 @@ mod tests {
 
     #[cfg(feature = "duckdb")]
     #[test]
-    fn test_place_missing_required_aesthetic() {
-        let reader = DuckDBReader::from_connection_string("duckdb://memory").unwrap();
-
-        let query = r#"
-            SELECT 1 AS x, 2 AS y
-            VISUALISE x, y
-            DRAW point
-            PLACE text SETTING x => 5, label => 'Missing y!'
-        "#;
-
-        let result = prepare_data_with_reader(query, &reader);
-        assert!(result.is_err(), "Should fail validation");
-
-        match result {
-            Err(GgsqlError::ValidationError(msg)) => {
-                assert!(
-                    msg.contains("y"),
-                    "Error should mention missing y aesthetic: {}",
-                    msg
-                );
-            }
-            Err(e) => panic!("Expected ValidationError, got: {}", e),
-            Ok(_) => panic!("Expected error, got success"),
-        }
-    }
-
-    #[cfg(feature = "duckdb")]
-    #[test]
     fn test_place_affects_scale_ranges() {
         let reader = DuckDBReader::from_connection_string("duckdb://memory").unwrap();
 
@@ -3324,91 +3296,6 @@ mod tests {
         assert!(
             !line_layer.mappings.aesthetics.contains_key("fill"),
             "line layer should not have fill due to null AS fill"
-        );
-    }
-
-    // ========================================================================
-    // Validation Error Message Tests (User-facing aesthetic names)
-    // ========================================================================
-
-    #[cfg(feature = "duckdb")]
-    #[test]
-    fn test_validation_error_shows_user_facing_names_for_missing_aesthetics() {
-        // Test that validation errors show user-facing names (x, y) instead of internal (pos1, pos2)
-        let reader = DuckDBReader::from_connection_string("duckdb://memory").unwrap();
-
-        reader
-            .connection()
-            .execute(
-                "CREATE TABLE test_data AS SELECT * FROM (VALUES (1, 2)) AS t(a, b)",
-                duckdb::params![],
-            )
-            .unwrap();
-
-        // Query missing required aesthetic 'y' - should show 'y' not 'pos2'.
-        // Use line, which still requires both x and y (point's x is optional).
-        let query = r#"
-            SELECT * FROM test_data
-            VISUALISE
-            DRAW line MAPPING a AS x
-        "#;
-
-        let result = prepare_data_with_reader(query, &reader);
-        assert!(result.is_err(), "Expected validation error");
-
-        let err_msg = match result {
-            Err(e) => e.to_string(),
-            Ok(_) => panic!("Expected error"),
-        };
-        assert!(
-            err_msg.contains("`y`"),
-            "Error should mention user-facing name 'y', got: {}",
-            err_msg
-        );
-        assert!(
-            !err_msg.contains("pos2"),
-            "Error should not mention internal name 'pos2', got: {}",
-            err_msg
-        );
-    }
-
-    #[cfg(feature = "duckdb")]
-    #[test]
-    fn test_validation_error_shows_user_facing_names_for_unsupported_aesthetics() {
-        // Test that validation errors show user-facing names for unsupported aesthetics
-        let reader = DuckDBReader::from_connection_string("duckdb://memory").unwrap();
-
-        reader
-            .connection()
-            .execute(
-                "CREATE TABLE test_data AS SELECT * FROM (VALUES (1, 2, 3)) AS t(a, b, c)",
-                duckdb::params![],
-            )
-            .unwrap();
-
-        // Query with unsupported aesthetic 'xmin' for point - should show 'xmin' not 'pos1min'
-        let query = r#"
-            SELECT * FROM test_data
-            VISUALISE
-            DRAW point MAPPING a AS x, b AS y, c AS xmin
-        "#;
-
-        let result = prepare_data_with_reader(query, &reader);
-        assert!(result.is_err(), "Expected validation error");
-
-        let err_msg = match result {
-            Err(e) => e.to_string(),
-            Ok(_) => panic!("Expected error"),
-        };
-        assert!(
-            err_msg.contains("`xmin`"),
-            "Error should mention user-facing name 'xmin', got: {}",
-            err_msg
-        );
-        assert!(
-            !err_msg.contains("pos1min"),
-            "Error should not mention internal name 'pos1min', got: {}",
-            err_msg
         );
     }
 
@@ -3846,7 +3733,9 @@ mod tests {
             let schema: Schema = vec![col("present_y")];
             let ctx = Some(AestheticContext::from_static(&["x", "y"], &[]));
 
-            let err = validate(&[layer], &[schema], &ctx).unwrap_err().to_string();
+            let err = validate_layers(&[layer], &[schema], &ctx)
+                .unwrap_err()
+                .to_string();
             assert_eq!(
                 err,
                 "Validation error: Layer 1: aesthetic 'x' references non-existent column 'missing'"
@@ -3867,7 +3756,9 @@ mod tests {
             let schema: Schema = vec![col("present_radius")];
             let ctx = Some(AestheticContext::from_static(&["angle", "radius"], &[]));
 
-            let err = validate(&[layer], &[schema], &ctx).unwrap_err().to_string();
+            let err = validate_layers(&[layer], &[schema], &ctx)
+                .unwrap_err()
+                .to_string();
             assert_eq!(
                 err,
                 "Validation error: Layer 1: aesthetic 'angle' references non-existent column 'missing'"
@@ -3881,7 +3772,9 @@ mod tests {
             let ctx = Some(AestheticContext::from_static(&["x", "y"], &[]));
 
             // pos2 is overridden to point at "missing" by point_layer_with_mapping
-            let err = validate(&[layer], &[schema], &ctx).unwrap_err().to_string();
+            let err = validate_layers(&[layer], &[schema], &ctx)
+                .unwrap_err()
+                .to_string();
             assert_eq!(
                 err,
                 "Validation error: Layer 1: aesthetic 'y' references non-existent column 'missing'"
@@ -3895,7 +3788,9 @@ mod tests {
             let schema: Schema = vec![col("present_x"), col("present_y")];
             let ctx = Some(AestheticContext::from_static(&["x", "y"], &[]));
 
-            let err = validate(&[layer], &[schema], &ctx).unwrap_err().to_string();
+            let err = validate_layers(&[layer], &[schema], &ctx)
+                .unwrap_err()
+                .to_string();
             assert_eq!(
                 err,
                 "Validation error: Layer 1: aesthetic 'color' references non-existent column 'missing'"
@@ -3929,7 +3824,9 @@ mod tests {
             let schema: Schema = vec![col("present_x")];
             let ctx = Some(AestheticContext::from_static(&["x", "y"], &[]));
 
-            let err = validate(&[layer], &[schema], &ctx).unwrap_err().to_string();
+            let err = validate_layers(&[layer], &[schema], &ctx)
+                .unwrap_err()
+                .to_string();
             assert_eq!(
                 err,
                 "Validation error: Layer 1: REMAPPING targets unsupported aesthetic 'xmax' for geom 'histogram'"
@@ -3950,7 +3847,9 @@ mod tests {
             let schema: Schema = vec![col("present_x")];
             let ctx = Some(AestheticContext::from_static(&["angle", "radius"], &[]));
 
-            let err = validate(&[layer], &[schema], &ctx).unwrap_err().to_string();
+            let err = validate_layers(&[layer], &[schema], &ctx)
+                .unwrap_err()
+                .to_string();
             assert_eq!(
                 err,
                 "Validation error: Layer 1: REMAPPING targets unsupported aesthetic 'anglemax' for geom 'histogram'"

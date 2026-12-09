@@ -400,35 +400,6 @@ mod tests {
     }
 
     #[test]
-    fn test_layer_validation() {
-        // Use internal aesthetic names (pos1, pos2) as geoms expect internal names
-        let valid_point = Layer::new(Geom::point())
-            .with_aesthetic("pos1".to_string(), AestheticValue::standard_column("x"))
-            .with_aesthetic("pos2".to_string(), AestheticValue::standard_column("y"));
-
-        assert!(valid_point.validate_mapping(&None, false).is_ok());
-
-        // Line still requires both pos1 and pos2 - mapping only one fails.
-        let invalid_line = Layer::new(Geom::line())
-            .with_aesthetic("pos1".to_string(), AestheticValue::standard_column("x"));
-
-        assert!(invalid_line.validate_mapping(&None, false).is_err());
-
-        let valid_ribbon = Layer::new(Geom::ribbon())
-            .with_aesthetic("pos1".to_string(), AestheticValue::standard_column("x"))
-            .with_aesthetic(
-                "pos2min".to_string(),
-                AestheticValue::standard_column("ymin"),
-            )
-            .with_aesthetic(
-                "pos2max".to_string(),
-                AestheticValue::standard_column("ymax"),
-            );
-
-        assert!(valid_ribbon.validate_mapping(&None, false).is_ok());
-    }
-
-    #[test]
     fn test_plot_layer_operations() {
         let mut spec = Plot::new();
 

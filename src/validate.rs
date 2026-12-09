@@ -724,11 +724,25 @@ mod tests {
 
     #[test]
     fn test_validate_missing_required_aesthetic() {
-        // Line requires both x and y; mapping only x is invalid.
+        // Line requires both x and y; mapping only x is invalid. The message
+        // names the user-facing aesthetic, not the internal pos2.
         let validated = validate("SELECT 1 as x, 2 as y VISUALISE DRAW line MAPPING x AS x");
         assert!(!validated.valid());
         assert!(!validated.errors().is_empty());
         assert!(validated.errors()[0].message.contains("y"));
+        assert!(!validated.errors()[0].message.contains("pos2"));
+    }
+
+    #[test]
+    fn test_validate_unsupported_aesthetic_shows_user_facing_name() {
+        // Point doesn't support xmin; the message names it, not pos1min.
+        let validated = validate(
+            "SELECT * FROM test_data VISUALISE DRAW point MAPPING a AS x, b AS y, c AS xmin",
+        );
+        assert!(!validated.valid());
+        let message = &validated.errors()[0].message;
+        assert!(message.contains("`xmin`"), "got: {}", message);
+        assert!(!message.contains("pos1min"), "got: {}", message);
     }
 
     #[test]

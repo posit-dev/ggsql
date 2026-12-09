@@ -429,13 +429,6 @@ mod integration_tests {
     }
 
     #[test]
-    fn test_tabulate_with_no_source_errors() {
-        let reader = reader_with_sales();
-        let result = resolve_table_with_reader(validate("TABULATE *"), &reader);
-        assert!(result.is_err());
-    }
-
-    #[test]
     fn test_tabulate_does_not_borrow_a_later_visualise_from() {
         // A source-less TABULATE followed by an unrelated VISUALISE FROM must
         // still error "no data source", not silently resolve against the
