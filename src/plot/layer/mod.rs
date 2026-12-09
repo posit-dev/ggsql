@@ -608,8 +608,14 @@ impl Layer {
         // Validate the aggregate setting (vocabulary, band syntax, target
         // resolution against the merged mappings). Execution relies on this
         // for the parse and re-resolves targets itself, against the filtered
-        // merge and resolved orientation.
-        if let Err(e) = layer.validate_aggregate_setting(Some(aesthetic_context)) {
+        // merge and resolved orientation. A wildcard layer's targets can't be
+        // resolved without the schema, so skip that half there.
+        let aggregate_ctx = if has_wildcard {
+            None
+        } else {
+            Some(aesthetic_context)
+        };
+        if let Err(e) = layer.validate_aggregate_setting(aggregate_ctx) {
             errors.push(e);
         }
 

@@ -629,6 +629,21 @@ mod tests {
     }
 
     #[test]
+    fn test_validate_aggregate_target_skipped_for_wildcard() {
+        // A wildcard layer's mappings are only known once the schema is, so
+        // aggregate target resolution is deferred to execution; the
+        // vocabulary half still runs.
+        let validated =
+            validate("SELECT * FROM sales VISUALISE * DRAW point SETTING aggregate => 'y:mean'");
+        assert!(validated.valid(), "{:?}", validated.errors());
+
+        let validated = validate(
+            "SELECT * FROM sales VISUALISE * DRAW point SETTING aggregate => 'y:notafunction'",
+        );
+        assert!(!validated.valid());
+    }
+
+    #[test]
     fn test_validate_null_mapping_opt_out() {
         // `null AS fill` removes an inherited global mapping (execution's
         // null sentinel), so it is valid even on a geom without fill.
