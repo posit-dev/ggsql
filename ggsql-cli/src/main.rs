@@ -442,11 +442,6 @@ fn render_spec(spec: ResolvedSpec, args: &RenderArgs, writer: &WriterSpec) {
                 eprintln!("  Columns: {}", metadata.columns.join(", "));
                 eprintln!("  Layers: {}", metadata.layer_count);
             }
-
-            if plot.plot().layers.is_empty() {
-                eprintln!("No visualization specifications found");
-                std::process::exit(1);
-            }
         }
         ResolvedSpec::Table(table) => {
             if args.verbose {

@@ -147,30 +147,30 @@ impl Plot {
     }
 
     /// Validate everything checkable without the query result's schema:
-    /// each layer's mappings, SETTING parameters, and `aggregate` setting,
-    /// plus the facet's properties. Column existence is execution's job.
+    /// the plot has at least one layer, each layer's mappings, SETTING
+    /// parameters, and `aggregate` setting, plus the facet's properties.
+    /// Column existence is execution's job.
     /// Returns one message per problem found, prefixed with the layer index
     /// or clause name.
     ///
     /// Coords need no validation here: their properties are resolved at parse
-    /// time, so `resolve_specs` has already rejected bad ones. Scales are
-    /// validated only where the check needs no data: full property validation
-    /// depends on the scale type, which is inferred from the data when not
-    /// given explicitly.
+    /// time, so `resolve_specs` has already rejected bad ones. A scale with an
+    /// explicit type is fully validated (properties, transform); without one
+    /// the type is inferred from the data at execution, so those checks stay
+    /// there.
     pub fn validate(&self) -> Vec<String> {
-        let aesthetic_ctx = self.get_aesthetic_context();
+        let mut errors: Vec<String> = Vec::new();
+        if self.layers.is_empty() {
+            errors.push("no layers: add a DRAW or PLACE clause".to_string());
+        }
 
-        let mut errors: Vec<String> = self
-            .layers
-            .iter()
-            .enumerate()
-            .flat_map(|(idx, layer)| {
-                layer
-                    .validate(&self.global_mappings, &aesthetic_ctx)
-                    .into_iter()
-                    .map(move |e| format!("Layer {}: {}", idx + 1, e))
-            })
-            .collect();
+        let aesthetic_ctx = self.get_aesthetic_context();
+        errors.extend(self.layers.iter().enumerate().flat_map(|(idx, layer)| {
+            layer
+                .validate(&self.global_mappings, &aesthetic_ctx)
+                .into_iter()
+                .map(move |e| format!("Layer {}: {}", idx + 1, e))
+        }));
 
         if let Some(facet) = &self.facet {
             // `free` is validated against the coord's position names; without

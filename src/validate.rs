@@ -644,6 +644,16 @@ mod tests {
     }
 
     #[test]
+    fn test_validate_plot_without_layers() {
+        let validated = validate("SELECT 1 AS x, 2 AS y VISUALISE x, y");
+        assert!(!validated.valid());
+        assert!(validated
+            .errors()
+            .iter()
+            .any(|e| e.message.contains("no layers")));
+    }
+
+    #[test]
     fn test_validate_null_mapping_opt_out() {
         // `null AS fill` removes an inherited global mapping (execution's
         // null sentinel), so it is valid even on a geom without fill.
@@ -802,6 +812,49 @@ mod tests {
         assert!(validated.errors().iter().any(|e| e
             .message
             .contains("SCALE panel: facet variables require Discrete or Binned scales")));
+    }
+
+    #[test]
+    fn test_validate_scale_rejects_bad_explicit_transform() {
+        let validated = validate(
+            "SELECT 1 AS x, 2 AS y VISUALISE x AS x, y AS y \
+             DRAW point SCALE DISCRETE x VIA log",
+        );
+        assert!(!validated.valid());
+        assert!(validated.errors().iter().any(|e| e
+            .message
+            .contains("SCALE x: discrete scale transform should be")));
+    }
+
+    #[test]
+    fn test_validate_scale_rejects_bad_explicit_properties() {
+        // expand is position-only; `oob` is not a discrete-scale property.
+        let validated = validate(
+            "SELECT 1 AS x, 2 AS y, 'a' AS g VISUALISE x AS x, y AS y, g AS fill \
+             DRAW point SCALE CONTINUOUS fill SETTING expand => 0.1",
+        );
+        assert!(!validated.valid());
+        assert!(validated.errors().iter().any(|e| e
+            .message
+            .contains("SCALE fill: expand is only valid for position aesthetics")));
+
+        let validated = validate(
+            "SELECT 1 AS x, 2 AS y VISUALISE x AS x, y AS y \
+             DRAW point SCALE DISCRETE x SETTING oob => 'drop'",
+        );
+        assert!(!validated.valid());
+        assert!(validated.errors().iter().any(|e| e
+            .message
+            .contains("SCALE x: discrete scale property should be")));
+    }
+
+    #[test]
+    fn test_validate_scale_accepts_valid_explicit_type() {
+        let validated = validate(
+            "SELECT 1 AS x, 2 AS y VISUALISE x AS x, y AS y \
+             DRAW point SCALE CONTINUOUS x VIA log SETTING breaks => 5",
+        );
+        assert!(validated.valid(), "{:?}", validated.errors());
     }
 
     #[test]

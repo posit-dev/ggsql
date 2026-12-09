@@ -51,6 +51,7 @@ determines whether text boxes get drawn and additional settings `padding`,
     - Removal of `Validated` struct
     - Signature change to `validate() -> ResolvedQuery`
     - `prepare_data_with_reader()` no longer public API
+    - `VISUALISE` without layers is now an error
 - **Breaking**: The `SCALE ... RENAMING` sub clause is renamed to 
   `SCALE ... LABEL`.
 - **Breaking**: The `LABEL` clause is renamed to `TITLE`. The keyword `title`

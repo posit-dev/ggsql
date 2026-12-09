@@ -42,18 +42,13 @@ pub(crate) fn resolve_table_with_reader(
     let warnings: Vec<ValidationWarning> = resolved.warnings().to_vec();
 
     // `None` only accompanies a diagnostics error, which check() returned.
-    let source_tree = resolved
-        .tree
-        .ok_or_else(|| GgsqlError::ValidationError("Query could not be parsed".to_string()))?;
-    // Dispatch is on the first spec, matching `execute_with_reader`.
+    let source_tree = resolved.tree.expect("diagnostics checked");
+    // `execute_with_reader` dispatches on the first spec's kind, so a Table
+    // is guaranteed here.
     let table = resolved
         .specs
         .and_then(|specs| specs.into_iter().next().and_then(Spec::into_table))
-        .ok_or_else(|| {
-            GgsqlError::ValidationError(
-                "Query does not start with a TABULATE statement".to_string(),
-            )
-        })?;
+        .expect("dispatched on the first spec's kind");
 
     // Settings validated by Table::validate; this fills defaults.
     let facet = crate::table::resolve_facet_settings(&table.facet)
@@ -442,23 +437,6 @@ mod integration_tests {
             &reader,
         );
         assert!(result.is_err());
-    }
-
-    #[test]
-    fn test_resolve_table_visualise_first_is_an_error() {
-        // Dispatch is on the first spec: a VISUALISE-first query is rejected,
-        // not skipped ahead to a later TABULATE.
-        let reader = reader_with_sales();
-        let result = resolve_table_with_reader(
-            validate("VISUALISE FROM sales DRAW point TABULATE * FROM sales"),
-            &reader,
-        );
-        match result {
-            Err(e) => assert!(e
-                .to_string()
-                .contains("Query does not start with a TABULATE statement")),
-            Ok(_) => panic!("expected an error for a VISUALISE-first query"),
-        }
     }
 
     #[test]

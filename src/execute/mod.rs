@@ -1008,22 +1008,15 @@ pub(crate) fn prepare_plot_data(
     resolved.diagnostics.check()?;
 
     // `None` only accompanies a diagnostics error, which check() returned.
-    let source_tree = resolved
-        .tree
-        .ok_or_else(|| GgsqlError::ValidationError("Query could not be parsed".to_string()))?;
-    let specs = resolved
-        .specs
-        .ok_or_else(|| GgsqlError::ValidationError("Query could not be parsed".to_string()))?;
-    // Dispatch is on the first spec, matching `execute_with_reader`.
+    let source_tree = resolved.tree.expect("diagnostics checked");
+    let specs = resolved.specs.expect("diagnostics checked");
+    // `execute_with_reader` dispatches on the first spec's kind, so a Plot
+    // is guaranteed here.
     let mut specs: Vec<Plot> = vec![specs
         .into_iter()
         .next()
         .and_then(Spec::into_plot)
-        .ok_or_else(|| {
-            GgsqlError::ValidationError(
-                "Query does not start with a VISUALISE statement".to_string(),
-            )
-        })?];
+        .expect("dispatched on the first spec's kind")];
 
     // `execute_query` is the COMPUTE surface for derived/dialect-generated SQL
     // over internal `__ggsql_*` tables. Base source reads (user setup/DML, the
@@ -1721,16 +1714,6 @@ mod tests {
         assert!(scale.panels.is_none(), "fixed facet keeps a shared scale");
     }
 
-    #[cfg(feature = "duckdb")]
-    #[test]
-    fn test_prepare_data_no_viz() {
-        let reader = DuckDBReader::from_connection_string("duckdb://memory").unwrap();
-        let query = "SELECT 1 as x, 2 as y";
-
-        let result = prepare_data_with_reader(query, &reader);
-        assert!(result.is_err());
-    }
-
     // Covers `execute_setup_statements`, shared by `prepare_data_with_reader`
     // and `table::resolve_table_with_reader` — exercised once here rather
     // than duplicated at each call site.
@@ -1748,24 +1731,6 @@ mod tests {
             .unwrap();
         let v = df.column("v").unwrap();
         assert_eq!(crate::array_util::value_to_string(v, 0), "42");
-    }
-
-    #[cfg(feature = "duckdb")]
-    #[test]
-    fn test_prepare_data_tabulate_only_is_an_error() {
-        // Dispatch is on the first spec: a TABULATE-first query is rejected,
-        // not skipped ahead to a later VISUALISE.
-        let reader = DuckDBReader::from_connection_string("duckdb://memory").unwrap();
-
-        let result = prepare_data_with_reader("TABULATE * FROM sales", &reader);
-        match result {
-            Err(e) => {
-                assert!(e
-                    .to_string()
-                    .contains("Query does not start with a VISUALISE statement"));
-            }
-            Ok(_) => panic!("expected an error for a TABULATE-only query"),
-        }
     }
 
     #[cfg(feature = "duckdb")]

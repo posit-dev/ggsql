@@ -1883,10 +1883,12 @@ pub(crate) fn resolve_plot_with_reader(
     let warnings: Vec<ValidationWarning> = resolved.warnings().to_vec();
     let prepared_data = prepare_plot_data(resolved, reader)?;
 
-    let plot =
-        prepared_data.specs.into_iter().next().ok_or_else(|| {
-            GgsqlError::ValidationError("No visualization spec found".to_string())
-        })?;
+    // prepare_plot_data always returns exactly one spec.
+    let plot = prepared_data
+        .specs
+        .into_iter()
+        .next()
+        .expect("prepare_plot_data returns one spec");
 
     Ok(ResolvedPlot::new(
         plot,

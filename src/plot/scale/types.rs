@@ -125,21 +125,38 @@ impl Scale {
             .is_some_and(|t| t.scale_type_kind() == super::scale_type::ScaleTypeKind::Continuous)
     }
 
-    /// Validate everything checkable without the query result's schema:
-    /// a facet aesthetic must not get an explicit Continuous type. Returns
-    /// one message per problem found, prefixed with the user-facing aesthetic
-    /// name (scale aesthetics are internal by validation time).
+    /// Validate everything checkable without the query result's schema.
+    /// Returns one message per problem found, prefixed with the user-facing
+    /// aesthetic name (scale aesthetics are internal by validation time).
     pub fn validate(&self, aesthetic_context: &crate::plot::AestheticContext) -> Vec<String> {
         let mut errors = Vec::new();
+        let display = aesthetic_context.map_internal_to_user(&self.aesthetic);
 
         // Facets subdivide the panel into discrete groups, so a Continuous
         // scale on one is meaningless.
         if self.is_continuous() && super::is_facet_aesthetic(&self.aesthetic) {
-            let display = aesthetic_context.map_internal_to_user(&self.aesthetic);
             errors.push(format!(
                 "SCALE {display}: facet variables require Discrete or Binned scales, got Continuous. \
                  Use SCALE BINNED {display} to bin continuous data."
             ));
+        }
+
+        // An explicit type pins down which properties and transforms are
+        // valid, so those checks need no data; an inferred type's checks
+        // stay at execution. The resolvers don't mutate, and execution
+        // recomputes the resolved values, so only the errors are kept here.
+        let Some(scale_type) = &self.scale_type else {
+            return errors;
+        };
+        if let Err(e) = scale_type.resolve_properties(&self.aesthetic, &self.properties) {
+            errors.push(format!("SCALE {display}: {e}"));
+        }
+        if let Some(transform) = &self.transform {
+            if let Err(e) =
+                scale_type.resolve_transform(&self.aesthetic, Some(transform), None, None)
+            {
+                errors.push(format!("SCALE {display}: {e}"));
+            }
         }
 
         errors
