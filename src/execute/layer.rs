@@ -790,29 +790,12 @@ fn process_annotation_layer(layer: &mut Layer, dialect: &dyn SqlDialect) -> Resu
         annotation_params.push(("__ggsql_dummy__".to_string(), 1.0.into()));
     }
 
-    // Step 3: Determine max array length from all annotation parameters
+    // Step 3: Determine max array length from all annotation parameters.
+    // Lengths are compatible (Layer::validate checked the recycling rule).
     let mut max_length = 1;
-
-    for (aesthetic, value) in &annotation_params {
-        // Only check array values
-        let ParameterValue::Array(arr) = value else {
-            continue;
-        };
-
-        let len = arr.len();
-        if len <= 1 {
-            continue;
-        }
-
-        if max_length > 1 && len != max_length {
-            // Multiple different non-1 lengths - error
-            return Err(GgsqlError::ValidationError(format!(
-                "PLACE annotation layer has mismatched array lengths: '{}' has length {}, but another has length {}",
-                aesthetic, len, max_length
-            )));
-        }
-        if len > max_length {
-            max_length = len;
+    for (_, value) in &annotation_params {
+        if let ParameterValue::Array(arr) = value {
+            max_length = max_length.max(arr.len());
         }
     }
 
@@ -1038,19 +1021,20 @@ mod tests {
             ParameterValue::Array(vec![ArrayElement::Number(10.0), ArrayElement::Number(20.0)]),
         );
 
-        let result = process_annotation_layer(&mut layer, &AnsiDialect);
-
-        // Should error with mismatched lengths
-        assert!(result.is_err());
-        let err_msg = result.unwrap_err().to_string();
+        let ctx = crate::plot::AestheticContext::from_static(&["x", "y"], &[]);
+        let errors = layer.validate(&Default::default(), &ctx);
         assert!(
-            err_msg.contains("mismatched array lengths"),
-            "Error message should mention mismatched arrays"
+            errors
+                .iter()
+                .any(|e| e.contains("mismatched array lengths")),
+            "expected mismatched-length error, got: {errors:?}"
         );
-        // Error should mention one of the aesthetics (order may vary)
+        // Error should mention a user-facing aesthetic name (order may vary)
         assert!(
-            err_msg.contains("pos1") || err_msg.contains("pos2"),
-            "Error message should mention at least one aesthetic"
+            errors
+                .iter()
+                .any(|e| e.contains("'x'") || e.contains("'y'")),
+            "Error message should mention at least one aesthetic: {errors:?}"
         );
     }
 

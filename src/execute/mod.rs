@@ -77,11 +77,9 @@ fn validate_layers(
             .validate_mapping(aesthetic_context, false)
             .map_err(|e| GgsqlError::ValidationError(format!("Layer {}: {}", idx + 1, e)))?;
 
-        // Validate SETTING parameters are valid for this geom
-        layer
-            .validate_settings()
-            .map_err(|e| GgsqlError::ValidationError(format!("Layer {}: {}", idx + 1, e)))?;
-
+        // SETTING validity and REMAPPING target/source validity were checked
+        // by Layer::validate in the validate step; what remains here needs
+        // the query result's schema.
         // Validate aesthetic columns exist in schema
         for (aesthetic, value) in &layer.mappings.aesthetics {
             // Only validate aesthetics supported by this geom
@@ -113,58 +111,6 @@ fn validate_layers(
                     idx + 1,
                     col
                 )));
-            }
-        }
-
-        // Validate remapping target aesthetics are supported by geom
-        // REMAPPING can target any aesthetic (including Delayed ones from stat transforms)
-        let aesthetics_info = layer.geom.aesthetics();
-        for target_aesthetic in layer.remappings.aesthetics.keys() {
-            if !aesthetics_info.contains(target_aesthetic) {
-                return Err(GgsqlError::ValidationError(format!(
-                    "Layer {}: REMAPPING targets unsupported aesthetic '{}' for geom '{}'",
-                    idx + 1,
-                    translate(target_aesthetic),
-                    layer.geom
-                )));
-            }
-        }
-
-        // Validate remapping source columns are valid stat columns for this geom.
-        // Geoms that opt into the Aggregate stat (`supports_aggregate`) also accept
-        // `aggregate`, `count`, and any position aesthetic name as a stat source.
-        let valid_stat_columns = layer.geom.implicit_valid_stat_columns();
-        let supports_aggregate = layer.geom.supports_aggregate();
-        for stat_value in layer.remappings.aesthetics.values() {
-            if let Some(stat_col) = stat_value.column_name() {
-                let is_aggregate_stat_col = supports_aggregate
-                    && (stat_col == "aggregate"
-                        || stat_col == "count"
-                        || crate::plot::aesthetic::is_position_aesthetic(stat_col));
-                if !valid_stat_columns.contains(&stat_col) && !is_aggregate_stat_col {
-                    if valid_stat_columns.is_empty() && !supports_aggregate {
-                        return Err(GgsqlError::ValidationError(format!(
-                            "Layer {}: REMAPPING not supported for geom '{}' (no stat transform)",
-                            idx + 1,
-                            layer.geom
-                        )));
-                    } else {
-                        let mut valid: Vec<String> =
-                            valid_stat_columns.iter().map(|s| s.to_string()).collect();
-                        if supports_aggregate {
-                            valid.push("aggregate".to_string());
-                            valid.push("count".to_string());
-                        }
-                        let valid_refs: Vec<&str> = valid.iter().map(|s| s.as_str()).collect();
-                        return Err(GgsqlError::ValidationError(format!(
-                            "Layer {}: REMAPPING references unknown stat column '{}'. Valid stat columns for geom '{}' are: {}",
-                            idx + 1,
-                            stat_col,
-                            layer.geom,
-                            crate::and_list(&valid_refs)
-                        )));
-                    }
-                }
             }
         }
     }
@@ -1336,15 +1282,6 @@ pub(crate) fn prepare_plot_data(
     let mut layer_queries: Vec<String> = Vec::new();
 
     for (idx, l) in specs[0].layers.iter_mut().enumerate() {
-        // Validate weight aesthetic is a column, not a literal
-        if let Some(weight_value) = l.mappings.aesthetics.get("weight") {
-            if weight_value.is_literal() {
-                return Err(GgsqlError::ValidationError(
-                    "Bar weight aesthetic must be a column, not a literal".to_string(),
-                ));
-            }
-        }
-
         // Apply default parameter values (e.g., bins=30 for histogram)
         l.apply_default_params();
 
@@ -3726,19 +3663,10 @@ mod tests {
 
         #[test]
         fn remapping_unsupported_target_translates_pos2_to_y_under_cartesian() {
-            // Histogram has a stat transform and supports REMAPPING, but does
-            // not support `shape`. Aim a remapping at an aesthetic histogram
-            // does support but aliased so we can verify pos→user translation:
-            // route via `pos2` mapped target (the histogram stat output is
-            // `count`).  We need a target the geom actually rejects.  Simpler:
-            // build a Layer manually with a remapping at "pos9" (truly unsupported)
-            // and verify pos translation runs even on an unrecognized name.
-            //
-            // For an end-to-end position translation case, we use a layer with
-            // a histogram geom and a remapping target that becomes "pos1max"
-            // after parser transformation — histogram does not support pos1max
-            // (only pos1 and the delayed pos2). The test here builds the
-            // post-transform state directly.
+            // Build the post-transform state directly: a histogram layer with
+            // a remapping target that is "pos1max" after parser transformation
+            // — histogram does not support pos1max (only pos1 and the delayed
+            // pos2).
             let mut layer = Layer::new(Geom::histogram());
             layer.mappings.aesthetics.insert(
                 "pos1".to_string(),
@@ -3748,15 +3676,15 @@ mod tests {
                 "pos1max".to_string(),
                 AestheticValue::standard_column("count"),
             );
-            let schema: Schema = vec![col("present_x")];
-            let ctx = Some(AestheticContext::from_static(&["x", "y"], &[]));
+            let ctx = AestheticContext::from_static(&["x", "y"], &[]);
 
-            let err = validate_layers(&[layer], &[schema], &ctx)
-                .unwrap_err()
-                .to_string();
-            assert_eq!(
-                err,
-                "Validation error: Layer 1: REMAPPING targets unsupported aesthetic 'xmax' for geom 'histogram'"
+            let errors = layer.validate(&Default::default(), &ctx);
+            assert!(
+                errors
+                    .iter()
+                    .any(|e| e
+                        == "REMAPPING targets unsupported aesthetic 'xmax' for geom 'histogram'"),
+                "unexpected errors: {errors:?}"
             );
         }
 
@@ -3771,15 +3699,13 @@ mod tests {
                 "pos1max".to_string(),
                 AestheticValue::standard_column("count"),
             );
-            let schema: Schema = vec![col("present_x")];
-            let ctx = Some(AestheticContext::from_static(&["angle", "radius"], &[]));
+            let ctx = AestheticContext::from_static(&["angle", "radius"], &[]);
 
-            let err = validate_layers(&[layer], &[schema], &ctx)
-                .unwrap_err()
-                .to_string();
-            assert_eq!(
-                err,
-                "Validation error: Layer 1: REMAPPING targets unsupported aesthetic 'anglemax' for geom 'histogram'"
+            let errors = layer.validate(&Default::default(), &ctx);
+            assert!(
+                errors.iter().any(|e| e
+                    == "REMAPPING targets unsupported aesthetic 'anglemax' for geom 'histogram'"),
+                "unexpected errors: {errors:?}"
             );
         }
     }

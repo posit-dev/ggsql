@@ -166,7 +166,7 @@ impl Plot {
             .enumerate()
             .flat_map(|(idx, layer)| {
                 layer
-                    .validate(&self.global_mappings, Some(&aesthetic_ctx))
+                    .validate(&self.global_mappings, &aesthetic_ctx)
                     .into_iter()
                     .map(move |e| format!("Layer {}: {}", idx + 1, e))
             })
@@ -193,6 +193,7 @@ impl Plot {
         errors.extend(crate::plot::facet::validate_layout(
             &self.layers,
             &self.global_mappings,
+            &aesthetic_ctx,
             self.facet.as_ref(),
         ));
 

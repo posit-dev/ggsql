@@ -4,11 +4,11 @@ use super::types::POSITION_VALUES;
 use super::{
     DefaultAesthetics, DefaultParamValue, GeomTrait, GeomType, ParamConstraint, ParamDefinition,
 };
-use crate::plot::geom::types::get_quoted_column_name;
+use crate::plot::geom::types::require_quoted_column_name;
 use crate::plot::types::{DefaultAestheticValue, Parameters};
 use crate::plot::{ParameterValue, StatResult};
 use crate::reader::SqlDialect;
-use crate::{naming, GgsqlError, Mappings, Result};
+use crate::{naming, Mappings, Result};
 
 /// Valid methods for smoothing
 const METHOD_VALUES: &[&str] = &["nw", "nadaraya-watson", "ols", "tls"];
@@ -98,7 +98,7 @@ impl GeomTrait for Smooth {
         parameters: &Parameters,
         _execute_query: &dyn Fn(&str) -> crate::Result<crate::DataFrame>,
         dialect: &dyn SqlDialect,
-        aesthetic_ctx: &crate::plot::aesthetic::AestheticContext,
+        _aesthetic_ctx: &crate::plot::aesthetic::AestheticContext,
     ) -> crate::Result<super::StatResult> {
         // Get method from parameters (validated by ParamConstraint::string_option)
         let ParameterValue::String(method) = parameters.get("method").unwrap() else {
@@ -119,11 +119,10 @@ impl GeomTrait for Smooth {
                     group_by,
                     &params,
                     dialect,
-                    aesthetic_ctx,
                 )
             }
-            "ols" => stat_ols(query, aesthetics, group_by, aesthetic_ctx, dialect),
-            "tls" => stat_tls(query, aesthetics, group_by, aesthetic_ctx, dialect),
+            "ols" => stat_ols(query, aesthetics, group_by, dialect),
+            "tls" => stat_tls(query, aesthetics, group_by, dialect),
             _ => unreachable!("method validated by ParamConstraint::string_option"),
         }
     }
@@ -139,17 +138,10 @@ fn stat_ols(
     query: &str,
     aesthetics: &Mappings,
     group_by: &[String],
-    aesthetic_ctx: &crate::plot::aesthetic::AestheticContext,
     dialect: &dyn SqlDialect,
 ) -> Result<StatResult> {
-    let x_col = get_quoted_column_name(aesthetics, "pos1", dialect).ok_or_else(|| {
-        let name = aesthetic_ctx.map_internal_to_user("pos1");
-        GgsqlError::ValidationError(format!("Smooth requires '{}' aesthetic mapping", name))
-    })?;
-    let y_col = get_quoted_column_name(aesthetics, "pos2", dialect).ok_or_else(|| {
-        let name = aesthetic_ctx.map_internal_to_user("pos2");
-        GgsqlError::ValidationError(format!("Smooth requires '{}' aesthetic mapping", name))
-    })?;
+    let x_col = require_quoted_column_name(aesthetics, "pos1", dialect);
+    let y_col = require_quoted_column_name(aesthetics, "pos2", dialect);
 
     // Build group-related SQL fragments
     let (groups_str, group_by_clause) = if group_by.is_empty() {
@@ -225,17 +217,10 @@ fn stat_tls(
     query: &str,
     aesthetics: &Mappings,
     group_by: &[String],
-    aesthetic_ctx: &crate::plot::aesthetic::AestheticContext,
     dialect: &dyn SqlDialect,
 ) -> Result<StatResult> {
-    let x_col = get_quoted_column_name(aesthetics, "pos1", dialect).ok_or_else(|| {
-        let name = aesthetic_ctx.map_internal_to_user("pos1");
-        GgsqlError::ValidationError(format!("Smooth requires '{}' aesthetic mapping", name))
-    })?;
-    let y_col = get_quoted_column_name(aesthetics, "pos2", dialect).ok_or_else(|| {
-        let name = aesthetic_ctx.map_internal_to_user("pos2");
-        GgsqlError::ValidationError(format!("Smooth requires '{}' aesthetic mapping", name))
-    })?;
+    let x_col = require_quoted_column_name(aesthetics, "pos1", dialect);
+    let y_col = require_quoted_column_name(aesthetics, "pos2", dialect);
 
     // Build group-related SQL fragments
     let (groups_str, group_by_clause) = if group_by.is_empty() {
@@ -353,8 +338,7 @@ mod tests {
             },
         );
 
-        let ctx = crate::plot::aesthetic::AestheticContext::from_static(&["x", "y"], &[]);
-        let result = stat_ols(query, &mapping, &groups, &ctx, &crate::reader::AnsiDialect)
+        let result = stat_ols(query, &mapping, &groups, &crate::reader::AnsiDialect)
             .expect("stat_ols should succeed");
 
         if let StatResult::Transformed {
@@ -407,8 +391,7 @@ mod tests {
             },
         );
 
-        let ctx = crate::plot::aesthetic::AestheticContext::from_static(&["x", "y"], &[]);
-        let result = stat_ols(query, &mapping, &groups, &ctx, &crate::reader::AnsiDialect)
+        let result = stat_ols(query, &mapping, &groups, &crate::reader::AnsiDialect)
             .expect("stat_ols should succeed");
 
         if let StatResult::Transformed {
@@ -458,8 +441,7 @@ mod tests {
             },
         );
 
-        let ctx = crate::plot::aesthetic::AestheticContext::from_static(&["x", "y"], &[]);
-        let result = stat_tls(query, &mapping, &groups, &ctx, &crate::reader::AnsiDialect)
+        let result = stat_tls(query, &mapping, &groups, &crate::reader::AnsiDialect)
             .expect("stat_tls should succeed");
 
         if let StatResult::Transformed {
@@ -512,8 +494,7 @@ mod tests {
             },
         );
 
-        let ctx = crate::plot::aesthetic::AestheticContext::from_static(&["x", "y"], &[]);
-        let result = stat_tls(query, &mapping, &groups, &ctx, &crate::reader::AnsiDialect)
+        let result = stat_tls(query, &mapping, &groups, &crate::reader::AnsiDialect)
             .expect("stat_tls should succeed");
 
         if let StatResult::Transformed {
@@ -535,35 +516,5 @@ mod tests {
         } else {
             panic!("Expected Transformed result");
         }
-    }
-
-    // =========================================================================
-    // Internal aesthetic names must not appear in stat error messages
-    // =========================================================================
-
-    #[test]
-    fn stat_ols_missing_pos_aesthetics_emits_user_facing_name() {
-        let mapping = crate::Mappings::new();
-        let ctx = crate::plot::aesthetic::AestheticContext::from_static(&["x", "y"], &[]);
-        let err = stat_ols("SELECT 1", &mapping, &[], &ctx, &crate::reader::AnsiDialect)
-            .unwrap_err()
-            .to_string();
-        assert_eq!(
-            err,
-            "Validation error: Smooth requires 'x' aesthetic mapping"
-        );
-    }
-
-    #[test]
-    fn stat_tls_missing_pos_aesthetics_emits_user_facing_name() {
-        let mapping = crate::Mappings::new();
-        let ctx = crate::plot::aesthetic::AestheticContext::from_static(&["x", "y"], &[]);
-        let err = stat_tls("SELECT 1", &mapping, &[], &ctx, &crate::reader::AnsiDialect)
-            .unwrap_err()
-            .to_string();
-        assert_eq!(
-            err,
-            "Validation error: Smooth requires 'x' aesthetic mapping"
-        );
     }
 }

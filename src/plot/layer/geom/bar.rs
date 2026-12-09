@@ -11,7 +11,7 @@ use super::{
 use crate::naming;
 use crate::plot::types::{DefaultAestheticValue, Parameters};
 use crate::reader::SqlDialect;
-use crate::{DataFrame, GgsqlError, Mappings, Result};
+use crate::{DataFrame, Mappings, Result};
 
 use super::types::Schema;
 
@@ -197,13 +197,6 @@ fn stat_bar_count(
     let stat_dummy_value = naming::stat_column("dummy"); // Value used for dummy x
 
     let agg_expr = if let Some(weight_value) = aesthetics.get("weight") {
-        // weight is mapped - check if it's valid
-        if weight_value.is_literal() {
-            return Err(GgsqlError::ValidationError(
-                "Bar weight aesthetic must be a column, not a literal".to_string(),
-            ));
-        }
-
         if let Some(weight_col) = weight_value.column_name() {
             if schema_columns.contains(weight_col) {
                 // weight column exists - use SUM (but still call it "count")

@@ -5,11 +5,12 @@ use super::{DefaultAesthetics, GeomTrait, GeomType};
 use crate::{
     naming,
     plot::{
-        geom::types::get_column_name, DefaultAestheticValue, DefaultParamValue, ParamConstraint,
-        ParamDefinition, ParameterValue, Parameters, StatResult,
+        geom::types::{get_column_name, require_column_name},
+        DefaultAestheticValue, DefaultParamValue, ParamConstraint, ParamDefinition, ParameterValue,
+        Parameters, StatResult,
     },
     reader::SqlDialect,
-    GgsqlError, Mappings, Result,
+    Mappings, Result,
 };
 /// Gaussian kernel normalization constant: 1/sqrt(2*pi)
 /// Precomputed at compile time to avoid repeated SQRT and PI() calls in SQL
@@ -107,18 +108,11 @@ impl GeomTrait for Density {
         parameters: &Parameters,
         _execute_query: &dyn Fn(&str) -> crate::Result<crate::DataFrame>,
         dialect: &dyn SqlDialect,
-        aesthetic_ctx: &crate::plot::aesthetic::AestheticContext,
+        _aesthetic_ctx: &crate::plot::aesthetic::AestheticContext,
     ) -> crate::Result<super::StatResult> {
         // Density geom: no tails limit (don't set tails parameter, defaults to None)
         stat_density(
-            query,
-            aesthetics,
-            "pos1",
-            None,
-            group_by,
-            parameters,
-            dialect,
-            aesthetic_ctx,
+            query, aesthetics, "pos1", None, group_by, parameters, dialect,
         )
     }
 }
@@ -156,12 +150,8 @@ pub(crate) fn stat_density(
     group_by: &[String],
     parameters: &Parameters,
     dialect: &dyn SqlDialect,
-    aesthetic_ctx: &crate::plot::aesthetic::AestheticContext,
 ) -> Result<StatResult> {
-    let value = get_column_name(aesthetics, value_aesthetic).ok_or_else(|| {
-        let name = aesthetic_ctx.map_internal_to_user(value_aesthetic);
-        GgsqlError::ValidationError(format!("Density requires '{}' aesthetic mapping", name))
-    })?;
+    let value = require_column_name(aesthetics, value_aesthetic);
     let smooth = smooth_aesthetic.and_then(|smth| get_column_name(aesthetics, smth));
     let weight = get_column_name(aesthetics, "weight");
 
@@ -181,7 +171,7 @@ pub(crate) fn stat_density(
         dialect,
     );
     let grid_cte = build_grid_cte(group_by, 512, tails, dialect);
-    let kernel = choose_kde_kernel(parameters, smooth)?;
+    let kernel = choose_kde_kernel(parameters, smooth);
 
     let density_query = compute_density(
         value_aesthetic,
@@ -298,15 +288,11 @@ fn silverman_rule(
     format!("{adjust} * {min_expr} * POWER(1.0 * COUNT(*), -0.2)")
 }
 
-fn choose_kde_kernel(parameters: &Parameters, smooth: Option<String>) -> Result<String> {
-    let kernel = match parameters.get("kernel") {
-        Some(ParameterValue::String(krnl)) => krnl.as_str(),
-        _ => {
-            return Err(GgsqlError::ValidationError(
-                "The density's `kernel` parameter must be a string.".to_string(),
-            ));
-        }
+fn choose_kde_kernel(parameters: &Parameters, smooth: Option<String>) -> String {
+    let ParameterValue::String(kernel) = parameters.get("kernel").unwrap() else {
+        unreachable!("kernel validated by ParamConstraint::string_option")
     };
+    let kernel = kernel.as_str();
 
     // Shorthand
     let u2 = "(grid.x - data.val) * (grid.x - data.val) / (bandwidth.bw * bandwidth.bw)";
@@ -341,29 +327,17 @@ fn choose_kde_kernel(parameters: &Parameters, smooth: Option<String>) -> Result<
             "CASE WHEN {u_abs} <= 1 THEN 0.7853981633974483 * COS(1.5707963267948966 * {u_abs}) ELSE 0 END",
             u_abs = u_abs
         ),
-        _ => {
-            return Err(GgsqlError::ValidationError(format!(
-            "The density's `kernel` parameter must be one of \"gaussian\", \"epanechnikov\", \"triangular\",
-            \"rectangular\", \"uniform\", \"biweight\", \"quartic\", \"cosine\", not {kernel}.",
-            kernel = kernel
-        )));
-        }
+        // Arms must cover KERNEL_VALUES, which validates the parameter up front.
+        _ => unreachable!("kernel validated by ParamConstraint::string_option"),
     };
     if let Some(smth) = smooth {
         // Nadaraya-Watson estimator: E[Y|X=x] = Σ(K((x-xi)/h) × yi) / Σ(K((x-xi)/h))
         // The bandwidth h cancels in the numerator and denominator ratio
-        Ok(format!(
-            "SUM(data.weight * ({kernel}) * ({smth})) / SUM(data.weight * ({kernel}))",
-            kernel = kernel,
-            smth = smth
-        ))
+        format!("SUM(data.weight * ({kernel}) * ({smth})) / SUM(data.weight * ({kernel}))",)
     } else {
         // Use weighted sum for density computation
         // Weighted: density = (1/h) × Σ(wi × K((x-xi)/h)) / Σwi
-        Ok(format!(
-            "SUM(data.weight * ({kernel})) / MIN(bandwidth.bw)",
-            kernel = kernel
-        ))
+        format!("SUM(data.weight * ({kernel})) / MIN(bandwidth.bw)")
     }
 }
 
@@ -672,7 +646,7 @@ mod tests {
         let bw_cte = density_sql_bandwidth(query, &groups, "x", &parameters, &AnsiDialect);
         let data_cte = build_data_cte("x", None, None, query, &groups, &AnsiDialect);
         let grid_cte = build_grid_cte(&groups, 512, None, &AnsiDialect);
-        let kernel = choose_kde_kernel(&parameters, None).expect("kernel should be valid");
+        let kernel = choose_kde_kernel(&parameters, None);
         let sql = compute_density(
             "x",
             &groups,
@@ -751,7 +725,7 @@ mod tests {
         let bw_cte = density_sql_bandwidth(query, &groups, "x", &parameters, &AnsiDialect);
         let data_cte = build_data_cte("x", None, None, query, &groups, &AnsiDialect);
         let grid_cte = build_grid_cte(&groups, 512, None, &AnsiDialect);
-        let kernel = choose_kde_kernel(&parameters, None).expect("kernel should be valid");
+        let kernel = choose_kde_kernel(&parameters, None);
         let sql = compute_density(
             "x",
             &groups,
@@ -935,7 +909,7 @@ mod tests {
         let data_cte = build_data_cte("x", None, None, query, &groups, &AnsiDialect);
         // Use wide range to capture essentially all density mass
         let grid_cte = build_grid_cte(&groups, 512, None, &AnsiDialect);
-        let kernel = choose_kde_kernel(&parameters, None).expect("kernel should be valid");
+        let kernel = choose_kde_kernel(&parameters, None);
         let sql = compute_density(
             "x",
             &groups,
@@ -1026,22 +1000,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn test_kernel_invalid() {
-        let parameters = crate::params! { "kernel" => "invalid_kernel" };
-
-        let result = choose_kde_kernel(&parameters, None);
-
-        assert!(result.is_err());
-        match result {
-            Err(GgsqlError::ValidationError(msg)) => {
-                assert!(msg.contains("kernel"));
-                assert!(msg.contains("invalid_kernel"));
-            }
-            _ => panic!("Expected ValidationError"),
-        }
-    }
-
     #[cfg(feature = "duckdb")]
     #[test]
     fn test_weighted_vs_unweighted_density() {
@@ -1052,7 +1010,7 @@ mod tests {
 
         let bw_cte = density_sql_bandwidth(query, &groups, "x", &parameters, &AnsiDialect);
         let grid_cte = build_grid_cte(&groups, 100, None, &AnsiDialect);
-        let kernel = choose_kde_kernel(&parameters, None).expect("kernel should be valid");
+        let kernel = choose_kde_kernel(&parameters, None);
 
         // Unweighted (default weights of 1.0)
         let data_cte_unweighted = build_data_cte("x", None, None, query, &groups, &AnsiDialect);
@@ -1223,7 +1181,7 @@ mod tests {
         let bw_cte = density_sql_bandwidth(query, &groups, "x", &parameters, &AnsiDialect);
         let data_cte = build_data_cte("x", None, None, query, &groups, &AnsiDialect);
         let grid_cte = build_grid_cte(&groups, 512, None, &AnsiDialect);
-        let kernel = choose_kde_kernel(&parameters, None).expect("kernel should be valid");
+        let kernel = choose_kde_kernel(&parameters, None);
         let sql = compute_density(
             "x",
             &groups,
@@ -1259,35 +1217,6 @@ mod tests {
         println!(
             "Ops:     0 SQRT/PI()/POW() calls, {} multiplications/divisions per run (optimized)",
             512_000
-        );
-    }
-
-    // =========================================================================
-    // Internal aesthetic names must not appear in stat error messages
-    // =========================================================================
-
-    #[test]
-    fn stat_density_missing_value_aesthetic_emits_user_facing_name() {
-        let mappings = crate::Mappings::new();
-        let parameters = Parameters::new();
-        let dialect = AnsiDialect;
-        let ctx = crate::plot::aesthetic::AestheticContext::from_static(&["x", "y"], &[]);
-
-        let err = stat_density(
-            "SELECT 1",
-            &mappings,
-            "pos1",
-            None,
-            &[],
-            &parameters,
-            &dialect,
-            &ctx,
-        )
-        .unwrap_err()
-        .to_string();
-        assert_eq!(
-            err,
-            "Validation error: Density requires 'x' aesthetic mapping"
         );
     }
 }

@@ -3,39 +3,28 @@
 //! This module defines faceting configuration for small multiples.
 
 use crate::plot::types::{DefaultParamValue, ParamConstraint, ParamDefinition, Parameters};
-use crate::plot::{AestheticValue, Layer, Mappings, ParameterValue};
+use crate::plot::{Layer, Mappings, ParameterValue};
 use serde::{Deserialize, Serialize};
 
 /// Check facet layout compatibility between the layer mappings and the FACET
 /// clause, mirroring `resolve_facet` on the execute path: `column` (facet2)
 /// without `row` (facet1), or row/column mappings under a wrap FACET clause.
-/// Null literals count as absent; wildcard layers expand to position/material
-/// aesthetics, never facet ones. Runs when no FACET clause exists too, since
-/// the first rule fires exactly then.
+/// Wildcard layers expand to position/material aesthetics, never facet ones.
+/// Runs when no FACET clause exists too, since the first rule fires exactly then.
 pub(crate) fn validate_layout(
     layers: &[Layer],
     global_mappings: &Mappings,
+    aesthetic_ctx: &crate::plot::AestheticContext,
     facet: Option<&Facet>,
 ) -> Vec<String> {
     // Aesthetic names are internal by now: panel → facet1, row → facet1,
     // column → facet2. facet1 + facet2 together mean a grid (row AND column).
-    let non_null = |v: &AestheticValue| !matches!(v, AestheticValue::Literal(ParameterValue::Null));
     let mut has_facet1 = false;
     let mut has_facet2 = false;
     for layer in layers.iter().filter(|l| !l.mappings.wildcard) {
-        let merged = layer.with_global_mappings(global_mappings);
-        has_facet1 = has_facet1
-            || merged
-                .mappings
-                .aesthetics
-                .get("facet1")
-                .is_some_and(non_null);
-        has_facet2 = has_facet2
-            || merged
-                .mappings
-                .aesthetics
-                .get("facet2")
-                .is_some_and(non_null);
+        let merged = layer.with_global_mappings(global_mappings, aesthetic_ctx);
+        has_facet1 = has_facet1 || merged.mappings.aesthetics.contains_key("facet1");
+        has_facet2 = has_facet2 || merged.mappings.aesthetics.contains_key("facet2");
     }
 
     let mut errors = Vec::new();

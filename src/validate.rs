@@ -737,6 +737,47 @@ mod tests {
     }
 
     #[test]
+    fn test_validate_layer_remapping_rejects_unknown_stat_column() {
+        let validated =
+            validate("SELECT 1 AS x VISUALISE x AS x DRAW histogram REMAPPING bogus AS y");
+        assert!(!validated.valid());
+        assert!(validated.errors().iter().any(|e| e
+            .message
+            .contains("REMAPPING references unknown stat column 'bogus'")));
+    }
+
+    #[test]
+    fn test_validate_layer_remapping_rejects_unsupported_target() {
+        let validated =
+            validate("SELECT 1 AS x VISUALISE x AS x DRAW histogram REMAPPING count AS shape");
+        assert!(!validated.valid());
+        assert!(validated.errors().iter().any(|e| e
+            .message
+            .contains("REMAPPING targets unsupported aesthetic 'shape' for geom 'histogram'")));
+    }
+
+    #[test]
+    fn test_validate_place_rejects_mismatched_array_lengths() {
+        let validated = validate(
+            "VISUALISE 1 AS x PLACE text SETTING x => [1, 2, 3], y => [10, 20], \
+             label => ['a', 'b', 'c']",
+        );
+        assert!(!validated.valid());
+        assert!(validated.errors().iter().any(|e| e
+            .message
+            .contains("mismatched array lengths: 'y' has length 2")));
+    }
+
+    #[test]
+    fn test_validate_layer_rejects_literal_weight() {
+        let validated = validate("SELECT 1 AS x VISUALISE x AS x DRAW bar MAPPING 5 AS weight");
+        assert!(!validated.valid());
+        assert!(validated.errors().iter().any(|e| e
+            .message
+            .contains("bar weight aesthetic must be a column, not a literal")));
+    }
+
+    #[test]
     fn test_validate_scale_rejects_continuous_on_facet() {
         let validated = validate(
             "SELECT 1 AS x, 2 AS y, 'a' AS region VISUALISE x AS x, y AS y \
@@ -988,6 +1029,56 @@ mod tests {
         assert!(
             validated.valid(),
             "spatial layer with explicit geometry mapping should be valid: {:?}",
+            validated.errors()
+        );
+    }
+
+    #[test]
+    fn test_validate_globals_not_inherited_when_geom_does_not_support_them() {
+        // `line` has no fill aesthetic, so it doesn't inherit the global
+        // fill mapping — matching execution's filtered merge.
+        let validated =
+            validate("SELECT * FROM t VISUALISE x, y, region AS fill DRAW point DRAW line");
+        assert!(
+            validated.valid(),
+            "expected valid, got: {:?}",
+            validated.errors()
+        );
+
+        // An explicit unsupported mapping still errors.
+        let validated = validate("SELECT * FROM t VISUALISE x, y DRAW line MAPPING region AS fill");
+        assert!(validated
+            .errors()
+            .iter()
+            .any(|e| e.message.contains("does not support")));
+    }
+
+    #[test]
+    fn test_validate_missing_required_aesthetic_uses_user_facing_name() {
+        // Internal names (pos1/pos2) must not leak into the message.
+        let validated = validate("SELECT * FROM t VISUALISE DRAW smooth");
+        assert!(validated.errors().iter().any(|e| {
+            e.message.contains("requires the aesthetic")
+                && e.message.contains("x")
+                && !e.message.contains("pos1")
+                && !e.message.contains("pos2")
+        }));
+    }
+
+    #[test]
+    fn test_validate_null_sentinel_counts_as_absent() {
+        // `null AS y` removes the inherited global y, so the layer is missing
+        // a required aesthetic — validation must say so, not count the
+        // sentinel as a mapping.
+        let query =
+            "SELECT * FROM t VISUALISE a AS x, b AS y DRAW ribbon MAPPING null AS y, null AS xmin";
+        let validated = validate(query);
+        assert!(
+            validated
+                .errors()
+                .iter()
+                .any(|e| e.message.contains("requires the aesthetic") && e.message.contains("ymin")),
+            "expected a missing-ymin error, got: {:?}",
             validated.errors()
         );
     }
