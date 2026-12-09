@@ -55,8 +55,9 @@ pub(crate) fn resolve_table_with_reader(
             )
         })?;
 
-    let facet =
-        crate::table::resolve_facet_settings(&table.facet).map_err(GgsqlError::ValidationError)?;
+    // Settings validated by Table::validate; this fills defaults.
+    let facet = crate::table::resolve_facet_settings(&table.facet)
+        .expect("FACET settings validated by Table::validate");
     let mut titles_map = table.titles.clone();
     let titles = extract_table_titles(&mut titles_map);
 
@@ -68,12 +69,10 @@ pub(crate) fn resolve_table_with_reader(
         reader.execute_sql(&stmt)?;
     }
 
-    let sql =
-        build_table_sql(&source_tree, &table.selection, reader.dialect()).ok_or_else(|| {
-            GgsqlError::ValidationError(
-                "TABULATE has no data source: add a FROM, or a SQL query before it".to_string(),
-            )
-        })?;
+    // `None` only when the query has no data source, which validate()
+    // already rejected.
+    let sql = build_table_sql(&source_tree, &table.selection, reader.dialect())
+        .expect("validate() rejects a TABULATE with no data source");
 
     let df = resolve_selection(reader.execute_sql(&sql)?, &table.selection)?;
 
