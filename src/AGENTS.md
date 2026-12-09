@@ -79,7 +79,7 @@ Don't add a `resolve_settings` that has no caller; don't give a `setup_*` functi
 
 The pipeline that takes a parsed `Plot` (or `Table`) plus a `Reader` and produces a `ResolvedPlot` (or `ResolvedTable`) — typed data per layer, scales resolved, casts applied; for tables, cells laid out with spans, stub and formats. Submodules:
 
-- `mod.rs` — top-level `prepare_data_with_reader()` and validation glue.
+- `mod.rs` — top-level `prepare_plot_data()` and validation glue.
 - `cte.rs` — CTE extraction / materialization for shared subqueries.
 - `schema.rs` — schema inspection, type inference, range computation.
 - `casting.rs` — `TypeRequirement` derivation and cast-target selection.
@@ -126,7 +126,7 @@ Sufficiently large to have its own [`plot/AGENTS.md`](plot/AGENTS.md). It holds 
 
 ### `doc/`
 
-Just `API.md` — the public Rust API reference for `Reader::execute`, `Writer::render`, `validate`, `ResolvedSpec`, `Validated`, `Metadata`. End-user docs live in `/doc/`, not here.
+Just `API.md` — the public Rust API reference for `Reader::execute`, `Writer::render`, `validate`, `ResolvedSpec`, `ResolvedQuery`, `Metadata`. End-user docs live in `/doc/`, not here.
 
 ## Public API quick reference
 

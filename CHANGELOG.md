@@ -45,9 +45,12 @@ determines whether text boxes get drawn and additional settings `padding`,
 
 ### Changed
 
-- `validate()` now reports plot layers that have no data source (no layer
-  `FROM` and no preceding SQL), instead of only failing at execution time.
-
+- **Breaking** query validation has been reworked to only parse the full query
+  once. Generally, it has become more strict and no longer muffles errors
+  about misspecified aesthetics.
+    - Removal of `Validated` struct
+    - Signature change to `validate() -> ResolvedQuery`
+    - `prepare_data_with_reader()` no longer public API
 - **Breaking**: The `SCALE ... RENAMING` sub clause is renamed to 
   `SCALE ... LABEL`.
 - **Breaking**: The `LABEL` clause is renamed to `TITLE`. The keyword `title`
