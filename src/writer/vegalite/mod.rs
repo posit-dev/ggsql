@@ -1197,7 +1197,7 @@ impl Writer for VegaLiteWriter {
             // We already checked the supported aesthetics during execution.
             // They'd fail now because delayed have to
             layer
-                .validate_mapping(&spec.aesthetic_context, true)
+                .validate_mapping(&spec.get_aesthetic_context(), true)
                 .map_err(|e| {
                     GgsqlError::ValidationError(format!("Layer validation failed: {}", e))
                 })?;

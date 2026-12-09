@@ -177,7 +177,7 @@ impl Layer {
     /// 3. No unsupported/exotic aesthetics are mapped
     ///
     /// # Parameters
-    /// - `context`: Optional aesthetic context for translating internal → user-facing names
+    /// - `context`: Aesthetic context for translating internal → user-facing names
     /// - `include_delayed`: If true, allows delayed aesthetics (stat-produced). Use `true` for
     ///   writer validation, `false` for execution validation.
     ///
@@ -185,17 +185,11 @@ impl Layer {
     /// `Ok(())` if validation passes, or `Err(message)` with a user-friendly error message.
     pub fn validate_mapping(
         &self,
-        context: &Option<AestheticContext>,
+        context: &AestheticContext,
         include_delayed: bool,
     ) -> std::result::Result<(), String> {
-        // If there is aesthetic context, translate to user-facing form
-        let translate = |aes: &str| -> String {
-            let name = match context {
-                Some(ctx) => ctx.map_internal_to_user(aes),
-                None => aes.to_string(),
-            };
-            format!("`{}`", name)
-        };
+        let translate =
+            |aes: &str| -> String { format!("`{}`", context.map_internal_to_user(aes)) };
 
         // Check if all required aesthetics exist. The Aggregate stat replaces
         // mapped values in place — it never synthesises new aesthetics — so
@@ -276,11 +270,12 @@ impl Layer {
         .collect();
 
         // At this point in execution we don't know orientation yet,
-        // so we'll approve both flipped and upflipped aesthetics.
-        if let Some(ctx) = context {
-            let flipped: Vec<String> = supported.iter().map(|aes| ctx.flip_position(aes)).collect();
-            supported.extend(flipped);
-        }
+        // so we'll approve both flipped and unflipped aesthetics.
+        let flipped: Vec<String> = supported
+            .iter()
+            .map(|aes| context.flip_position(aes))
+            .collect();
+        supported.extend(flipped);
 
         // Check if any unsupported mappings are present
         let mut extra = Vec::new();
@@ -595,7 +590,7 @@ impl Layer {
                     .entry("geometry".to_string())
                     .or_insert(AestheticValue::standard_column("geometry".to_string()));
             }
-            if let Err(e) = layer.validate_mapping(&Some(aesthetic_context.clone()), false) {
+            if let Err(e) = layer.validate_mapping(aesthetic_context, false) {
                 errors.push(e);
             }
         }
@@ -619,7 +614,7 @@ impl Layer {
             errors.push(e);
         }
 
-        if let Err(e) = layer.validate_remappings(Some(aesthetic_context)) {
+        if let Err(e) = layer.validate_remappings(aesthetic_context) {
             errors.push(e);
         }
 
@@ -693,15 +688,8 @@ impl Layer {
     /// source.
     pub fn validate_remappings(
         &self,
-        aesthetic_ctx: Option<&AestheticContext>,
+        aesthetic_ctx: &AestheticContext,
     ) -> std::result::Result<(), String> {
-        let translate = |aes: &str| -> String {
-            match aesthetic_ctx {
-                Some(ctx) => ctx.map_internal_to_user(aes),
-                None => aes.to_string(),
-            }
-        };
-
         // Targets may name any aesthetic the geom knows, including Delayed
         // ones from stat transforms.
         let aesthetics_info = self.geom.aesthetics();
@@ -709,7 +697,7 @@ impl Layer {
             if !aesthetics_info.contains(target_aesthetic) {
                 return Err(format!(
                     "REMAPPING targets unsupported aesthetic '{}' for geom '{}'",
-                    translate(target_aesthetic),
+                    aesthetic_ctx.map_internal_to_user(target_aesthetic),
                     self.geom
                 ));
             }
@@ -941,7 +929,7 @@ mod tests {
         // Missing both pos2min and pos1min (required by ribbon)
 
         let ctx = AestheticContext::from_static(&["x", "y"], &[]);
-        let result = layer.validate_mapping(&Some(ctx), false);
+        let result = layer.validate_mapping(&ctx, false);
         assert!(result.is_err());
         let err = result.unwrap_err();
         assert!(
@@ -971,7 +959,7 @@ mod tests {
         );
 
         let ctx = AestheticContext::from_static(&["x", "y"], &[]);
-        let result = layer.validate_mapping(&Some(ctx), false);
+        let result = layer.validate_mapping(&ctx, false);
         assert!(result.is_err());
         let err = result.unwrap_err();
         assert!(
@@ -1006,7 +994,7 @@ mod tests {
         );
 
         let ctx = AestheticContext::from_static(&["x", "y"], &[]);
-        let result = layer.validate_mapping(&Some(ctx), false);
+        let result = layer.validate_mapping(&ctx, false);
         assert!(result.is_ok());
     }
 
@@ -1030,7 +1018,7 @@ mod tests {
         );
 
         let ctx = AestheticContext::from_static(&["x", "y"], &[]);
-        let result = layer.validate_mapping(&Some(ctx), false);
+        let result = layer.validate_mapping(&ctx, false);
         assert!(result.is_ok());
     }
 

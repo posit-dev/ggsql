@@ -153,7 +153,7 @@ pub trait GeomTrait: std::fmt::Debug + std::fmt::Display + Send + Sync {
     fn validate_aesthetics(
         &self,
         _mappings: &crate::Mappings,
-        _aesthetic_ctx: &Option<AestheticContext>,
+        _aesthetic_ctx: &AestheticContext,
         _parameters: &HashMap<String, ParameterValue>,
     ) -> std::result::Result<(), String> {
         Ok(())
@@ -906,7 +906,7 @@ impl Geom {
     pub fn validate_aesthetics(
         &self,
         mappings: &Mappings,
-        aesthetic_ctx: &Option<AestheticContext>,
+        aesthetic_ctx: &AestheticContext,
         parameters: &HashMap<String, ParameterValue>,
     ) -> std::result::Result<(), String> {
         self.0

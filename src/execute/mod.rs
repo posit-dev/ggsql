@@ -59,15 +59,8 @@ use crate::reader::DuckDBReader;
 fn validate_layers(
     layers: &[Layer],
     layer_schemas: &[Schema],
-    aesthetic_context: &Option<AestheticContext>,
+    aesthetic_context: &AestheticContext,
 ) -> Result<()> {
-    let translate = |aes: &str| -> String {
-        match aesthetic_context {
-            Some(ctx) => ctx.map_internal_to_user(aes),
-            None => aes.to_string(),
-        }
-    };
-
     for (idx, (layer, schema)) in layers.iter().zip(layer_schemas.iter()).enumerate() {
         let schema_columns: HashSet<&str> = schema.iter().map(|c| c.name.as_str()).collect();
         let supported = layer.geom.aesthetics().supported();
@@ -96,7 +89,7 @@ fn validate_layers(
                     return Err(GgsqlError::ValidationError(format!(
                         "Layer {}: aesthetic '{}' references non-existent column '{}'",
                         idx + 1,
-                        translate(aesthetic),
+                        aesthetic_context.map_internal_to_user(aesthetic),
                         col_name
                     )));
                 }
@@ -1180,11 +1173,8 @@ pub(crate) fn prepare_plot_data(
 
     // Validate all layers against their schemas
     // This must happen BEFORE build_layer_query because stat transforms remove consumed aesthetics
-    validate_layers(
-        &specs[0].layers,
-        &layer_schemas,
-        &specs[0].aesthetic_context,
-    )?;
+    let aesthetic_ctx = specs[0].get_aesthetic_context();
+    validate_layers(&specs[0].layers, &layer_schemas, &aesthetic_ctx)?;
 
     // Allow geoms to adjust mappings based on their specific logic
     // (e.g., rule geom converts pos1/pos2 to AnnotationColumn when slope is present)
@@ -3560,7 +3550,7 @@ mod tests {
                 AestheticValue::standard_column("present_y"),
             );
             let schema: Schema = vec![col("present_y")];
-            let ctx = Some(AestheticContext::from_static(&["x", "y"], &[]));
+            let ctx = AestheticContext::from_static(&["x", "y"], &[]);
 
             let err = validate_layers(&[layer], &[schema], &ctx)
                 .unwrap_err()
@@ -3583,7 +3573,7 @@ mod tests {
                 AestheticValue::standard_column("present_radius"),
             );
             let schema: Schema = vec![col("present_radius")];
-            let ctx = Some(AestheticContext::from_static(&["angle", "radius"], &[]));
+            let ctx = AestheticContext::from_static(&["angle", "radius"], &[]);
 
             let err = validate_layers(&[layer], &[schema], &ctx)
                 .unwrap_err()
@@ -3598,7 +3588,7 @@ mod tests {
         fn aesthetic_column_missing_translates_pos2_to_y_under_cartesian() {
             let layer = point_layer_with_mapping("pos2", "missing");
             let schema: Schema = vec![col("present_x"), col("present_y")];
-            let ctx = Some(AestheticContext::from_static(&["x", "y"], &[]));
+            let ctx = AestheticContext::from_static(&["x", "y"], &[]);
 
             // pos2 is overridden to point at "missing" by point_layer_with_mapping
             let err = validate_layers(&[layer], &[schema], &ctx)
@@ -3615,7 +3605,7 @@ mod tests {
             // Material aesthetics (color, size, etc.) should round-trip unchanged.
             let layer = point_layer_with_mapping("color", "missing");
             let schema: Schema = vec![col("present_x"), col("present_y")];
-            let ctx = Some(AestheticContext::from_static(&["x", "y"], &[]));
+            let ctx = AestheticContext::from_static(&["x", "y"], &[]);
 
             let err = validate_layers(&[layer], &[schema], &ctx)
                 .unwrap_err()
