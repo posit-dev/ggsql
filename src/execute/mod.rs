@@ -25,7 +25,7 @@ mod table;
 pub use casting::TypeRequirement;
 pub use cte::CteDefinition;
 pub use schema::TypeInfo;
-pub use table::resolve_table_with_reader;
+pub(crate) use table::resolve_table_with_reader;
 
 use crate::naming;
 use crate::parser;
@@ -34,6 +34,7 @@ use crate::plot::facet::{resolve_properties as resolve_facet_properties, FacetDa
 use crate::plot::layer::is_transposed;
 use crate::plot::projection::resolve_projection_properties;
 use crate::plot::{AestheticValue, Layer, Scale, ScaleTypeKind, Schema};
+use crate::validate::ResolvedQuery;
 use crate::{DataFrame, DataSource, GgsqlError, Plot, Result, Spec};
 use std::collections::{HashMap, HashSet};
 
@@ -55,18 +56,11 @@ use crate::reader::DuckDBReader;
 /// - Partition_by columns exist in schema
 /// - Remapping target aesthetics are supported by geom
 /// - Remapping source columns are valid stat columns for geom
-fn validate(
+fn validate_layers(
     layers: &[Layer],
     layer_schemas: &[Schema],
-    aesthetic_context: &Option<AestheticContext>,
+    aesthetic_context: &AestheticContext,
 ) -> Result<()> {
-    let translate = |aes: &str| -> String {
-        match aesthetic_context {
-            Some(ctx) => ctx.map_internal_to_user(aes),
-            None => aes.to_string(),
-        }
-    };
-
     for (idx, (layer, schema)) in layers.iter().zip(layer_schemas.iter()).enumerate() {
         let schema_columns: HashSet<&str> = schema.iter().map(|c| c.name.as_str()).collect();
         let supported = layer.geom.aesthetics().supported();
@@ -76,11 +70,9 @@ fn validate(
             .validate_mapping(aesthetic_context, false)
             .map_err(|e| GgsqlError::ValidationError(format!("Layer {}: {}", idx + 1, e)))?;
 
-        // Validate SETTING parameters are valid for this geom
-        layer
-            .validate_settings()
-            .map_err(|e| GgsqlError::ValidationError(format!("Layer {}: {}", idx + 1, e)))?;
-
+        // SETTING validity and REMAPPING target/source validity were checked
+        // by Layer::validate in the validate step; what remains here needs
+        // the query result's schema.
         // Validate aesthetic columns exist in schema
         for (aesthetic, value) in &layer.mappings.aesthetics {
             // Only validate aesthetics supported by this geom
@@ -97,7 +89,7 @@ fn validate(
                     return Err(GgsqlError::ValidationError(format!(
                         "Layer {}: aesthetic '{}' references non-existent column '{}'",
                         idx + 1,
-                        translate(aesthetic),
+                        aesthetic_context.map_internal_to_user(aesthetic),
                         col_name
                     )));
                 }
@@ -112,58 +104,6 @@ fn validate(
                     idx + 1,
                     col
                 )));
-            }
-        }
-
-        // Validate remapping target aesthetics are supported by geom
-        // REMAPPING can target any aesthetic (including Delayed ones from stat transforms)
-        let aesthetics_info = layer.geom.aesthetics();
-        for target_aesthetic in layer.remappings.aesthetics.keys() {
-            if !aesthetics_info.contains(target_aesthetic) {
-                return Err(GgsqlError::ValidationError(format!(
-                    "Layer {}: REMAPPING targets unsupported aesthetic '{}' for geom '{}'",
-                    idx + 1,
-                    translate(target_aesthetic),
-                    layer.geom
-                )));
-            }
-        }
-
-        // Validate remapping source columns are valid stat columns for this geom.
-        // Geoms that opt into the Aggregate stat (`supports_aggregate`) also accept
-        // `aggregate`, `count`, and any position aesthetic name as a stat source.
-        let valid_stat_columns = layer.geom.implicit_valid_stat_columns();
-        let supports_aggregate = layer.geom.supports_aggregate();
-        for stat_value in layer.remappings.aesthetics.values() {
-            if let Some(stat_col) = stat_value.column_name() {
-                let is_aggregate_stat_col = supports_aggregate
-                    && (stat_col == "aggregate"
-                        || stat_col == "count"
-                        || crate::plot::aesthetic::is_position_aesthetic(stat_col));
-                if !valid_stat_columns.contains(&stat_col) && !is_aggregate_stat_col {
-                    if valid_stat_columns.is_empty() && !supports_aggregate {
-                        return Err(GgsqlError::ValidationError(format!(
-                            "Layer {}: REMAPPING not supported for geom '{}' (no stat transform)",
-                            idx + 1,
-                            layer.geom
-                        )));
-                    } else {
-                        let mut valid: Vec<String> =
-                            valid_stat_columns.iter().map(|s| s.to_string()).collect();
-                        if supports_aggregate {
-                            valid.push("aggregate".to_string());
-                            valid.push("count".to_string());
-                        }
-                        let valid_refs: Vec<&str> = valid.iter().map(|s| s.as_str()).collect();
-                        return Err(GgsqlError::ValidationError(format!(
-                            "Layer {}: REMAPPING references unknown stat column '{}'. Valid stat columns for geom '{}' are: {}",
-                            idx + 1,
-                            stat_col,
-                            layer.geom,
-                            crate::and_list(&valid_refs)
-                        )));
-                    }
-                }
             }
         }
     }
@@ -261,14 +201,6 @@ fn normalize_column_references(specs: &mut [Plot], layer_schemas: &[Schema]) {
 // Global Mapping & Color Splitting
 // =============================================================================
 
-/// Check if an aesthetic value is a null sentinel (explicit removal marker)
-fn is_null_sentinel(value: &AestheticValue) -> bool {
-    matches!(
-        value,
-        AestheticValue::Literal(crate::plot::ParameterValue::Null)
-    )
-}
-
 /// Merge global mappings into layer aesthetics and expand wildcards
 ///
 /// This function performs smart wildcard expansion with schema awareness:
@@ -288,32 +220,10 @@ fn merge_global_mappings_into_layers(specs: &mut [Plot], layer_schemas: &[Schema
             }
 
             let supported = layer.geom.aesthetics().supported();
-            let all_names = layer.geom.aesthetics().names();
             let schema_columns: HashSet<&str> = schema.iter().map(|c| c.name.as_str()).collect();
 
             // 1. First merge explicit global aesthetics (layer overrides global)
-            // Note: facet aesthetics (panel, row, column) are also accepted,
-            // as they apply to all layers regardless of geom support
-            // Note: Use all_names (not supported) so that Delayed aesthetics like
-            // pos2 on histogram can be targeted by explicit global mappings, matching
-            // the behavior of layer-level MAPPING
-            // Note: Also accept flipped position counterparts so bidirectional geoms
-            // (e.g., range: pos1+pos2min+pos2max or pos2+pos1min+pos1max) can
-            // receive globals from either orientation.
-            for (aesthetic, value) in &spec.global_mappings.aesthetics {
-                let is_facet_aesthetic = crate::plot::scale::is_facet_aesthetic(aesthetic.as_str());
-                let flipped = aesthetic_ctx.flip_position(aesthetic);
-                if all_names.contains(&aesthetic.as_str())
-                    || all_names.contains(&flipped.as_str())
-                    || is_facet_aesthetic
-                {
-                    layer
-                        .mappings
-                        .aesthetics
-                        .entry(aesthetic.clone())
-                        .or_insert(value.clone());
-                }
-            }
+            layer.inherit_global_mappings(&spec.global_mappings, &aesthetic_ctx);
 
             // 2. Smart wildcard expansion: only expand to columns that exist in schema
             let has_wildcard = layer.mappings.wildcard || spec.global_mappings.wildcard;
@@ -349,10 +259,7 @@ fn merge_global_mappings_into_layers(specs: &mut [Plot], layer_schemas: &[Schema
             }
 
             // Remove null sentinel mappings (explicit "don't inherit" markers)
-            layer
-                .mappings
-                .aesthetics
-                .retain(|_, value| !is_null_sentinel(value));
+            layer.mappings.strip_null_sentinels();
         }
     }
 }
@@ -413,38 +320,11 @@ fn resolve_aesthetic_aliases(spec: &mut Plot) {
             }
             spec.scales.remove(idx);
         }
+    }
 
-        // 2. Split alias mapping and parameters in each layer
-        for layer in &mut spec.layers {
-            let aesthetics = layer.geom.aesthetics();
-
-            // Split mapping
-            if let Some(value) = layer.mappings.aesthetics.get(alias).cloned() {
-                for &target in targets {
-                    if aesthetics.is_supported(target) {
-                        layer
-                            .mappings
-                            .aesthetics
-                            .entry(target.to_string())
-                            .or_insert(value.clone());
-                    }
-                }
-                layer.mappings.aesthetics.remove(alias);
-            }
-
-            // Split parameter (SETTING)
-            if let Some(value) = layer.parameters.get(alias).cloned() {
-                for &target in targets {
-                    if aesthetics.is_supported(target) {
-                        layer
-                            .parameters
-                            .entry(target.to_string())
-                            .or_insert(value.clone());
-                    }
-                }
-                layer.parameters.remove(alias);
-            }
-        }
+    // 2. Split alias mappings and parameters in each layer
+    for layer in &mut spec.layers {
+        layer.resolve_aesthetic_aliases();
     }
 }
 
@@ -724,13 +604,15 @@ fn handle_missing_facet_columns(
 /// 5. If no FACET clause: infer layout from layer mappings
 ///
 /// Returns:
-/// - `Ok(Some(Facet))` - Resolved facet configuration
-/// - `Ok(None)` - No faceting needed
-/// - `Err(...)` - Validation error
+/// - `Some(Facet)` - Resolved facet configuration
+/// - `None` - No faceting needed
+///
+/// Layout/mapping compatibility (column without row, row/column under a wrap
+/// FACET clause) is checked by `Plot::validate` in the validate step.
 fn resolve_facet(
     layers: &[crate::plot::Layer],
     existing_facet: Option<crate::plot::Facet>,
-) -> Result<Option<crate::plot::Facet>> {
+) -> Option<crate::plot::Facet> {
     use crate::plot::facet::FacetLayout;
     use crate::plot::scale::is_facet_aesthetic;
 
@@ -753,15 +635,6 @@ fn resolve_facet(
         }
     }
 
-    // Validate: Grid requires both facet1 and facet2 (row and column)
-    // Having only facet2 is an error (column without row)
-    if has_facet2 && !has_facet1 {
-        return Err(GgsqlError::ValidationError(
-            "Grid facet layout requires both 'row' and 'column' aesthetics. Missing: 'row'"
-                .to_string(),
-        ));
-    }
-
     // Determine inferred layout from layer mappings
     // facet1 only → wrap layout (originally 'panel')
     // facet1 AND facet2 → grid layout (originally 'row' AND 'column')
@@ -780,38 +653,16 @@ fn resolve_facet(
 
     // If no layer mappings and no FACET clause, no faceting
     if inferred_layout.is_none() && existing_facet.is_none() {
-        return Ok(None);
+        return None;
     }
 
-    // If FACET clause exists, validate compatibility with layer mappings
+    // If FACET clause exists, it wins (layer mappings will override columns)
     if let Some(ref facet) = existing_facet {
-        let is_wrap = facet.is_wrap();
-
-        // Wrap layout (FACET var) but layer has both facet1 AND facet2 (row/column)
-        // This indicates the layer was declared with Grid aesthetics
-        if is_wrap && has_facet2 {
-            return Err(GgsqlError::ValidationError(
-                "FACET clause uses Wrap layout, but layer mappings use 'row'/'column' (Grid layout). \
-                 Remove FACET clause to infer Grid layout, or use 'panel' aesthetic instead.".to_string()
-            ));
-        }
-
-        // Grid layout (FACET row BY col) but layer has only facet1 without facet2
-        // This indicates the layer was declared with Wrap aesthetic (panel only)
-        // Note: Grid layout declared by user means they expect both row and column
-        // If layer only has facet1, it's compatible (will use only row mapping)
-        // This is actually okay - we don't need to error here
-
-        // FACET clause exists and is compatible - use it (layer mappings will override columns)
-        return Ok(Some(facet.clone()));
+        return Some(facet.clone());
     }
 
     // No FACET clause - infer from layer mappings
-    if let Some(layout) = inferred_layout {
-        return Ok(Some(crate::plot::Facet::new(layout)));
-    }
-
-    Ok(None)
+    inferred_layout.map(crate::plot::Facet::new)
 }
 
 // =============================================================================
@@ -1101,57 +952,35 @@ fn execute_setup_statements(source_tree: &parser::SourceTree, reader: &dyn Reade
     Ok(())
 }
 
-/// Build data map from a query using a Reader
-///
-/// This is the main entry point for preparing visualization data from a ggsql query.
-///
-/// # Arguments
-/// * `query` - The full ggsql query string
-/// * `reader` - A Reader implementation for executing SQL
-pub fn prepare_data_with_reader(query: &str, reader: &dyn Reader) -> Result<PreparedData> {
+/// Test helper: prepare plot data straight from a query string.
+#[cfg(test)]
+pub(crate) fn prepare_data_with_reader(query: &str, reader: &dyn Reader) -> Result<PreparedData> {
+    prepare_plot_data(crate::validate::validate(query), reader)
+}
+
+/// Prepare visualization data from a `validate()`d query (`ResolvedQuery`).
+pub(crate) fn prepare_plot_data(
+    resolved: ResolvedQuery,
+    reader: &dyn Reader,
+) -> Result<PreparedData> {
+    resolved.diagnostics.check()?;
+
+    // `None` only accompanies a diagnostics error, which check() returned.
+    let source_tree = resolved.tree.expect("diagnostics checked");
+    let specs = resolved.specs.expect("diagnostics checked");
+    // `execute_with_reader` dispatches on the first spec's kind, so a Plot
+    // is guaranteed here.
+    let mut specs: Vec<Plot> = vec![specs
+        .into_iter()
+        .next()
+        .and_then(Spec::into_plot)
+        .expect("dispatched on the first spec's kind")];
+
     // `execute_query` is the COMPUTE surface for derived/dialect-generated SQL
     // over internal `__ggsql_*` tables. Base source reads (user setup/DML, the
     // global query) call `reader.execute_sql(...)` directly.
     let dialect = reader.dialect();
     let execute_query = |sql: &str| reader.execute_sql_cached(sql);
-
-    // Parse once and create SourceTree
-    let source_tree = parser::SourceTree::new(query)?;
-    source_tree.validate()?;
-
-    // This function only prepares Plot data, so a TABULATE-only query is
-    // rejected here, pointing at `Reader::execute()` instead.
-    let root = source_tree.root();
-    if source_tree
-        .find_node(&root, "(visualise_statement) @viz")
-        .is_none()
-    {
-        let message = if source_tree
-            .find_node(&root, "(tabulate_statement) @tab")
-            .is_some()
-        {
-            "Query has a TABULATE statement but no VISUALISE; \
-             prepare_data_with_reader() only prepares plot data — \
-             use Reader::execute() instead"
-        } else {
-            "No visualization specifications found"
-        };
-        return Err(GgsqlError::ValidationError(message.to_string()));
-    }
-
-    // Build AST from existing tree. Table specs are silently dropped here too
-    // (belt-and-braces after the check above): only visualizations flow
-    // through this pipeline.
-    let mut specs: Vec<Plot> = parser::build_ast(&source_tree)?
-        .into_iter()
-        .filter_map(Spec::into_plot)
-        .collect();
-
-    if specs.is_empty() {
-        return Err(GgsqlError::ValidationError(
-            "No visualization specifications found".to_string(),
-        ));
-    }
 
     execute_setup_statements(&source_tree, reader)?;
 
@@ -1291,7 +1120,7 @@ pub fn prepare_data_with_reader(query: &str, reader: &dyn Reader) -> Result<Prep
 
     // Resolve facet: infer from layer mappings or validate against FACET clause
     // This must happen AFTER merge_global_mappings_into_layers so layer mappings include global aesthetics
-    specs[0].facet = resolve_facet(&specs[0].layers, specs[0].facet.clone())?;
+    specs[0].facet = resolve_facet(&specs[0].layers, specs[0].facet.clone());
 
     // Inject facet variable mappings into layers (only for missing aesthetics)
     // This allows facet aesthetics (facet1, facet2) to flow through the same
@@ -1309,11 +1138,8 @@ pub fn prepare_data_with_reader(query: &str, reader: &dyn Reader) -> Result<Prep
 
     // Validate all layers against their schemas
     // This must happen BEFORE build_layer_query because stat transforms remove consumed aesthetics
-    validate(
-        &specs[0].layers,
-        &layer_schemas,
-        &specs[0].aesthetic_context,
-    )?;
+    let aesthetic_ctx = specs[0].get_aesthetic_context();
+    validate_layers(&specs[0].layers, &layer_schemas, &aesthetic_ctx)?;
 
     // Allow geoms to adjust mappings based on their specific logic
     // (e.g., rule geom converts pos1/pos2 to AnnotationColumn when slope is present)
@@ -1404,15 +1230,6 @@ pub fn prepare_data_with_reader(query: &str, reader: &dyn Reader) -> Result<Prep
     let mut layer_queries: Vec<String> = Vec::new();
 
     for (idx, l) in specs[0].layers.iter_mut().enumerate() {
-        // Validate weight aesthetic is a column, not a literal
-        if let Some(weight_value) = l.mappings.aesthetics.get("weight") {
-            if weight_value.is_literal() {
-                return Err(GgsqlError::ValidationError(
-                    "Bar weight aesthetic must be a column, not a literal".to_string(),
-                ));
-            }
-        }
-
         // Apply default parameter values (e.g., bins=30 for histogram)
         l.apply_default_params();
 
@@ -1610,8 +1427,7 @@ pub fn prepare_data_with_reader(query: &str, reader: &dyn Reader) -> Result<Prep
                 .map(|aes| naming::aesthetic_column(aes))
                 .collect();
             let context = FacetDataContext::from_dataframe(facet_df, &aesthetic_cols);
-            resolve_facet_properties(facet, &context, &position_refs)
-                .map_err(|e| GgsqlError::ValidationError(format!("Facet: {}", e)))?;
+            resolve_facet_properties(facet, &context, &position_refs);
         }
     }
 
@@ -1853,16 +1669,6 @@ mod tests {
         assert!(scale.panels.is_none(), "fixed facet keeps a shared scale");
     }
 
-    #[cfg(feature = "duckdb")]
-    #[test]
-    fn test_prepare_data_no_viz() {
-        let reader = DuckDBReader::from_connection_string("duckdb://memory").unwrap();
-        let query = "SELECT 1 as x, 2 as y";
-
-        let result = prepare_data_with_reader(query, &reader);
-        assert!(result.is_err());
-    }
-
     // Covers `execute_setup_statements`, shared by `prepare_data_with_reader`
     // and `table::resolve_table_with_reader` — exercised once here rather
     // than duplicated at each call site.
@@ -1880,25 +1686,6 @@ mod tests {
             .unwrap();
         let v = df.column("v").unwrap();
         assert_eq!(crate::array_util::value_to_string(v, 0), "42");
-    }
-
-    #[cfg(feature = "duckdb")]
-    #[test]
-    fn test_prepare_data_tabulate_only_points_at_reader_execute() {
-        // A TABULATE-only query points at Reader::execute() instead of the
-        // generic "no specifications" message.
-        let reader = DuckDBReader::from_connection_string("duckdb://memory").unwrap();
-        let query = "TABULATE * FROM sales";
-
-        let result = prepare_data_with_reader(query, &reader);
-        match result {
-            Err(e) => {
-                let message = e.to_string();
-                assert!(message.contains("TABULATE"));
-                assert!(message.contains("Reader::execute()"));
-            }
-            Ok(_) => panic!("expected an error for a TABULATE-only query"),
-        }
     }
 
     #[cfg(feature = "duckdb")]
@@ -2457,10 +2244,8 @@ mod tests {
             // Use internal name "facet1" since resolve_facet is called after transformation
             let layers = vec![make_layer_with_mapping("facet1", "region")];
 
-            let result = resolve_facet(&layers, None).unwrap();
+            let facet = resolve_facet(&layers, None).unwrap();
 
-            assert!(result.is_some());
-            let facet = result.unwrap();
             assert!(facet.is_wrap());
             // Variables should be empty (each layer has its own mapping)
             assert!(facet.get_variables().is_empty());
@@ -2480,26 +2265,11 @@ mod tests {
             );
             let layers = vec![layer];
 
-            let result = resolve_facet(&layers, None).unwrap();
+            let facet = resolve_facet(&layers, None).unwrap();
 
-            assert!(result.is_some());
-            let facet = result.unwrap();
             assert!(facet.is_grid());
             // Variables should be empty
             assert!(facet.get_variables().is_empty());
-        }
-
-        #[test]
-        fn test_resolve_facet_error_incomplete_grid() {
-            // Only facet2 without facet1 is an error (column without row)
-            let layers = vec![make_layer_with_mapping("facet2", "region")];
-
-            let result = resolve_facet(&layers, None);
-
-            assert!(result.is_err());
-            let err = result.unwrap_err().to_string();
-            assert!(err.contains("requires both"));
-            assert!(err.contains("row"));
         }
 
         #[test]
@@ -2510,48 +2280,17 @@ mod tests {
                 variables: vec!["region".to_string()],
             });
 
-            let result = resolve_facet(&layers, Some(existing_facet.clone())).unwrap();
+            let facet = resolve_facet(&layers, Some(existing_facet.clone())).unwrap();
 
-            assert!(result.is_some());
-            let facet = result.unwrap();
             assert!(facet.is_wrap());
             assert_eq!(facet.get_variables(), vec!["region".to_string()]);
-        }
-
-        #[test]
-        fn test_resolve_facet_error_wrap_clause_with_grid_mapping() {
-            // When layer has both facet1 AND facet2 (grid), but FACET clause is Wrap
-            // This should error because the user declared grid aesthetics but FACET says wrap
-            let mut layer = Layer::new(Geom::point());
-            layer.mappings.aesthetics.insert(
-                "facet1".to_string(),
-                AestheticValue::standard_column("category"),
-            );
-            layer.mappings.aesthetics.insert(
-                "facet2".to_string(),
-                AestheticValue::standard_column("year"),
-            );
-            let layers = vec![layer];
-
-            let existing_facet = Facet::new(FacetLayout::Wrap {
-                variables: vec!["region".to_string()],
-            });
-
-            let result = resolve_facet(&layers, Some(existing_facet));
-
-            assert!(result.is_err());
-            let err = result.unwrap_err().to_string();
-            assert!(err.contains("Wrap layout"));
-            assert!(err.contains("row")); // mentions the user-facing name in error
         }
 
         #[test]
         fn test_resolve_facet_no_mappings_no_clause() {
             let layers = vec![Layer::new(Geom::point())];
 
-            let result = resolve_facet(&layers, None).unwrap();
-
-            assert!(result.is_none());
+            assert!(resolve_facet(&layers, None).is_none());
         }
 
         #[test]
@@ -2563,10 +2302,9 @@ mod tests {
                 variables: vec!["region".to_string()],
             });
 
-            // Should succeed - layer mapping takes precedence over FACET clause columns
-            let result = resolve_facet(&layers, Some(existing_facet)).unwrap();
-            assert!(result.is_some());
-            assert!(result.unwrap().is_wrap());
+            // Layer mapping takes precedence over FACET clause columns
+            let facet = resolve_facet(&layers, Some(existing_facet)).unwrap();
+            assert!(facet.is_wrap());
         }
     }
 
@@ -3146,34 +2884,6 @@ mod tests {
 
     #[cfg(feature = "duckdb")]
     #[test]
-    fn test_place_missing_required_aesthetic() {
-        let reader = DuckDBReader::from_connection_string("duckdb://memory").unwrap();
-
-        let query = r#"
-            SELECT 1 AS x, 2 AS y
-            VISUALISE x, y
-            DRAW point
-            PLACE text SETTING x => 5, label => 'Missing y!'
-        "#;
-
-        let result = prepare_data_with_reader(query, &reader);
-        assert!(result.is_err(), "Should fail validation");
-
-        match result {
-            Err(GgsqlError::ValidationError(msg)) => {
-                assert!(
-                    msg.contains("y"),
-                    "Error should mention missing y aesthetic: {}",
-                    msg
-                );
-            }
-            Err(e) => panic!("Expected ValidationError, got: {}", e),
-            Ok(_) => panic!("Expected error, got success"),
-        }
-    }
-
-    #[cfg(feature = "duckdb")]
-    #[test]
     fn test_place_affects_scale_ranges() {
         let reader = DuckDBReader::from_connection_string("duckdb://memory").unwrap();
 
@@ -3370,91 +3080,6 @@ mod tests {
         assert!(
             !line_layer.mappings.aesthetics.contains_key("fill"),
             "line layer should not have fill due to null AS fill"
-        );
-    }
-
-    // ========================================================================
-    // Validation Error Message Tests (User-facing aesthetic names)
-    // ========================================================================
-
-    #[cfg(feature = "duckdb")]
-    #[test]
-    fn test_validation_error_shows_user_facing_names_for_missing_aesthetics() {
-        // Test that validation errors show user-facing names (x, y) instead of internal (pos1, pos2)
-        let reader = DuckDBReader::from_connection_string("duckdb://memory").unwrap();
-
-        reader
-            .connection()
-            .execute(
-                "CREATE TABLE test_data AS SELECT * FROM (VALUES (1, 2)) AS t(a, b)",
-                duckdb::params![],
-            )
-            .unwrap();
-
-        // Query missing required aesthetic 'y' - should show 'y' not 'pos2'.
-        // Use line, which still requires both x and y (point's x is optional).
-        let query = r#"
-            SELECT * FROM test_data
-            VISUALISE
-            DRAW line MAPPING a AS x
-        "#;
-
-        let result = prepare_data_with_reader(query, &reader);
-        assert!(result.is_err(), "Expected validation error");
-
-        let err_msg = match result {
-            Err(e) => e.to_string(),
-            Ok(_) => panic!("Expected error"),
-        };
-        assert!(
-            err_msg.contains("`y`"),
-            "Error should mention user-facing name 'y', got: {}",
-            err_msg
-        );
-        assert!(
-            !err_msg.contains("pos2"),
-            "Error should not mention internal name 'pos2', got: {}",
-            err_msg
-        );
-    }
-
-    #[cfg(feature = "duckdb")]
-    #[test]
-    fn test_validation_error_shows_user_facing_names_for_unsupported_aesthetics() {
-        // Test that validation errors show user-facing names for unsupported aesthetics
-        let reader = DuckDBReader::from_connection_string("duckdb://memory").unwrap();
-
-        reader
-            .connection()
-            .execute(
-                "CREATE TABLE test_data AS SELECT * FROM (VALUES (1, 2, 3)) AS t(a, b, c)",
-                duckdb::params![],
-            )
-            .unwrap();
-
-        // Query with unsupported aesthetic 'xmin' for point - should show 'xmin' not 'pos1min'
-        let query = r#"
-            SELECT * FROM test_data
-            VISUALISE
-            DRAW point MAPPING a AS x, b AS y, c AS xmin
-        "#;
-
-        let result = prepare_data_with_reader(query, &reader);
-        assert!(result.is_err(), "Expected validation error");
-
-        let err_msg = match result {
-            Err(e) => e.to_string(),
-            Ok(_) => panic!("Expected error"),
-        };
-        assert!(
-            err_msg.contains("`xmin`"),
-            "Error should mention user-facing name 'xmin', got: {}",
-            err_msg
-        );
-        assert!(
-            !err_msg.contains("pos1min"),
-            "Error should not mention internal name 'pos1min', got: {}",
-            err_msg
         );
     }
 
@@ -3890,9 +3515,11 @@ mod tests {
                 AestheticValue::standard_column("present_y"),
             );
             let schema: Schema = vec![col("present_y")];
-            let ctx = Some(AestheticContext::from_static(&["x", "y"], &[]));
+            let ctx = AestheticContext::from_static(&["x", "y"], &[]);
 
-            let err = validate(&[layer], &[schema], &ctx).unwrap_err().to_string();
+            let err = validate_layers(&[layer], &[schema], &ctx)
+                .unwrap_err()
+                .to_string();
             assert_eq!(
                 err,
                 "Validation error: Layer 1: aesthetic 'x' references non-existent column 'missing'"
@@ -3911,9 +3538,11 @@ mod tests {
                 AestheticValue::standard_column("present_radius"),
             );
             let schema: Schema = vec![col("present_radius")];
-            let ctx = Some(AestheticContext::from_static(&["angle", "radius"], &[]));
+            let ctx = AestheticContext::from_static(&["angle", "radius"], &[]);
 
-            let err = validate(&[layer], &[schema], &ctx).unwrap_err().to_string();
+            let err = validate_layers(&[layer], &[schema], &ctx)
+                .unwrap_err()
+                .to_string();
             assert_eq!(
                 err,
                 "Validation error: Layer 1: aesthetic 'angle' references non-existent column 'missing'"
@@ -3924,10 +3553,12 @@ mod tests {
         fn aesthetic_column_missing_translates_pos2_to_y_under_cartesian() {
             let layer = point_layer_with_mapping("pos2", "missing");
             let schema: Schema = vec![col("present_x"), col("present_y")];
-            let ctx = Some(AestheticContext::from_static(&["x", "y"], &[]));
+            let ctx = AestheticContext::from_static(&["x", "y"], &[]);
 
             // pos2 is overridden to point at "missing" by point_layer_with_mapping
-            let err = validate(&[layer], &[schema], &ctx).unwrap_err().to_string();
+            let err = validate_layers(&[layer], &[schema], &ctx)
+                .unwrap_err()
+                .to_string();
             assert_eq!(
                 err,
                 "Validation error: Layer 1: aesthetic 'y' references non-existent column 'missing'"
@@ -3939,9 +3570,11 @@ mod tests {
             // Material aesthetics (color, size, etc.) should round-trip unchanged.
             let layer = point_layer_with_mapping("color", "missing");
             let schema: Schema = vec![col("present_x"), col("present_y")];
-            let ctx = Some(AestheticContext::from_static(&["x", "y"], &[]));
+            let ctx = AestheticContext::from_static(&["x", "y"], &[]);
 
-            let err = validate(&[layer], &[schema], &ctx).unwrap_err().to_string();
+            let err = validate_layers(&[layer], &[schema], &ctx)
+                .unwrap_err()
+                .to_string();
             assert_eq!(
                 err,
                 "Validation error: Layer 1: aesthetic 'color' references non-existent column 'missing'"
@@ -3950,19 +3583,10 @@ mod tests {
 
         #[test]
         fn remapping_unsupported_target_translates_pos2_to_y_under_cartesian() {
-            // Histogram has a stat transform and supports REMAPPING, but does
-            // not support `shape`. Aim a remapping at an aesthetic histogram
-            // does support but aliased so we can verify pos→user translation:
-            // route via `pos2` mapped target (the histogram stat output is
-            // `count`).  We need a target the geom actually rejects.  Simpler:
-            // build a Layer manually with a remapping at "pos9" (truly unsupported)
-            // and verify pos translation runs even on an unrecognized name.
-            //
-            // For an end-to-end position translation case, we use a layer with
-            // a histogram geom and a remapping target that becomes "pos1max"
-            // after parser transformation — histogram does not support pos1max
-            // (only pos1 and the delayed pos2). The test here builds the
-            // post-transform state directly.
+            // Build the post-transform state directly: a histogram layer with
+            // a remapping target that is "pos1max" after parser transformation
+            // — histogram does not support pos1max (only pos1 and the delayed
+            // pos2).
             let mut layer = Layer::new(Geom::histogram());
             layer.mappings.aesthetics.insert(
                 "pos1".to_string(),
@@ -3972,13 +3596,15 @@ mod tests {
                 "pos1max".to_string(),
                 AestheticValue::standard_column("count"),
             );
-            let schema: Schema = vec![col("present_x")];
-            let ctx = Some(AestheticContext::from_static(&["x", "y"], &[]));
+            let ctx = AestheticContext::from_static(&["x", "y"], &[]);
 
-            let err = validate(&[layer], &[schema], &ctx).unwrap_err().to_string();
-            assert_eq!(
-                err,
-                "Validation error: Layer 1: REMAPPING targets unsupported aesthetic 'xmax' for geom 'histogram'"
+            let errors = layer.validate(&Default::default(), &ctx);
+            assert!(
+                errors
+                    .iter()
+                    .any(|e| e
+                        == "REMAPPING targets unsupported aesthetic 'xmax' for geom 'histogram'"),
+                "unexpected errors: {errors:?}"
             );
         }
 
@@ -3993,13 +3619,13 @@ mod tests {
                 "pos1max".to_string(),
                 AestheticValue::standard_column("count"),
             );
-            let schema: Schema = vec![col("present_x")];
-            let ctx = Some(AestheticContext::from_static(&["angle", "radius"], &[]));
+            let ctx = AestheticContext::from_static(&["angle", "radius"], &[]);
 
-            let err = validate(&[layer], &[schema], &ctx).unwrap_err().to_string();
-            assert_eq!(
-                err,
-                "Validation error: Layer 1: REMAPPING targets unsupported aesthetic 'anglemax' for geom 'histogram'"
+            let errors = layer.validate(&Default::default(), &ctx);
+            assert!(
+                errors.iter().any(|e| e
+                    == "REMAPPING targets unsupported aesthetic 'anglemax' for geom 'histogram'"),
+                "unexpected errors: {errors:?}"
             );
         }
     }

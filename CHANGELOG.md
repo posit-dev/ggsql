@@ -2,6 +2,13 @@
 
 ### Changed
 
+- **Breaking** query validation has been reworked to only parse the full query
+  once. Generally, it has become more strict and no longer muffles errors
+  about misspecified aesthetics.
+    - Removal of `Validated` struct
+    - Signature change to `validate() -> ResolvedQuery`
+    - `prepare_data_with_reader()` no longer public API
+    - `VISUALISE` without layers is now an error
 - The VS Code / Positron extension has moved to its own repository,
   [posit-dev/ggsql-vscode](https://github.com/posit-dev/ggsql-vscode), and now
   releases on its own schedule. The kernel bundled into its VSIX builds comes

@@ -67,6 +67,10 @@ Grammar lives in [`/tree-sitter-ggsql/`](../tree-sitter-ggsql/) — when adding 
 
 `validate()` ([validate.rs](validate.rs)) runs every check possible with knowledge of the struct alone — no reader, no `DataFrame`, no `Labels`. Anything needing the query result's schema or sibling-clause context is execution's job, in `setup_*` functions under `execute/`.
 
+**Naming.** *Resolve* constructs or fills defaults; *validate* only checks. Bare `validate()` on a struct validates the struct's own state (`Plot::validate`, `Scale::validate`, `Projection::validate`, …) and takes no subject argument; `validate_<thing>(...)` validates external input against the struct's definitions (`Coord::validate_properties`, `Geom::validate_aesthetics`). Struct methods return terse messages; callers own context prefixes ("Layer 1:", "SCALE x:", "PROJECT:").
+
+Every user-written clause struct owns `validate()` (`Layer`, `Scale`, `Facet`, `Projection`, `Spanner`, `Format`, `Summary`), aggregated by `Plot::validate` / `Table::validate`. Fields without one (`Mappings`, `Titles`, `DataSource`) are data carriers whose validity needs context beyond the struct. Two deliberate exceptions to the naming rule: `validate(query) -> ResolvedQuery` is the public front door — it parses and checks, and the name reflects the user-facing promise — and `Scale::validate` reuses resolvers while discarding their products (those resolvers have genuine fill consumers at execution).
+
 The shared machinery lives in `params.rs`: `validate_parameters` (check only; absence is always valid), `with_defaults` (fill defaults; assumes validated input), and `resolve_parameters` = the two composed. Each AST struct exposes what its consumers call:
 
 - `validate_settings()` — called from the struct's `validate()`, which `Table::validate()` aggregates with clause-index prefixes ("SPAN 1: …").
@@ -79,7 +83,7 @@ Don't add a `resolve_settings` that has no caller; don't give a `setup_*` functi
 
 The pipeline that takes a parsed `Plot` (or `Table`) plus a `Reader` and produces a `ResolvedPlot` (or `ResolvedTable`) — typed data per layer, scales resolved, casts applied; for tables, cells laid out with spans, stub and formats. Submodules:
 
-- `mod.rs` — top-level `prepare_data_with_reader()` and validation glue.
+- `mod.rs` — top-level `prepare_plot_data()` and validation glue.
 - `cte.rs` — CTE extraction / materialization for shared subqueries.
 - `schema.rs` — schema inspection, type inference, range computation.
 - `casting.rs` — `TypeRequirement` derivation and cast-target selection.
@@ -126,7 +130,7 @@ Sufficiently large to have its own [`plot/AGENTS.md`](plot/AGENTS.md). It holds 
 
 ### `doc/`
 
-Just `API.md` — the public Rust API reference for `Reader::execute`, `Writer::render`, `validate`, `ResolvedSpec`, `Validated`, `Metadata`. End-user docs live in `/doc/`, not here.
+Just `API.md` — the public Rust API reference for `Reader::execute`, `Writer::render`, `validate`, `ResolvedSpec`, `ResolvedQuery`, `Metadata`. End-user docs live in `/doc/`, not here.
 
 ## Public API quick reference
 

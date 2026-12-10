@@ -193,7 +193,7 @@ mod tests {
             );
         }
         let ctx = AestheticContext::from_static(&["x", "y"], &[]);
-        layer.validate_mapping(&Some(ctx), false)
+        layer.validate_mapping(&ctx, false)
     }
 
     #[test]

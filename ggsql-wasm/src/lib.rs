@@ -4,10 +4,10 @@ use arrow::array::{
 };
 use ggsql::array_util::value_to_string;
 use ggsql::naming::DATA_PREFIX;
+use ggsql::parser::SourceTree;
 use ggsql::reader::sqlite::SqliteReader;
 use ggsql::reader::Reader;
 use ggsql::reader::{ResolvedPlot, ResolvedSpec};
-use ggsql::validate::validate;
 use ggsql::writer::{HtmlWriter, SvgWriter, Writer};
 use ggsql::DataFrame;
 use serde_json::json;
@@ -276,10 +276,7 @@ impl GgsqlContext {
 
     /// Check whether a query contains a VISUALISE or TABULATE clause
     pub fn has_visual(&self, query: &str) -> bool {
-        match validate(query) {
-            Ok(v) => v.has_spec(),
-            Err(_) => false,
-        }
+        SourceTree::new(query).is_ok_and(|st| st.has_spec())
     }
 
     /// Execute SQL-only query and return JSON with columns/rows

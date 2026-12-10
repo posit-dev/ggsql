@@ -102,6 +102,12 @@ mod tests {
     }
 
     #[test]
+    fn validate_settings_rejects_an_unknown_setting() {
+        let settings = crate::params! { "bogus" => 1.0 };
+        assert!(validate_settings(&Some(table_facet(settings))).is_err());
+    }
+
+    #[test]
     fn validate_settings_accepts_none_and_defaults() {
         assert!(validate_settings(&None).is_ok());
         assert!(validate_settings(&Some(table_facet(Parameters::new()))).is_ok());

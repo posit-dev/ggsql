@@ -118,6 +118,49 @@ impl Scale {
         }
     }
 
+    /// Whether the scale has an explicit Continuous type.
+    pub fn is_continuous(&self) -> bool {
+        self.scale_type
+            .as_ref()
+            .is_some_and(|t| t.scale_type_kind() == super::scale_type::ScaleTypeKind::Continuous)
+    }
+
+    /// Validate everything checkable without the query result's schema.
+    /// Returns one message per problem found, prefixed with the user-facing
+    /// aesthetic name (scale aesthetics are internal by validation time).
+    pub fn validate(&self, aesthetic_context: &crate::plot::AestheticContext) -> Vec<String> {
+        let mut errors = Vec::new();
+        let display = aesthetic_context.map_internal_to_user(&self.aesthetic);
+
+        // Facets subdivide the panel into discrete groups, so a Continuous
+        // scale on one is meaningless.
+        if self.is_continuous() && super::is_facet_aesthetic(&self.aesthetic) {
+            errors.push(format!(
+                "SCALE {display}: facet variables require Discrete or Binned scales, got Continuous. \
+                 Use SCALE BINNED {display} to bin continuous data."
+            ));
+        }
+
+        // Only an explicit type's checks can run without data; an inferred
+        // type's stay at execution. Execution recomputes the resolved values,
+        // so only the errors are kept.
+        let Some(scale_type) = &self.scale_type else {
+            return errors;
+        };
+        if let Err(e) = scale_type.resolve_properties(&self.aesthetic, &self.properties) {
+            errors.push(format!("SCALE {display}: {e}"));
+        }
+        if let Some(transform) = &self.transform {
+            if let Err(e) =
+                scale_type.resolve_transform(&self.aesthetic, Some(transform), None, None)
+            {
+                errors.push(format!("SCALE {display}: {e}"));
+            }
+        }
+
+        errors
+    }
+
     /// Whether the scale's domain consists solely of the stat-dummy sentinel.
     ///
     /// Dummy scales are injected when a stat requires a position channel that
@@ -432,6 +475,67 @@ mod tests {
                 .collect(),
         );
         s
+    }
+
+    // =========================================================================
+    // validate()
+    // =========================================================================
+
+    fn ctx() -> crate::plot::AestheticContext {
+        crate::plot::AestheticContext::from_static(&["x", "y"], &["panel"])
+    }
+
+    #[test]
+    fn validate_rejects_a_continuous_scale_on_a_facet() {
+        let mut scale = Scale::new("facet1");
+        scale.scale_type = Some(ScaleType::continuous());
+
+        let errors = scale.validate(&ctx());
+        assert!(errors
+            .iter()
+            .any(|e| e.contains("SCALE panel: facet variables require Discrete or Binned scales")));
+    }
+
+    #[test]
+    fn validate_rejects_a_transform_incompatible_with_the_explicit_type() {
+        let mut scale = Scale::new("pos1");
+        scale.scale_type = Some(ScaleType::discrete());
+        scale.transform = Some(Transform::log());
+
+        let errors = scale.validate(&ctx());
+        assert!(errors
+            .iter()
+            .any(|e| e.contains("SCALE x: discrete scale transform should be")));
+    }
+
+    #[test]
+    fn validate_rejects_properties_incompatible_with_the_explicit_type() {
+        // expand is position-only; oob is not a discrete-scale property.
+        let mut scale = Scale::new("fill");
+        scale.scale_type = Some(ScaleType::continuous());
+        scale.properties = crate::params! { "expand" => 0.1 };
+        assert!(scale
+            .validate(&ctx())
+            .iter()
+            .any(|e| e.contains("SCALE fill: expand is only valid for position aesthetics")));
+
+        let mut scale = Scale::new("pos1");
+        scale.scale_type = Some(ScaleType::discrete());
+        scale.properties = crate::params! { "oob" => "drop" };
+        assert!(scale
+            .validate(&ctx())
+            .iter()
+            .any(|e| e.contains("SCALE x: discrete scale property should be")));
+    }
+
+    #[test]
+    fn validate_accepts_a_valid_explicit_type() {
+        let mut scale = Scale::new("pos1");
+        scale.scale_type = Some(ScaleType::continuous());
+        scale.transform = Some(Transform::log());
+        scale.properties = crate::params! { "breaks" => 5.0 };
+
+        assert!(scale.validate(&ctx()).is_empty());
     }
 
     // =========================================================================

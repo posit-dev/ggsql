@@ -403,16 +403,16 @@ fn open_reader(uri: &str, cache: Option<&str>) -> Result<Box<dyn Reader + Send>,
 }
 
 fn exec_with_reader(query: &str, reader: &dyn Reader, args: &RenderArgs, writer: &WriterSpec) {
-    // Use validate() to check if query has visualization
-    let validated = match validate(query) {
-        Ok(v) => v,
+    // Check if the query has a visualization
+    let source_tree = match parser::SourceTree::new(query) {
+        Ok(st) => st,
         Err(e) => {
-            eprintln!("Failed to validate query: {}", e);
+            eprintln!("Failed to parse query: {}", e);
             std::process::exit(1);
         }
     };
 
-    if !validated.has_spec() {
+    if !source_tree.has_spec() {
         if args.verbose {
             eprintln!("Visualisation is empty. Printing table instead.");
         }
@@ -441,11 +441,6 @@ fn render_spec(spec: ResolvedSpec, args: &RenderArgs, writer: &WriterSpec) {
                 eprintln!("  Rows: {}", metadata.rows);
                 eprintln!("  Columns: {}", metadata.columns.join(", "));
                 eprintln!("  Layers: {}", metadata.layer_count);
-            }
-
-            if plot.plot().layers.is_empty() {
-                eprintln!("No visualization specifications found");
-                std::process::exit(1);
             }
         }
         ResolvedSpec::Table(table) => {
@@ -595,11 +590,11 @@ fn cmd_view(query: String, args: &ViewArgs) {
                 std::process::exit(1);
             });
 
-        let validated = validate(&query).unwrap_or_else(|e| {
-            eprintln!("Failed to validate query: {}", e);
+        let source_tree = parser::SourceTree::new(&query).unwrap_or_else(|e| {
+            eprintln!("Failed to parse query: {}", e);
             std::process::exit(1);
         });
-        if !validated.has_spec() {
+        if !source_tree.has_spec() {
             eprintln!("This query has no VISUALISE clause, so there is no plot to show.");
             std::process::exit(1);
         }
@@ -705,28 +700,22 @@ fn cmd_parse(query: String, format: String) {
 }
 
 fn cmd_validate(query: String, _reader: Option<String>) {
-    match validate(&query) {
-        Ok(validated) if validated.valid() => {
-            println!("✓ Query syntax is valid");
-        }
-        Ok(validated) => {
-            println!("✗ Validation errors:");
-            for err in validated.errors() {
-                println!("  - {}", err.message);
-            }
-            if !validated.warnings().is_empty() {
-                println!("\nWarnings:");
-                for warning in validated.warnings() {
-                    println!("  - {}", warning.message);
-                }
-            }
-            std::process::exit(1);
-        }
-        Err(e) => {
-            eprintln!("Error during validation: {}", e);
-            std::process::exit(1);
+    let resolved = validate(&query);
+    if resolved.valid() {
+        println!("✓ Query syntax is valid");
+        return;
+    }
+    println!("✗ Validation errors:");
+    for err in resolved.errors() {
+        println!("  - {}", err.message);
+    }
+    if !resolved.warnings().is_empty() {
+        println!("\nWarnings:");
+        for warning in resolved.warnings() {
+            println!("  - {}", warning.message);
         }
     }
+    std::process::exit(1);
 }
 
 /// Print a query's table, for a query with nothing to draw.

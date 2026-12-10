@@ -82,10 +82,10 @@ let result = writer.render(&spec)?;
 ### `validate`
 
 ```rust
-pub fn validate(query: &str) -> Result<Validated>
+pub fn validate(query: &str) -> ResolvedQuery
 ```
 
-Validate query syntax and semantics without executing SQL. This function combines query parsing and validation into a single operation.
+Validate query syntax and semantics without executing SQL. Infallible: parse and build failures are reported through the returned diagnostics, alongside the tree/specs that did get built.
 
 **What is validated:**
 
@@ -103,27 +103,25 @@ Validate query syntax and semantics without executing SQL. This function combine
 
 **Returns:**
 
-- `Ok(Validated)` - Validation results with query inspection methods
-- `Err(GgsqlError)` - Internal error
+- `ResolvedQuery` - the parse tree, built specs, and diagnostics
 
 **Example:**
 
 ```rust
 use ggsql::validate;
 
-let validated = validate("SELECT x, y FROM data VISUALISE x, y DRAW point")?;
+let resolved = validate("SELECT x, y FROM data VISUALISE x, y DRAW point");
 
 // Check validity
-if !validated.valid() {
-    for error in validated.errors() {
+if !resolved.valid() {
+    for error in resolved.errors() {
         eprintln!("Error: {}", error.message);
     }
 }
 
 // Inspect query structure
-if validated.has_spec() {
-    println!("SQL: {}", validated.sql());
-    println!("Visual: {}", validated.visual());
+if let Some(specs) = &resolved.specs {
+    println!("Statements: {}", specs.len());
 }
 ```
 
@@ -133,56 +131,74 @@ if validated.has_spec() {
 - Does not resolve wildcards or global mappings
 - Cannot validate column existence (requires data)
 - Returns all errors, not just the first one
-- CST available via `tree()` for advanced inspection
+
+**Composable steps:** `validate()` is the composition of four public steps, for callers that need only part of the pipeline:
+
+| Function | Signature | Role |
+| -------- | --------- | ---- |
+| `resolve_query` | `fn resolve_query(query: &str) -> (Option<SourceTree>, Diagnostics)` | Parse the query string (step 1) |
+| `resolve_specs` | `fn resolve_specs(tree: &SourceTree) -> (Option<Vec<Spec>>, Diagnostics)` | Build the AST (step 2) |
+| `validate_plot` | `fn validate_plot(tree: &SourceTree, plot: &Plot) -> Diagnostics` | Plot semantics (step 3) |
+| `validate_table` | `fn validate_table(tree: &SourceTree, table: &Table) -> Diagnostics` | Table semantics (step 3) |
+
+The semantic checks also exist as struct methods — `Plot::validate()`, `Layer::validate()`, `Facet::validate()`, `Table::validate()` — which return raw per-problem messages; the step functions add locations and aggregation.
 
 ---
 
 ## Type Reference
 
-### `Validated`
+### `ResolvedQuery`
 
-Result of validating a query (syntax + semantics, no SQL execution).
+Result of `validate()` — query inspection and validation without SQL execution.
 
 ```rust
-pub struct Validated {
+pub struct ResolvedQuery {
+    pub tree: Option<SourceTree>,      // None only when parsing failed entirely
+    pub specs: Option<Vec<Spec>>,      // None when the AST could not be built
+    pub diagnostics: Diagnostics,
+}
+```
+
+**Methods:**
+
+| Method     | Signature                                    | Description           |
+| ---------- | -------------------------------------------- | --------------------- |
+| `valid`    | `fn valid(&self) -> bool`                    | Whether query is valid (no errors) |
+| `errors`   | `fn errors(&self) -> &[ValidationError]`     | Validation errors     |
+| `warnings` | `fn warnings(&self) -> &[ValidationWarning]` | Validation warnings   |
+
+**Example:**
+
+```rust
+let resolved = ggsql::validate("SELECT 1 as x VISUALISE DRAW point MAPPING x AS x, y AS y");
+
+assert!(resolved.valid());
+assert!(resolved.tree.is_some());
+assert_eq!(resolved.specs.as_ref().map(Vec::len), Some(1));
+```
+
+---
+
+### `Diagnostics`
+
+Errors and warnings produced by a resolution or validation step.
+
+```rust
+pub struct Diagnostics {
     // All fields private
 }
 ```
 
 **Methods:**
 
-| Method       | Signature                                    | Description                        |
-| ------------ | -------------------------------------------- | ---------------------------------- |
-| `has_spec`   | `fn has_spec(&self) -> bool`                 | Whether query contains a Spec (VISUALISE or TABULATE) |
-| `sql`        | `fn sql(&self) -> &str`                      | The SQL portion (before VISUALISE) |
-| `visual`     | `fn visual(&self) -> &str`                   | The VISUALISE portion (raw text)   |
-| `tree`       | `fn tree(&self) -> Option<&Tree>`            | CST for advanced inspection        |
-| `valid`      | `fn valid(&self) -> bool`                    | Whether query is valid             |
-| `errors`     | `fn errors(&self) -> &[ValidationError]`     | Validation errors                  |
-| `warnings`   | `fn warnings(&self) -> &[ValidationWarning]` | Validation warnings                |
-
-**Example:**
-
-```rust
-let validated = ggsql::validate("SELECT 1 as x VISUALISE DRAW point MAPPING x AS x, y AS y")?;
-
-// Check validity
-if !validated.valid() {
-    for error in validated.errors() {
-        eprintln!("Error: {}", error.message);
-    }
-}
-
-// Inspect query structure
-assert!(validated.has_spec());
-assert_eq!(validated.sql(), "SELECT 1 as x");
-assert!(validated.visual().starts_with("VISUALISE"));
-
-// CST access for advanced use cases
-if let Some(tree) = validated.tree() {
-    println!("Root node: {}", tree.root_node().kind());
-}
-```
+| Method     | Signature                                    | Description           |
+| ---------- | -------------------------------------------- | --------------------- |
+| `new`      | `fn new() -> Self`                           | Empty diagnostics     |
+| `valid`    | `fn valid(&self) -> bool`                    | Whether there are no errors |
+| `errors`   | `fn errors(&self) -> &[ValidationError]`     | Validation errors     |
+| `warnings` | `fn warnings(&self) -> &[ValidationWarning]` | Validation warnings   |
+| `check`    | `fn check(&self) -> Result<(), GgsqlError>`  | `Err` with the joined messages when invalid |
+| `extend`   | `fn extend(&mut self, other: Diagnostics)`   | Merge another step's diagnostics into this one |
 
 ---
 

@@ -121,17 +121,9 @@ impl GeomTrait for Violin {
         parameters: &Parameters,
         _execute_query: &dyn Fn(&str) -> crate::Result<crate::DataFrame>,
         dialect: &dyn crate::reader::SqlDialect,
-        aesthetic_ctx: &crate::plot::aesthetic::AestheticContext,
+        _aesthetic_ctx: &crate::plot::aesthetic::AestheticContext,
     ) -> Result<StatResult> {
-        stat_violin(
-            query,
-            aesthetics,
-            group_by,
-            parameters,
-            dialect,
-            aesthetic_ctx,
-            schema,
-        )
+        stat_violin(query, aesthetics, group_by, parameters, dialect, schema)
     }
 
     /// Post-process the violin DataFrame to scale offset to [0, 0.5 * width].
@@ -210,18 +202,8 @@ fn stat_violin(
     group_by: &[String],
     parameters: &Parameters,
     dialect: &dyn crate::reader::SqlDialect,
-    aesthetic_ctx: &crate::plot::aesthetic::AestheticContext,
     schema: &crate::plot::Schema,
 ) -> Result<StatResult> {
-    // Verify y exists
-    if get_column_name(aesthetics, "pos2").is_none() {
-        let name = aesthetic_ctx.map_internal_to_user("pos2");
-        return Err(GgsqlError::ValidationError(format!(
-            "Violin requires '{}' aesthetic mapping (continuous)",
-            name
-        )));
-    }
-
     // pos1 is optional. When the user omits it, wrap the source with a
     // synthetic dummy categorical column and group by that column so the
     // density stat collapses to a single violin spanning the whole dataset.
@@ -249,7 +231,6 @@ fn stat_violin(
         group_by.as_slice(),
         parameters,
         dialect,
-        aesthetic_ctx,
         schema,
     )?;
 
@@ -357,14 +338,12 @@ mod tests {
 
         let execute = |sql: &str| reader.execute_sql(sql);
 
-        let ctx = crate::plot::aesthetic::AestheticContext::from_static(&["x", "y"], &[]);
         let result = stat_violin(
             query,
             &aesthetics,
             &groups,
             &parameters,
             &AnsiDialect,
-            &ctx,
             &Vec::new(),
         )
         .expect("stat_violin should succeed");
@@ -426,14 +405,12 @@ mod tests {
 
         let execute = |sql: &str| reader.execute_sql(sql);
 
-        let ctx = crate::plot::aesthetic::AestheticContext::from_static(&["x", "y"], &[]);
         let result = stat_violin(
             query,
             &aesthetics,
             &groups,
             &parameters,
             &AnsiDialect,
-            &ctx,
             &Vec::new(),
         )
         .expect("stat_violin should succeed");
@@ -549,14 +526,12 @@ mod tests {
 
         let execute = |sql: &str| reader.execute_sql(sql);
 
-        let ctx = crate::plot::aesthetic::AestheticContext::from_static(&["x", "y"], &[]);
         let result = stat_violin(
             query,
             &aesthetics,
             &groups,
             &parameters,
             &AnsiDialect,
-            &ctx,
             &Vec::new(),
         )
         .expect("stat_violin with custom tails should succeed");
@@ -668,14 +643,12 @@ mod tests {
         reader.execute_sql(setup_sql).unwrap();
         let execute = |sql: &str| reader.execute_sql(sql);
 
-        let ctx = crate::plot::aesthetic::AestheticContext::from_static(&["x", "y"], &[]);
         let result = stat_violin(
             query,
             &aesthetics,
             &groups,
             &parameters,
             &AnsiDialect,
-            &ctx,
             &Vec::new(),
         )
         .expect("stat_violin should succeed without pos1");

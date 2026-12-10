@@ -730,7 +730,9 @@ pub fn apply(
         None | Some(ParameterValue::Null) => return Ok(StatResult::Identity),
         Some(v) => v,
     };
-    let spec = parse_aggregate_param(raw).map_err(GgsqlError::ValidationError)?;
+    // The validate step already parsed this value (Layer::validate →
+    // validate_aggregate_setting) on the same parameters.
+    let spec = parse_aggregate_param(raw).expect("aggregate setting validated up front");
     let spec = match spec {
         Some(s) => s,
         None => return Ok(StatResult::Identity),
@@ -741,6 +743,9 @@ pub fn apply(
     // Resolve target keys (user-facing) → internal aesthetic names. An alias
     // like `color` expands to whichever of its targets (stroke/fill) is mapped
     // on the layer; the same function list applies to all of them.
+    // This can still fail after validation: execution resolves against the
+    // filtered global-mapping merge (null sentinels stripped) and the
+    // resolved orientation, neither of which the validate step sees.
     let targets_internal = resolve_aggregate_targets(
         &spec,
         aesthetics,

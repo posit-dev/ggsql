@@ -418,6 +418,23 @@ pub fn get_quoted_column_name(
     get_column_name(aesthetics, aesthetic).map(|n| dialect.quote_ident(&n))
 }
 
+/// `get_column_name` for a geom's required aesthetic: absence was already
+/// rejected by `validate_mapping` before stats run.
+pub fn require_column_name(aesthetics: &Mappings, aesthetic: &str) -> String {
+    get_column_name(aesthetics, aesthetic).expect("required aesthetic validated up front")
+}
+
+/// `get_quoted_column_name` for a geom's required aesthetic: absence was
+/// already rejected by `validate_mapping` before stats run.
+pub fn require_quoted_column_name(
+    aesthetics: &Mappings,
+    aesthetic: &str,
+    dialect: &dyn SqlDialect,
+) -> String {
+    get_quoted_column_name(aesthetics, aesthetic, dialect)
+        .expect("required aesthetic validated up front")
+}
+
 /// Epoch-microsecond SQL expression for a temporal column.
 ///
 /// `sql_temporal_as_number` uses per-kind units (days for dates,

@@ -146,6 +146,68 @@ impl Plot {
         self.aesthetic_context = Some(self.build_aesthetic_context());
     }
 
+    /// Validate everything checkable without the query result's schema:
+    /// the plot has at least one layer, each layer's mappings, SETTING
+    /// parameters, and `aggregate` setting, plus the facet's properties.
+    /// Column existence is execution's job.
+    /// Returns one message per problem found, prefixed with the layer index
+    /// or clause name.
+    ///
+    /// Coords need no validation here: their properties are resolved at parse
+    /// time. A scale with an explicit type is fully validated; an inferred
+    /// type's checks stay at execution.
+    pub fn validate(&self) -> Vec<String> {
+        let mut errors: Vec<String> = Vec::new();
+        if self.layers.is_empty() {
+            errors.push("no layers: add a DRAW or PLACE clause".to_string());
+        }
+
+        let aesthetic_ctx = self.get_aesthetic_context();
+        errors.extend(self.layers.iter().enumerate().flat_map(|(idx, layer)| {
+            layer
+                .validate(&self.global_mappings, &aesthetic_ctx)
+                .into_iter()
+                .map(move |e| format!("Layer {}: {}", idx + 1, e))
+        }));
+
+        if let Some(facet) = &self.facet {
+            // `free` is validated against the coord's position names; without
+            // a PROJECT clause those are the cartesian x/y.
+            let names = self
+                .project
+                .as_ref()
+                .map(Projection::position_names)
+                .unwrap_or_else(|| vec!["x", "y"]);
+            errors.extend(
+                facet
+                    .validate(&names)
+                    .into_iter()
+                    .map(|e| format!("FACET: {e}")),
+            );
+        }
+
+        // Facet layout compatibility between the layer mappings and the FACET
+        // clause (column without row, row/column under a wrap clause)
+        errors.extend(crate::plot::facet::validate_layout(
+            &self.layers,
+            &self.global_mappings,
+            &aesthetic_ctx,
+            self.facet.as_ref(),
+        ));
+
+        for scale in &self.scales {
+            errors.extend(scale.validate(&aesthetic_ctx));
+        }
+
+        if let Some(project) = &self.project {
+            if let Err(e) = project.validate() {
+                errors.push(format!("PROJECT: {e}"));
+            }
+        }
+
+        errors
+    }
+
     /// Transform all aesthetic keys from user-facing to internal names.
     ///
     /// This should be called after the Plot is fully built and the aesthetic context
@@ -319,6 +381,104 @@ mod tests {
     }
 
     #[test]
+    fn test_validate_requires_at_least_one_layer() {
+        let errors = Plot::new().validate();
+        assert!(errors.iter().any(|e| e.contains("no layers")));
+    }
+
+    #[test]
+    fn test_validate_prefixes_facet_errors() {
+        let mut plot = Plot::new();
+        let mut facet = Facet::new(FacetLayout::Wrap {
+            variables: vec!["g".to_string()],
+        });
+        facet.properties = crate::params! { "bogus" => 1.0 };
+        plot.facet = Some(facet);
+
+        let errors = plot.validate();
+        assert!(errors.iter().any(|e| e.starts_with("FACET: ")));
+    }
+
+    #[cfg(feature = "spatial")]
+    fn named_projection(name: &str, properties: Parameters) -> Projection {
+        let coord = Coord::map(name, &properties).unwrap();
+        let aesthetics = coord
+            .position_aesthetic_names()
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        Projection {
+            coord,
+            aesthetics,
+            properties,
+            computed: Parameters::new(),
+        }
+    }
+
+    #[cfg(feature = "spatial")]
+    fn spatial_layer(fill: AestheticValue) -> Layer {
+        let mut layer = Layer::new(Geom::spatial());
+        layer.mappings.insert("fill", fill);
+        layer
+    }
+
+    #[cfg(feature = "spatial")]
+    fn point_layer() -> Layer {
+        let mut layer = Layer::new(Geom::point());
+        for (aes, col) in [("pos1", "lon"), ("pos2", "lat"), ("size", "mag")] {
+            layer
+                .mappings
+                .insert(aes, AestheticValue::standard_column(col.to_string()));
+        }
+        layer
+    }
+
+    #[test]
+    #[cfg(feature = "spatial")]
+    fn test_validate_accepts_the_canonical_map_patterns() {
+        // The canonical map patterns: all rely on geometry auto-detection and
+        // must pass schema-less validation.
+
+        // Choropleth: user data joined to a world geometry, fill mapping only.
+        let mut choropleth = Plot::new();
+        choropleth
+            .layers
+            .push(spatial_layer(AestheticValue::standard_column(
+                "revenue".to_string(),
+            )));
+        let errors = choropleth.validate();
+        assert!(errors.is_empty(), "{errors:?}");
+
+        // Point map: null-sentinel fill, named projection.
+        let mut point_map = Plot::new();
+        point_map.layers = vec![
+            spatial_layer(AestheticValue::Literal(crate::plot::ParameterValue::Null)),
+            point_layer(),
+        ];
+        point_map.project = Some(named_projection("natural", Parameters::new()));
+        let errors = point_map.validate();
+        assert!(errors.is_empty(), "{errors:?}");
+
+        // Orthographic globe with an explicit origin.
+        let mut globe = Plot::new();
+        globe.layers = vec![
+            spatial_layer(AestheticValue::Literal(crate::plot::ParameterValue::Null)),
+            point_layer(),
+        ];
+        let mut properties = Parameters::new();
+        properties.insert(
+            "origin".to_string(),
+            crate::plot::ParameterValue::Array(vec![
+                crate::plot::ArrayElement::Number(-165.0),
+                crate::plot::ArrayElement::Number(25.0),
+            ]),
+        );
+        globe.project = Some(named_projection("orthographic", properties));
+        let errors = globe.validate();
+        assert!(errors.is_empty(), "{errors:?}");
+    }
+
+    #[test]
     fn test_plot_with_global_mappings() {
         let mut mapping = Mappings::new();
         mapping.insert("x", AestheticValue::standard_column("date"));
@@ -355,35 +515,6 @@ mod tests {
         let layer = Layer::new(Geom::point()).with_filter(filter);
         assert!(layer.filter.is_some());
         assert_eq!(layer.filter.as_ref().unwrap().as_str(), "year > 2020");
-    }
-
-    #[test]
-    fn test_layer_validation() {
-        // Use internal aesthetic names (pos1, pos2) as geoms expect internal names
-        let valid_point = Layer::new(Geom::point())
-            .with_aesthetic("pos1".to_string(), AestheticValue::standard_column("x"))
-            .with_aesthetic("pos2".to_string(), AestheticValue::standard_column("y"));
-
-        assert!(valid_point.validate_mapping(&None, false).is_ok());
-
-        // Line still requires both pos1 and pos2 - mapping only one fails.
-        let invalid_line = Layer::new(Geom::line())
-            .with_aesthetic("pos1".to_string(), AestheticValue::standard_column("x"));
-
-        assert!(invalid_line.validate_mapping(&None, false).is_err());
-
-        let valid_ribbon = Layer::new(Geom::ribbon())
-            .with_aesthetic("pos1".to_string(), AestheticValue::standard_column("x"))
-            .with_aesthetic(
-                "pos2min".to_string(),
-                AestheticValue::standard_column("ymin"),
-            )
-            .with_aesthetic(
-                "pos2max".to_string(),
-                AestheticValue::standard_column("ymax"),
-            );
-
-        assert!(valid_ribbon.validate_mapping(&None, false).is_ok());
     }
 
     #[test]

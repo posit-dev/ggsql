@@ -127,7 +127,7 @@ impl GeomTrait for Rule {
     fn validate_aesthetics(
         &self,
         mappings: &crate::Mappings,
-        aesthetic_ctx: &Option<crate::plot::aesthetic::AestheticContext>,
+        aesthetic_ctx: &crate::plot::aesthetic::AestheticContext,
         parameters: &std::collections::HashMap<String, crate::plot::types::ParameterValue>,
     ) -> std::result::Result<(), String> {
         // Rule requires exactly one of pos1 or pos2 (XOR logic).
@@ -140,10 +140,7 @@ impl GeomTrait for Rule {
         let has_pos2 = mappings.contains_key("pos2");
 
         if has_pos1 && has_pos2 {
-            let translate = |aes: &str| match aesthetic_ctx {
-                Some(ctx) => ctx.map_internal_to_user(aes),
-                None => aes.to_string(),
-            };
+            let translate = |aes: &str| aesthetic_ctx.map_internal_to_user(aes);
             return Err(format!(
                 "Layer 'rule' requires exactly one of `{}` or `{}`, not both.",
                 translate("pos1"),
@@ -336,7 +333,7 @@ mod tests {
             );
         }
         let ctx = AestheticContext::from_static(&["x", "y"], &[]);
-        layer.validate_mapping(&Some(ctx), false)
+        layer.validate_mapping(&ctx, false)
     }
 
     #[test]

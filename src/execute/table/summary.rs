@@ -50,7 +50,7 @@ pub(super) fn setup_summaries(
         resolved.push(Summary {
             settings: summary
                 .resolve_settings()
-                .map_err(GgsqlError::ValidationError)?,
+                .expect("settings validated by Table::validate"),
             ..summary.clone()
         });
     }
@@ -257,7 +257,7 @@ pub(super) fn compute_summaries(
     for summary in summaries {
         let template = match &summary.operation {
             SummaryOperation::Template(template) => {
-                Some(parse_template(template).map_err(GgsqlError::ValidationError)?)
+                Some(parse_template(template).expect("validated by SummaryOperation::validate"))
             }
             SummaryOperation::Stat(_) => None,
         };
