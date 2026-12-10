@@ -141,10 +141,9 @@ impl Scale {
             ));
         }
 
-        // An explicit type pins down which properties and transforms are
-        // valid, so those checks need no data; an inferred type's checks
-        // stay at execution. The resolvers don't mutate, and execution
-        // recomputes the resolved values, so only the errors are kept here.
+        // Only an explicit type's checks can run without data; an inferred
+        // type's stay at execution. Execution recomputes the resolved values,
+        // so only the errors are kept.
         let Some(scale_type) = &self.scale_type else {
             return errors;
         };

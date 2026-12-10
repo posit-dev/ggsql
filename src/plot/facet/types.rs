@@ -7,8 +7,8 @@ use crate::plot::{Layer, Mappings, ParameterValue};
 use serde::{Deserialize, Serialize};
 
 /// Check facet layout compatibility between the layer mappings and the FACET
-/// clause, mirroring `resolve_facet` on the execute path: `column` (facet2)
-/// without `row` (facet1), or row/column mappings under a wrap FACET clause.
+/// clause: `column` (facet2) without `row` (facet1), or row/column mappings
+/// under a wrap FACET clause.
 /// Wildcard layers expand to position/material aesthetics, never facet ones.
 /// Runs when no FACET clause exists too, since the first rule fires exactly then.
 pub(crate) fn validate_layout(

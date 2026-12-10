@@ -224,21 +224,16 @@ pub fn resolve_specs(source_tree: &SourceTree) -> (Option<Vec<Spec>>, Diagnostic
 pub fn validate_plot(source_tree: &SourceTree, plot: &Plot) -> Diagnostics {
     let mut diagnostics = Diagnostics::new();
 
-    // A layer without its own source relies on preceding SQL. `extract_sql`
-    // synthesizes "SELECT * FROM <source>" for a `VISUALISE FROM`, so an
-    // empty SQL part means no global data — the same condition execution
-    // rejects per layer, caught here before any SQL runs. Annotation layers
-    // carry Some(DataSource::Annotation) and need no data.
+    // `extract_sql` synthesizes "SELECT * FROM <source>" for a `VISUALISE
+    // FROM`, so an empty SQL part means no global data.
     let has_global_data = !source_tree
         .extract_sql()
         .unwrap_or_default()
         .trim()
         .is_empty();
 
-    // When no layer has its own source, a missing global query is the likely
-    // mistake — report once, pointing at the global fix. When some layers do
-    // have sources, the user is deliberately using per-layer FROM and missed
-    // one, so report per layer.
+    // No layer sourced: report once, pointing at the global fix. Some layers
+    // sourced: report the unsourced layers individually.
     if !has_global_data {
         let unsourced: Vec<usize> = plot
             .layers
@@ -265,8 +260,7 @@ pub fn validate_plot(source_tree: &SourceTree, plot: &Plot) -> Diagnostics {
         }
     }
 
-    // Validate the plot's layers (mappings, settings, aggregate) — mirrors
-    // the clause validation in validate_table.
+    // Layers, facet, scales.
     for message in plot.validate() {
         diagnostics.push_error(message, None);
     }
@@ -279,9 +273,8 @@ pub fn validate_table(source_tree: &SourceTree, table: &Table) -> Diagnostics {
     let mut diagnostics = Diagnostics::new();
 
     // `extract_sql` synthesizes "SELECT * FROM <source>" for a `TABULATE
-    // FROM`, so the SQL part is only empty when there is neither a `FROM`
-    // nor preceding SQL — the same condition `resolve_table_with_reader`
-    // rejects at execution time, caught here before any SQL runs.
+    // FROM`, so the SQL part is empty only with neither a FROM nor preceding
+    // SQL.
     let sql_part = source_tree.extract_sql().unwrap_or_default();
     if sql_part.trim().is_empty() {
         diagnostics.push_error(
@@ -290,9 +283,7 @@ pub fn validate_table(source_tree: &SourceTree, table: &Table) -> Diagnostics {
         );
     }
 
-    // Validate the table's clauses (settings, spanner ids, boundaries,
-    // operations) — mirrors the per-layer settings validation in
-    // validate_plot.
+    // Settings, spanner ids, boundaries, operations.
     for message in table.validate() {
         diagnostics.push_error(message, None);
     }
@@ -321,8 +312,8 @@ pub fn validate(query: &str) -> ResolvedQuery {
         };
     };
 
-    // Build the AST; for a SQL-only query this is an empty vec and the
-    // semantic checks below find nothing to check.
+    // A SQL-only query yields an empty vec; the semantic checks below find
+    // nothing to check.
     let (specs, spec_diagnostics) = resolve_specs(&source_tree);
     diagnostics.extend(spec_diagnostics);
     let Some(specs) = specs else {
@@ -430,10 +421,7 @@ mod tests {
 
     #[test]
     fn test_validate_bare_visualise_layer_has_no_data_source() {
-        // A layer without its own FROM and with no preceding SQL has no data
-        // source — caught here before any SQL runs, mirroring execution's
-        // rejection of the same query. With no layer sourced anywhere, the
-        // message points at the global fix.
+        // No layer sourced anywhere: one error, pointing at the global fix.
         let validated = validate("VISUALISE x AS x, y AS y DRAW point");
         assert!(!validated.valid());
         assert!(validated.errors()[0]
@@ -443,7 +431,7 @@ mod tests {
 
     #[test]
     fn test_validate_multi_layer_without_any_source_reports_once() {
-        // With no layer sourced, one global error rather than one per layer.
+        // Still one global error, not one per layer.
         let validated = validate("VISUALISE x AS x, y AS y DRAW point DRAW line");
         assert!(!validated.valid());
         let no_source_errors: Vec<_> = validated
@@ -459,9 +447,7 @@ mod tests {
 
     #[test]
     fn test_validate_mixed_layer_sources_report_per_layer() {
-        // One layer has FROM, the other doesn't: the user is deliberately
-        // using per-layer sources and missed one, so the error names the
-        // unsourced layers.
+        // Some layers sourced: the error names the unsourced ones.
         let validated =
             validate("VISUALISE x AS x, y AS y DRAW point DRAW point MAPPING FROM sales");
         assert!(!validated.valid());

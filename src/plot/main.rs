@@ -154,10 +154,8 @@ impl Plot {
     /// or clause name.
     ///
     /// Coords need no validation here: their properties are resolved at parse
-    /// time, so `resolve_specs` has already rejected bad ones. A scale with an
-    /// explicit type is fully validated (properties, transform); without one
-    /// the type is inferred from the data at execution, so those checks stay
-    /// there.
+    /// time. A scale with an explicit type is fully validated; an inferred
+    /// type's checks stay at execution.
     pub fn validate(&self) -> Vec<String> {
         let mut errors: Vec<String> = Vec::new();
         if self.layers.is_empty() {

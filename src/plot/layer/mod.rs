@@ -486,10 +486,6 @@ impl Layer {
         }
     }
 
-    /// Validate everything checkable without the query result's schema:
-    /// mappings (merged with the plot's global mappings), SETTING
-    /// parameters, and the `aggregate` setting. Column existence is
-    /// execution's job. Returns one message per problem found.
     /// Merge the plot's global mappings into this layer (layer mappings take
     /// precedence). A layer only inherits a global aesthetic the geom
     /// supports (including flipped position counterparts and Delayed
@@ -516,10 +512,9 @@ impl Layer {
         }
     }
 
-    /// A copy of the layer with the plot's global mappings merged in (layer
-    /// mappings take precedence) and null removal sentinels stripped,
-    /// mirroring how execution sees it after `merge_global_mappings_into_layers`.
-    /// Used by validation, which runs before execution's merge.
+    /// A copy of the layer as execution sees it after
+    /// `merge_global_mappings_into_layers`: global mappings merged in (layer
+    /// mappings take precedence), null removal sentinels stripped.
     pub(crate) fn with_global_mappings(
         &self,
         global_mappings: &Mappings,
@@ -531,6 +526,10 @@ impl Layer {
         layer
     }
 
+    /// Validate everything checkable without the query result's schema:
+    /// mappings (merged with the plot's global mappings), SETTING
+    /// parameters, and the `aggregate` setting. Column existence is
+    /// execution's job. Returns one message per problem found.
     pub fn validate(
         &self,
         global_mappings: &Mappings,
@@ -576,19 +575,17 @@ impl Layer {
         } else {
             self.with_global_mappings(global_mappings, aesthetic_context)
         };
-        // Execution splits aliases into their concrete targets before the
-        // per-layer checks run; mirror that here.
+        // Execution splits aliases into their concrete targets before these
+        // checks run; mirror that here.
         layer.resolve_aesthetic_aliases();
 
-        // Check required aesthetics. Only whether mappings exist can be
-        // checked here, not whether the columns are valid. Skipped for
-        // wildcards (either layer or global).
+        // Check required aesthetics: existence only, not column validity.
+        // Skipped for wildcards (either layer or global).
         let has_wildcard = layer.mappings.wildcard || (!is_annotation && global_mappings.wildcard);
         if !has_wildcard {
             // Geoms with a `geometry` aesthetic (e.g. spatial) auto-detect
-            // the geometry column from the result schema at execution time
-            // (see detect_geometry_column in execute/mod.rs), so don't
-            // require an explicit mapping in schema-less validation.
+            // the column from the result schema at execution, so don't
+            // require an explicit mapping here.
             if layer.geom.aesthetics().is_required("geometry") {
                 layer
                     .mappings
@@ -607,10 +604,8 @@ impl Layer {
         }
 
         // Validate the aggregate setting (vocabulary, band syntax, target
-        // resolution against the merged mappings). Execution relies on this
-        // for the parse and re-resolves targets itself, against the filtered
-        // merge and resolved orientation. A wildcard layer's targets can't be
-        // resolved without the schema, so skip that half there.
+        // resolution against the merged mappings). A wildcard layer's targets
+        // need the schema, so skip target resolution there.
         let aggregate_ctx = if has_wildcard {
             None
         } else {
@@ -624,9 +619,8 @@ impl Layer {
             errors.push(e);
         }
 
-        // weight feeds the geom's aggregation over a column; a literal would
-        // be a constant multiplier, so it is always a mistake. Only geoms
-        // supporting weight can receive one, so gate on that.
+        // weight feeds the geom's aggregation over a column; a literal is a
+        // constant multiplier, always a mistake.
         if layer.geom.aesthetics().contains("weight") {
             if let Some(value) = layer.mappings.aesthetics.get("weight") {
                 if value.is_literal() {
@@ -1233,9 +1227,8 @@ mod tests {
 
     #[test]
     fn test_validate_aggregate_target_resolves_through_an_alias() {
-        // Execution splits the `color` mapping alias into stroke/fill before
-        // the stat runs (resolve_aesthetic_aliases), so an aggregate target
-        // of `color` resolves; validation mirrors the split.
+        // Validation splits the `color` alias into stroke/fill like
+        // execution does, so a `color` aggregate target resolves.
         let mut layer =
             layer_with_mappings(Geom::range(), &["pos1", "pos2min", "pos2max", "color"]);
         layer
@@ -1249,9 +1242,8 @@ mod tests {
 
     #[test]
     fn test_validate_aggregate_target_resolution_is_skipped_for_a_wildcard() {
-        // A wildcard layer's mappings are only known once the schema is, so
-        // target resolution is deferred to execution; the vocabulary half
-        // still runs.
+        // Wildcard mappings need the schema: target resolution is skipped,
+        // the vocabulary half still runs.
         let ctx = AestheticContext::from_static(&["x", "y"], &[]);
 
         let mut layer = Layer::new(Geom::point());
@@ -1313,8 +1305,7 @@ mod tests {
     #[test]
     fn test_validate_does_not_inherit_globals_the_geom_does_not_support() {
         // `line` has no fill aesthetic, so it doesn't inherit the global
-        // fill mapping — matching execution's filtered merge. An explicit
-        // unsupported mapping still errors.
+        // fill; an explicit unsupported mapping still errors.
         let ctx = AestheticContext::from_static(&["x", "y"], &[]);
         let global = mappings_with(&["pos1", "pos2", "fill"]);
 

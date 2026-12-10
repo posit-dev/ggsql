@@ -1,8 +1,6 @@
-//! Facet property resolution
-//!
-//! Applies data-aware defaults. Validity (allowed settings, value shapes,
-//! ncol/nrow placement, `free` membership) is checked earlier by
-//! `Facet::validate` in the validate step; this module assumes it passed.
+//! Facet property resolution: applies data-aware defaults. Assumes
+//! `Facet::validate` already passed (allowed settings, value shapes,
+//! ncol/nrow placement, `free` membership).
 
 use crate::plot::types::Parameters;
 use crate::plot::ParameterValue;
@@ -79,16 +77,9 @@ fn compute_default_ncol(num_levels: usize) -> i64 {
     }
 }
 
-/// Resolve facet properties
-///
-/// This function:
-/// 1. Skips if already resolved
-/// 2. Fills defaults (`with_defaults` — validity was checked by
-///    `Facet::validate` in the validate step)
-/// 3. Normalizes `free` against position aesthetic names (coord-dependent)
-/// 4. Resolves ncol/nrow into a concrete ncol (wrap only: converted from
-///    nrow or computed from `context.num_levels`)
-/// 5. Sets `resolved = true`
+/// Resolve facet properties against the data: fills defaults, normalizes
+/// `free` against the coord's position names, and resolves ncol/nrow into a
+/// concrete ncol (wrap only). No-op when already resolved.
 ///
 /// # Arguments
 ///
@@ -122,7 +113,7 @@ pub fn resolve_properties(facet: &mut Facet, context: &FacetDataContext, positio
 ///
 /// This allows the writer to use the vector directly without any parsing.
 fn resolve_free_property(facet: &mut Facet, position_names: &[&str]) {
-    // Validated by `Facet::validate` in the validate step
+    // Pre-validated by `Facet::validate`
     let normalized = validate_free_property(&facet.properties, position_names)
         .expect("free property validated by Facet::validate");
     facet

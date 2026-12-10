@@ -958,9 +958,7 @@ pub(crate) fn prepare_data_with_reader(query: &str, reader: &dyn Reader) -> Resu
     prepare_plot_data(crate::validate::validate(query), reader)
 }
 
-/// Prepare visualization data from an already-resolved query. Called by
-/// `reader::resolve_plot_with_reader`, which holds the `ResolvedQuery` from
-/// `validate()`.
+/// Prepare visualization data from a `validate()`d query (`ResolvedQuery`).
 pub(crate) fn prepare_plot_data(
     resolved: ResolvedQuery,
     reader: &dyn Reader,

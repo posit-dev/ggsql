@@ -288,11 +288,7 @@ impl SourceTree {
     }
 
     /// Whether the subtree rooted at `node` contains a node of one of the
-    /// given kinds.
-    ///
-    /// A recursive kind walk rather than a `find_node` query — no
-    /// `tree_sitter::Query` is compiled, so this is the cheap way to test
-    /// for node kinds without captures.
+    /// given kinds. A recursive kind walk; compiles no `tree_sitter::Query`.
     pub fn has_node(&self, node: &Node, kinds: &[&str]) -> bool {
         if kinds.contains(&node.kind()) {
             return true;
