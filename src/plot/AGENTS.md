@@ -4,6 +4,8 @@ The typed Abstract Syntax Tree representing a parsed ggsql visualization spec. B
 
 For ggsql language semantics, see [`/doc/syntax/`](../../doc/syntax/). This file describes the *Rust types*, not the language they model.
 
+Clause structs own their data-independent validation (`validate()`); see "Validation vs execution" in [`../AGENTS.md`](../AGENTS.md) for the validate-vs-resolve naming convention.
+
 ## Top-level types
 
 Defined in `main.rs` (the `Plot` struct) and `types.rs` (input/value types). All are re-exported through `mod.rs`.
