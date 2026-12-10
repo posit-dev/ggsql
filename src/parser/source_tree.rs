@@ -69,9 +69,18 @@ impl SourceTree {
         if !root.has_error() {
             return Ok(());
         }
-        // `TABULATE FROM t`: the grammar lexes FROM as a column name (the
-        // column selection precedes the optional single_source_from), so the
-        // real source lands in an error node.
+        self.check_tabulate_from()?;
+        self.check_dead_clauses()?;
+        Err(GgsqlError::ParseError(
+            "Parse tree contains errors".to_string(),
+        ))
+    }
+
+    // `TABULATE FROM t`: the grammar lexes FROM as a column name (the
+    // column selection precedes the optional single_source_from), so the
+    // real source lands in an error node.
+    fn check_tabulate_from(&self) -> Result<()> {
+        let root = self.root();
         if self
             .find_node(
                 &root,
@@ -84,10 +93,46 @@ impl SourceTree {
                     .to_string(),
             ));
         }
-        check_dead_clauses(self, &root)?;
-        Err(GgsqlError::ParseError(
-            "Parse tree contains errors".to_string(),
-        ))
+        Ok(())
+    }
+
+    /// Recognise pre-rename spellings in an error tree and name their
+    /// replacements.
+    fn check_dead_clauses(&self) -> Result<()> {
+        let root = self.root();
+        // `LABEL ...` as a clause (now TITLE) and `RENAMING` as a
+        // SCALE/FORMAT subclause (now LABEL) each land in an ERROR node
+        // headed by the old keyword.
+        for node in self.find_nodes(&root, "(ERROR . (bare_identifier) @kw)") {
+            let text = self.get_text(&node);
+            if text.eq_ignore_ascii_case("label") {
+                return Err(GgsqlError::ParseError(
+                    "The LABEL clause is now TITLE — use `TITLE main => '...'`".to_string(),
+                ));
+            }
+            if text.eq_ignore_ascii_case("renaming") {
+                return Err(GgsqlError::ParseError(
+                    "The RENAMING subclause is now LABEL — use `LABEL 'value' => 'display'`"
+                        .to_string(),
+                ));
+            }
+        }
+        // `TITLE title => ...`: `title` lexes as a second TITLE keyword, so
+        // the assignment it heads has a missing name.
+        if self
+            .find_nodes(
+                &root,
+                "(title_assignment name: (title_type (identifier (bare_identifier) @b)))",
+            )
+            .iter()
+            .any(|n| n.is_missing())
+        {
+            return Err(GgsqlError::ParseError(
+                "TITLE assignment is missing a name — the old `title` key is now `main`"
+                    .to_string(),
+            ));
+        }
+        Ok(())
     }
 
     /// Get the root node
@@ -308,43 +353,6 @@ impl SourceTree {
             &["visualise_statement", "tabulate_statement"],
         )
     }
-}
-
-/// Recognise pre-rename spellings in an error tree and name their
-/// replacements. Called from `SourceTree::validate()`.
-fn check_dead_clauses(source: &SourceTree, root: &Node) -> Result<()> {
-    // `LABEL ...` as a clause (now TITLE) and `RENAMING` as a SCALE/FORMAT
-    // subclause (now LABEL) each land in an ERROR node headed by the old
-    // keyword.
-    for node in source.find_nodes(root, "(ERROR . (bare_identifier) @kw)") {
-        let text = source.get_text(&node);
-        if text.eq_ignore_ascii_case("label") {
-            return Err(GgsqlError::ParseError(
-                "The LABEL clause is now TITLE — use `TITLE main => '...'`".to_string(),
-            ));
-        }
-        if text.eq_ignore_ascii_case("renaming") {
-            return Err(GgsqlError::ParseError(
-                "The RENAMING subclause is now LABEL — use `LABEL 'value' => 'display'`"
-                    .to_string(),
-            ));
-        }
-    }
-    // `TITLE title => ...`: `title` lexes as a second TITLE keyword, so the
-    // assignment it heads has a missing name.
-    if source
-        .find_nodes(
-            root,
-            "(title_assignment name: (title_type (identifier (bare_identifier) @b)))",
-        )
-        .iter()
-        .any(|n| n.is_missing())
-    {
-        return Err(GgsqlError::ParseError(
-            "TITLE assignment is missing a name — the old `title` key is now `main`".to_string(),
-        ));
-    }
-    Ok(())
 }
 
 #[cfg(test)]
