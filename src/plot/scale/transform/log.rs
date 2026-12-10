@@ -102,7 +102,21 @@ impl TransformTrait for Log {
     }
 
     fn calculate_breaks(&self, min: f64, max: f64, n: usize, _pretty: bool) -> Vec<f64> {
-        log_pretty_breaks(min, max, n, self.base)
+        let breaks = log_pretty_breaks(min, max, n, self.base);
+        // A narrow domain can hold one or none of the 1-2-5 stops (54–100 fits
+        // only 100; 56–97 fits nothing at all) — augment with the whole-number
+        // multiples between powers, the same stops minor breaks use, so a
+        // sub-decade axis keeps real ticks. Base 2 has no integer multiple
+        // between its powers (its minor stop is the geometric midpoint, which
+        // labels poorly as a major), so it keeps the sparse pretty set.
+        if breaks.len() >= 2 || self.is_base2() {
+            return breaks;
+        }
+        let mut all = log_minor_breaks(min, max, self.base);
+        all.extend(breaks);
+        all.sort_by(f64::total_cmp);
+        all.dedup_by(|a, b| (*a - *b).abs() < (*b).abs() * 1e-9);
+        all
     }
 
     fn calculate_minor_breaks(
@@ -194,6 +208,26 @@ mod tests {
                 t.name()
             );
         }
+    }
+
+    #[test]
+    fn test_narrow_domain_falls_back_to_integer_multiples() {
+        // A sub-decade domain can hold no 1-2-5 stop: 56–97 admits 70 alone,
+        // and 7 is not a stop. The axis must not come back empty.
+        let breaks = Log::base10().calculate_breaks(56.0, 97.0, 5, true);
+        assert_eq!(breaks, vec![60.0, 70.0, 80.0, 90.0]);
+
+        // One stop in range is still too few — augment it too.
+        let breaks = Log::base10().calculate_breaks(54.0, 101.0, 5, true);
+        assert_eq!(breaks, vec![60.0, 70.0, 80.0, 90.0, 100.0]);
+
+        // A domain with a healthy 1-2-5 set is untouched.
+        let breaks = Log::base10().calculate_breaks(8.0, 300.0, 5, true);
+        assert_eq!(breaks, vec![10.0, 20.0, 50.0, 100.0, 200.0]);
+
+        // Base 2: the dense stops are its powers (no integer fits between).
+        let breaks = Log::base2().calculate_breaks(3.0, 7.0, 5, true);
+        assert_eq!(breaks, vec![4.0]);
     }
 
     #[test]

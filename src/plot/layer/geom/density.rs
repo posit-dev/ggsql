@@ -5,7 +5,9 @@ use super::{DefaultAesthetics, GeomTrait, GeomType};
 use crate::{
     naming,
     plot::{
-        geom::types::{get_column_name, require_column_name},
+        geom::types::{
+            get_column_name, require_column_name, temporal_as_epoch_micros, temporal_kind_of,
+        },
         DefaultAestheticValue, DefaultParamValue, ParamConstraint, ParamDefinition, ParameterValue,
         Parameters, StatResult,
     },
@@ -102,7 +104,7 @@ impl GeomTrait for Density {
     fn apply_stat_transform(
         &self,
         query: &str,
-        _schema: &crate::plot::Schema,
+        schema: &crate::plot::Schema,
         aesthetics: &Mappings,
         group_by: &[String],
         parameters: &Parameters,
@@ -112,7 +114,7 @@ impl GeomTrait for Density {
     ) -> crate::Result<super::StatResult> {
         // Density geom: no tails limit (don't set tails parameter, defaults to None)
         stat_density(
-            query, aesthetics, "pos1", None, group_by, parameters, dialect,
+            query, aesthetics, "pos1", None, group_by, parameters, dialect, schema,
         )
     }
 }
@@ -150,10 +152,12 @@ pub(crate) fn stat_density(
     group_by: &[String],
     parameters: &Parameters,
     dialect: &dyn SqlDialect,
+    schema: &crate::plot::Schema,
 ) -> Result<StatResult> {
     let value = require_column_name(aesthetics, value_aesthetic);
     let smooth = smooth_aesthetic.and_then(|smth| get_column_name(aesthetics, smth));
     let weight = get_column_name(aesthetics, "weight");
+    let value_temporal = temporal_kind_of(schema, &value);
 
     // Get tails parameter (None = unlimited)
     let tails = match parameters.get("tails") {
@@ -161,12 +165,34 @@ pub(crate) fn stat_density(
         _ => None,
     };
 
-    let bw_cte = density_sql_bandwidth(query, group_by, &value, parameters, dialect);
+    // For temporal value columns the computation runs on epoch-microsecond
+    // numbers, materialized as a synthetic column in a wrapping subquery so
+    // downstream SQL (quantiles, MIN/MAX) stays column-name based; the grid
+    // converts back to a timestamp on output.
+    let (from, value_col) = match value_temporal {
+        Some(kind) => {
+            let expr = temporal_as_epoch_micros(dialect, &dialect.quote_ident(&value), kind);
+            let from = crate::sql::Select::new(dialect)
+                .select_star_plus(
+                    &[format!(
+                        "{expr} AS {}",
+                        dialect.quote_ident("__ggsql_value__")
+                    )],
+                    "__ggsql_src__",
+                )
+                .from_aliased(crate::sql::FromItem::Query(query), "__ggsql_src__")
+                .build();
+            (from, "__ggsql_value__".to_string())
+        }
+        None => (query.to_string(), value.clone()),
+    };
+
+    let bw_cte = density_sql_bandwidth(&from, group_by, &value_col, parameters, dialect);
     let data_cte = build_data_cte(
-        &value,
+        &value_col,
         smooth.as_deref(),
         weight.as_deref(),
-        query,
+        &from,
         group_by,
         dialect,
     );
@@ -181,6 +207,7 @@ pub(crate) fn stat_density(
         &data_cte,
         &grid_cte,
         dialect,
+        value_temporal,
     );
 
     let mut consumed = vec![value_aesthetic.to_string()];
@@ -194,13 +221,18 @@ pub(crate) fn stat_density(
         consumed.push("weight".to_string());
     }
 
-    Ok(StatResult::Transformed {
+    let result = StatResult::Transformed {
         query: density_query,
         stat_columns: stats,
         dummy_columns: vec![],
         consumed_aesthetics: consumed,
         layer_order: vec![],
-    })
+    };
+    // The density rows must come back sorted along the value axis or
+    // renderers that draw in row order zigzag across the grid. Grouped
+    // densities stay correct under a global sort: grid x values are unique
+    // within a group, so each group's subsequence ends up x-ordered.
+    Ok(result.with_order(query, value_aesthetic, dialect))
 }
 
 fn density_sql_bandwidth(
@@ -255,6 +287,9 @@ fn density_sql_bandwidth(
     )
 }
 
+/// `value_expr` is a ready-to-embed SQL expression (see
+/// [`density_sql_bandwidth`]); quantile calls receive it verbatim, so
+/// dialects that quote inside `sql_quantile` must not re-quote.
 fn silverman_rule(
     adjust: f64,
     value_column: &str,
@@ -519,6 +554,7 @@ fn build_grid_cte(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn compute_density(
     value_aesthetic: &str,
     group_by: &[String],
@@ -527,19 +563,23 @@ fn compute_density(
     data_cte: &str,
     grid_cte: &str,
     dialect: &dyn SqlDialect,
+    value_temporal: Option<crate::plot::types::CastTargetType>,
 ) -> String {
-    // Build bandwidth join condition (NULL-safe)
-    let bandwidth_conditions = if group_by.is_empty() {
-        "true".to_string()
+    // Build bandwidth join condition (NULL-safe). With no groups the join is
+    // unconditional, so use CROSS JOIN: T-SQL has no boolean literal for
+    // `ON true`, and a cross join is the same relation everywhere.
+    let bandwidth_join = if group_by.is_empty() {
+        "CROSS JOIN bandwidth".to_string()
     } else {
-        group_by
+        let conditions = group_by
             .iter()
             .map(|g| {
                 let q = dialect.quote_ident(g);
                 dialect.sql_null_safe_eq(&format!("data.{q}"), &format!("bandwidth.{q}"))
             })
             .collect::<Vec<String>>()
-            .join(" AND ")
+            .join(" AND ");
+        format!("INNER JOIN bandwidth ON {conditions}")
     };
 
     // NULL-safe match of grid rows to data groups. Emitted as JOIN ON rather
@@ -561,9 +601,9 @@ fn compute_density(
 
     let join_logic = format!(
         "FROM data
-        INNER JOIN bandwidth ON {bandwidth_conditions}
+        {bandwidth_join}
         {grid_join}",
-        bandwidth_conditions = bandwidth_conditions,
+        bandwidth_join = bandwidth_join,
         grid_join = grid_join
     );
 
@@ -589,6 +629,15 @@ fn compute_density(
         format!("{},", quoted.join(", "))
     };
 
+    // Temporal value columns were computed in epoch microseconds; convert
+    // the grid back to a timestamp so the axis stays temporal.
+    let grid_x = match value_temporal {
+        Some(_) => {
+            dialect.sql_number_as_temporal("grid.x", crate::plot::types::CastTargetType::DateTime)
+        }
+        None => "grid.x".to_string(),
+    };
+
     let x_column = dialect.quote_ident(&naming::stat_column(value_aesthetic));
     let intensity_column = dialect.quote_ident(&naming::stat_column("intensity"));
     let density_column = dialect.quote_ident(&naming::stat_column("density"));
@@ -606,7 +655,7 @@ fn compute_density(
           {intensity_column} / {__norm} AS {density_column}
         FROM (
           SELECT
-            grid.x AS {x_column},
+            {grid_x} AS {x_column},
             {grid_groups_select}
             {kernel} AS {intensity_column},
             SUM(data.weight) AS {__norm}
@@ -617,6 +666,7 @@ fn compute_density(
         data_cte = data_cte,
         grid_cte = grid_cte,
         x_column = x_column,
+        grid_x = grid_x,
         groups = groups,
         intensity_column = intensity_column,
         density_column = density_column,
@@ -655,6 +705,7 @@ mod tests {
             &data_cte,
             &grid_cte,
             &AnsiDialect,
+            None,
         );
 
         let expected = r#"WITH RECURSIVE
@@ -691,7 +742,7 @@ mod tests {
             SUM(data.weight * ((EXP(-0.5 * (grid.x - data.val) * (grid.x - data.val) / (bandwidth.bw * bandwidth.bw))) * 0.3989422804014327)) / MIN(bandwidth.bw) AS "__ggsql_stat_intensity",
             SUM(data.weight) AS "__norm"
           FROM data
-          INNER JOIN bandwidth ON true
+          CROSS JOIN bandwidth
           CROSS JOIN grid
           GROUP BY grid.x
         ) AS "__ggsql_kde__""#;
@@ -734,6 +785,7 @@ mod tests {
             &data_cte,
             &grid_cte,
             &AnsiDialect,
+            None,
         );
 
         let expected = r#"WITH RECURSIVE
@@ -918,6 +970,7 @@ mod tests {
             &data_cte,
             &grid_cte,
             &AnsiDialect,
+            None,
         );
 
         let reader = DuckDBReader::from_connection_string("duckdb://memory").unwrap();
@@ -1022,6 +1075,7 @@ mod tests {
             &data_cte_unweighted,
             &grid_cte,
             &AnsiDialect,
+            None,
         );
 
         let reader = DuckDBReader::from_connection_string("duckdb://memory").unwrap();
@@ -1047,6 +1101,7 @@ mod tests {
             &data_cte_weighted,
             &grid_cte,
             &AnsiDialect,
+            None,
         );
         let df_weighted = reader
             .execute_sql(&sql_weighted)
@@ -1190,6 +1245,7 @@ mod tests {
             &data_cte,
             &grid_cte,
             &AnsiDialect,
+            None,
         );
 
         reader.execute_sql(&sql).expect("Warm-up failed");
@@ -1217,6 +1273,135 @@ mod tests {
         println!(
             "Ops:     0 SQRT/PI()/POW() calls, {} multiplications/divisions per run (optimized)",
             512_000
+        );
+    }
+
+    #[cfg(feature = "duckdb")]
+    #[test]
+    fn test_stat_density_temporal_value_returns_timestamps() {
+        use crate::plot::types::ColumnInfo;
+        use crate::plot::AestheticValue;
+        use crate::reader::duckdb::DuckDbDialect;
+
+        let reader = DuckDBReader::from_connection_string("duckdb://memory").unwrap();
+        let query = "SELECT d, y FROM (VALUES
+            (DATE '2024-01-01', 1.0), (DATE '2024-06-01', 2.0), (DATE '2024-12-31', 3.0)
+        ) AS t(d, y)";
+        let groups: Vec<String> = vec![];
+        let mut parameters = Parameters::new();
+        parameters.insert(
+            "kernel".to_string(),
+            ParameterValue::String("gaussian".to_string()),
+        );
+
+        let mut mapping = crate::Mappings::new();
+        mapping.aesthetics.insert(
+            "pos1".to_string(),
+            AestheticValue::Column {
+                name: "d".to_string(),
+                original_name: None,
+                is_dummy: false,
+            },
+        );
+        mapping.aesthetics.insert(
+            "pos2".to_string(),
+            AestheticValue::Column {
+                name: "y".to_string(),
+                original_name: None,
+                is_dummy: false,
+            },
+        );
+
+        let schema = vec![
+            ColumnInfo {
+                name: "d".to_string(),
+                dtype: arrow::datatypes::DataType::Date32,
+                is_discrete: false,
+                min: None,
+                max: None,
+            },
+            ColumnInfo {
+                name: "y".to_string(),
+                dtype: arrow::datatypes::DataType::Float64,
+                is_discrete: false,
+                min: None,
+                max: None,
+            },
+        ];
+        let result = stat_density(
+            query,
+            &mapping,
+            "pos1",
+            Some("pos2"),
+            &groups,
+            &parameters,
+            &DuckDbDialect,
+            &schema,
+        )
+        .expect("stat_density should succeed");
+
+        if let StatResult::Transformed { query: sql, .. } = result {
+            // The default (Silverman) bandwidth path exercises quantiles over
+            // the converted value column.
+            let df = reader.execute_sql(&sql).expect("SQL should execute");
+            assert_eq!(df.height(), 512);
+            // The grid converts back to timestamps so the axis stays temporal.
+            assert_eq!(
+                df.column_dtype("__ggsql_stat_pos1").unwrap(),
+                arrow::datatypes::DataType::Timestamp(
+                    arrow::datatypes::TimeUnit::Microsecond,
+                    None
+                )
+            );
+        } else {
+            panic!("Expected Transformed result");
+        }
+    }
+
+    #[test]
+    fn stat_density_orders_along_value_axis() {
+        use crate::plot::AestheticValue;
+
+        let query = "SELECT x FROM (VALUES (1.0), (2.0), (3.0)) AS t(x)";
+        let groups: Vec<String> = vec![];
+        let parameters = crate::params! { "kernel" => "gaussian" };
+        let mut mapping = crate::Mappings::new();
+        mapping.aesthetics.insert(
+            "pos1".to_string(),
+            AestheticValue::Column {
+                name: "x".to_string(),
+                original_name: None,
+                is_dummy: false,
+            },
+        );
+        let schema = vec![crate::plot::types::ColumnInfo {
+            name: "x".to_string(),
+            dtype: arrow::datatypes::DataType::Float64,
+            is_discrete: false,
+            min: None,
+            max: None,
+        }];
+        let result = stat_density(
+            query,
+            &mapping,
+            "pos1",
+            None,
+            &groups,
+            &parameters,
+            &AnsiDialect,
+            &schema,
+        )
+        .expect("stat_density should succeed");
+
+        // Renderers that draw in row order need the density rows sorted
+        // along the value axis; the pipeline applies the ordering on the
+        // final query.
+        let StatResult::Transformed { layer_order, .. } = result else {
+            panic!("Expected Transformed result");
+        };
+        assert_eq!(
+            layer_order,
+            vec![AnsiDialect.quote_ident(&naming::aesthetic_column("pos1"))]
         );
     }
 }

@@ -115,7 +115,7 @@ impl GeomTrait for Violin {
     fn apply_stat_transform(
         &self,
         query: &str,
-        _schema: &crate::plot::Schema,
+        schema: &crate::plot::Schema,
         aesthetics: &Mappings,
         group_by: &[String],
         parameters: &Parameters,
@@ -123,7 +123,7 @@ impl GeomTrait for Violin {
         dialect: &dyn crate::reader::SqlDialect,
         _aesthetic_ctx: &crate::plot::aesthetic::AestheticContext,
     ) -> Result<StatResult> {
-        stat_violin(query, aesthetics, group_by, parameters, dialect)
+        stat_violin(query, aesthetics, group_by, parameters, dialect, schema)
     }
 
     /// Post-process the violin DataFrame to scale offset to [0, 0.5 * width].
@@ -202,6 +202,7 @@ fn stat_violin(
     group_by: &[String],
     parameters: &Parameters,
     dialect: &dyn crate::reader::SqlDialect,
+    schema: &crate::plot::Schema,
 ) -> Result<StatResult> {
     // pos1 is optional. When the user omits it, wrap the source with a
     // synthetic dummy categorical column and group by that column so the
@@ -230,6 +231,7 @@ fn stat_violin(
         group_by.as_slice(),
         parameters,
         dialect,
+        schema,
     )?;
 
     if !use_dummy {
@@ -336,8 +338,15 @@ mod tests {
 
         let execute = |sql: &str| reader.execute_sql(sql);
 
-        let result = stat_violin(query, &aesthetics, &groups, &parameters, &AnsiDialect)
-            .expect("stat_violin should succeed");
+        let result = stat_violin(
+            query,
+            &aesthetics,
+            &groups,
+            &parameters,
+            &AnsiDialect,
+            &Vec::new(),
+        )
+        .expect("stat_violin should succeed");
 
         // Verify the result is a transformed stat result
         match result {
@@ -396,8 +405,15 @@ mod tests {
 
         let execute = |sql: &str| reader.execute_sql(sql);
 
-        let result = stat_violin(query, &aesthetics, &groups, &parameters, &AnsiDialect)
-            .expect("stat_violin should succeed");
+        let result = stat_violin(
+            query,
+            &aesthetics,
+            &groups,
+            &parameters,
+            &AnsiDialect,
+            &Vec::new(),
+        )
+        .expect("stat_violin should succeed");
 
         // Verify the result is a transformed stat result
         match result {
@@ -510,8 +526,15 @@ mod tests {
 
         let execute = |sql: &str| reader.execute_sql(sql);
 
-        let result = stat_violin(query, &aesthetics, &groups, &parameters, &AnsiDialect)
-            .expect("stat_violin with custom tails should succeed");
+        let result = stat_violin(
+            query,
+            &aesthetics,
+            &groups,
+            &parameters,
+            &AnsiDialect,
+            &Vec::new(),
+        )
+        .expect("stat_violin with custom tails should succeed");
 
         // Verify the SQL includes the tails constraint
         match result {
@@ -620,8 +643,15 @@ mod tests {
         reader.execute_sql(setup_sql).unwrap();
         let execute = |sql: &str| reader.execute_sql(sql);
 
-        let result = stat_violin(query, &aesthetics, &groups, &parameters, &AnsiDialect)
-            .expect("stat_violin should succeed without pos1");
+        let result = stat_violin(
+            query,
+            &aesthetics,
+            &groups,
+            &parameters,
+            &AnsiDialect,
+            &Vec::new(),
+        )
+        .expect("stat_violin should succeed without pos1");
 
         match result {
             StatResult::Transformed {

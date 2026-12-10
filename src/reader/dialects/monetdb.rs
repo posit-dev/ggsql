@@ -61,8 +61,37 @@ impl SqlDialect for MonetDbDialect {
         kind: crate::plot::types::CastTargetType,
     ) -> String {
         // MonetDB has no direct temporal -> double cast ("types date and
-        // double are not equal").
-        super::epoch_via_extract_seconds(self, expr, kind)
+        // double are not equal"). Cast to DOUBLE: a bare `86400000000.0`
+        // literal is a DECIMAL to MonetDB, and its exact hugeint arithmetic
+        // overflows when epoch-microsecond values are squared (stddev in
+        // Silverman's bandwidth rule).
+        let inner = super::epoch_via_extract_seconds(self, expr, kind);
+        match kind {
+            crate::plot::types::CastTargetType::Date
+            | crate::plot::types::CastTargetType::DateTime => {
+                format!("CAST({inner} AS DOUBLE)")
+            }
+            _ => inner,
+        }
+    }
+
+    fn sql_number_as_temporal(
+        &self,
+        expr: &str,
+        kind: crate::plot::types::CastTargetType,
+    ) -> String {
+        use crate::plot::types::CastTargetType as C;
+        match kind {
+            // MonetDB has no MICROSECOND interval keyword; a fractional
+            // SECOND interval carries the same duration.
+            C::DateTime => format!(
+                "(TIMESTAMP '1970-01-01 00:00:00' + ({expr} / 1000000.0) * INTERVAL '1' SECOND)"
+            ),
+            _ => {
+                let ty = self.type_names().datetime.unwrap_or("TIMESTAMP");
+                self.sql_cast(expr, ty)
+            }
+        }
     }
 }
 
@@ -86,7 +115,17 @@ mod tests {
         use crate::plot::types::CastTargetType as C;
         assert_eq!(
             MonetDbDialect.sql_temporal_as_number("\"d\"", C::Date),
-            "(EXTRACT(EPOCH FROM \"d\") / 86400)"
+            "CAST((EXTRACT(EPOCH FROM \"d\") / 86400) AS DOUBLE)"
+        );
+    }
+
+    #[test]
+    fn number_as_temporal_uses_second_interval() {
+        use crate::plot::types::CastTargetType as C;
+        // No MICROSECOND interval keyword on MonetDB.
+        assert_eq!(
+            MonetDbDialect.sql_number_as_temporal("x", C::DateTime),
+            "(TIMESTAMP '1970-01-01 00:00:00' + (x / 1000000.0) * INTERVAL '1' SECOND)"
         );
     }
 

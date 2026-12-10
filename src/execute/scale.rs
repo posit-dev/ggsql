@@ -690,8 +690,14 @@ pub fn coerce_column_to_type(
                 ArrayElementType::Number,
             )
             | (DataType::Date32, ArrayElementType::Date)
-            | (DataType::Timestamp(_, _), ArrayElementType::DateTime)
-            | (DataType::Time64(_), ArrayElementType::Time)
+            | (
+                DataType::Timestamp(TimeUnit::Microsecond, _),
+                ArrayElementType::DateTime,
+            )
+            | (
+                DataType::Time64(TimeUnit::Nanosecond),
+                ArrayElementType::Time,
+            )
             | (DataType::Utf8, ArrayElementType::String)
     );
 
@@ -762,11 +768,25 @@ pub fn coerce_column_to_type(
                                 Ok(None)
                             } else {
                                 let s = str_arr.value(i);
-                                ArrayElement::from_date_string(s)
+                                // Accept datetime strings too, truncating to
+                                // the date: some drivers hand temporal columns
+                                // back as strings, and a stat may have
+                                // produced datetimes on a date axis.
+                                let parsed = ArrayElement::from_date_string(s)
                                     .and_then(|e| match e {
                                         ArrayElement::Date(d) => Some(d),
                                         _ => None,
                                     })
+                                    .or_else(|| {
+                                        ArrayElement::from_datetime_string(s).and_then(|e| match e
+                                        {
+                                            ArrayElement::DateTime(dt) => {
+                                                Some((dt.div_euclid(86_400_000_000)) as i32)
+                                            }
+                                            _ => None,
+                                        })
+                                    });
+                                parsed
                                     .ok_or_else(|| {
                                         GgsqlError::ValidationError(format!(
                                             "Column '{}' row {}: Cannot coerce string '{}' to date (expected YYYY-MM-DD)",
@@ -789,6 +809,33 @@ pub fn coerce_column_to_type(
         },
 
         ArrayElementType::DateTime => match dtype {
+            // Timestamp with a non-microsecond unit (or Date64): normalize to
+            // microseconds. Readers hand back whatever unit their backend
+            // uses (e.g. SQLite parses datetime text to milliseconds), and
+            // layers sharing an axis must agree on the unit.
+            DataType::Timestamp(_, _) | DataType::Date64 => {
+                cast_array(column, &DataType::Timestamp(TimeUnit::Microsecond, None)).map_err(
+                    |e| {
+                        GgsqlError::ValidationError(format!(
+                            "Cannot coerce column '{}' from {:?} to datetime: {}",
+                            column_name, dtype, e
+                        ))
+                    },
+                )?
+            }
+            // Date → Datetime upcast (a date is midnight on that day). Stats
+            // like smooth return timestamps even for date axes, so the other
+            // layers' date columns arrive here unconverted.
+            DataType::Date32 => {
+                cast_array(column, &DataType::Timestamp(TimeUnit::Microsecond, None)).map_err(
+                    |e| {
+                        GgsqlError::ValidationError(format!(
+                            "Cannot coerce column '{}' from date to datetime: {}",
+                            column_name, e
+                        ))
+                    },
+                )?
+            }
             DataType::Utf8 => {
                 let str_arr = as_str(column)?;
                 let dt_vec: Vec<Option<i64>> = (0..str_arr.len())
@@ -825,6 +872,18 @@ pub fn coerce_column_to_type(
         },
 
         ArrayElementType::Time => match dtype {
+            // Time with a different unit: normalize to nanoseconds. Readers
+            // hand back whatever unit their backend uses (e.g. DuckDB's TIME
+            // is microseconds), and layers sharing an axis must agree on the
+            // unit.
+            DataType::Time32(_) | DataType::Time64(_) => {
+                cast_array(column, &DataType::Time64(TimeUnit::Nanosecond)).map_err(|e| {
+                    GgsqlError::ValidationError(format!(
+                        "Cannot coerce column '{}' from {:?} to time: {}",
+                        column_name, dtype, e
+                    ))
+                })?
+            }
             DataType::Utf8 => {
                 let str_arr = as_str(column)?;
                 let time_vec: Vec<Option<i64>> = (0..str_arr.len())
@@ -992,6 +1051,59 @@ pub fn resolve_scales(spec: &mut Plot, data_map: &mut HashMap<String, DataFrame>
 
         if free_aesthetics.contains(&aesthetic) {
             panel_templates.insert(aesthetic.clone(), spec.scales[idx].clone());
+        }
+
+        // Reconcile a temporal transform with the materialized data. The
+        // transform was inferred from the source schema, but a stat may have
+        // changed a column's temporal flavour since (e.g. smooth computes
+        // over epoch numbers and returns timestamps even for a date axis).
+        // Re-infer from the actual data so coercion and labelling use the
+        // right flavour; user-explicit transforms (VIA ...) are kept.
+        if !spec.scales[idx].explicit_transform {
+            let temporal_transform = spec.scales[idx]
+                .transform
+                .as_ref()
+                .map(|t| t.transform_kind())
+                .is_some_and(|k| {
+                    matches!(
+                        k,
+                        TransformKind::Date | TransformKind::DateTime | TransformKind::Time
+                    )
+                });
+            if temporal_transform {
+                let column_dtypes: Vec<arrow::datatypes::DataType> =
+                    find_columns_for_aesthetic(&spec.layers, &aesthetic, data_map, &aesthetic_ctx)
+                        .iter()
+                        .map(|c| c.data_type().clone())
+                        .filter(|dt| {
+                            matches!(
+                                dt,
+                                arrow::datatypes::DataType::Date32
+                                    | arrow::datatypes::DataType::Date64
+                                    | arrow::datatypes::DataType::Timestamp(_, _)
+                                    | arrow::datatypes::DataType::Time32(_)
+                                    | arrow::datatypes::DataType::Time64(_)
+                            )
+                        })
+                        .collect();
+                if !column_dtypes.is_empty() {
+                    if let Ok(common_dtype) = crate::plot::scale::coerce_dtypes(&column_dtypes) {
+                        // A temporal transform is mutually exclusive with a
+                        // map projection: projections stamp their position
+                        // scales with TransformKind::Geographic, so a scale
+                        // that reaches this branch is never a map scale.
+                        let kind = infer_transform(&spec.scales[idx], &common_dtype, false);
+                        if Some(kind)
+                            != spec.scales[idx]
+                                .transform
+                                .as_ref()
+                                .map(|t| t.transform_kind())
+                        {
+                            spec.scales[idx].transform = Some(Transform::from_kind(kind));
+                        }
+                    }
+                }
+            }
         }
 
         // Infer target type and coerce columns if needed
@@ -2054,6 +2166,64 @@ mod tests {
             apply_oob_to_column_numeric(&df, "date", 19783.0, 19967.0, zygos::OobPolicy::Censor)
                 .expect("oob censor should handle Date32");
         assert_eq!(result.height(), 1);
+    }
+
+    #[test]
+    fn test_coerce_timestamp_millis_to_datetime_normalizes_unit() {
+        // Readers hand back timestamps in whatever unit their backend uses
+        // (e.g. SQLite parses datetime text to milliseconds). Coercing to
+        // DateTime must normalize to microseconds so layers sharing an axis
+        // agree on the unit.
+        use arrow::array::{ArrayRef, TimestampMillisecondArray};
+        use arrow::datatypes::TimeUnit;
+        use std::sync::Arc;
+
+        let millis: ArrayRef = Arc::new(TimestampMillisecondArray::from(vec![
+            1_000_000_000_000, // 2001-09-09
+            1_100_000_000_000, // 2004-11-09
+        ]));
+        let df = DataFrame::new(vec![("ts", millis)]).unwrap();
+
+        let result = coerce_column_to_type(&df, "ts", ArrayElementType::DateTime)
+            .expect("millisecond timestamp should coerce to datetime");
+        let col = result.column("ts").unwrap();
+        assert_eq!(
+            col.data_type(),
+            &DataType::Timestamp(TimeUnit::Microsecond, None)
+        );
+        let micros = col
+            .as_any()
+            .downcast_ref::<arrow::array::TimestampMicrosecondArray>()
+            .unwrap();
+        assert_eq!(micros.value(0), 1_000_000_000_000_000);
+        assert_eq!(micros.value(1), 1_100_000_000_000_000);
+    }
+
+    #[test]
+    fn test_coerce_time64_micros_to_time_normalizes_unit() {
+        // Readers hand back times in whatever unit their backend uses (e.g.
+        // DuckDB's TIME is microseconds). Coercing to Time must normalize to
+        // nanoseconds so layers sharing an axis agree on the unit.
+        use arrow::array::{ArrayRef, Time64MicrosecondArray};
+        use arrow::datatypes::TimeUnit;
+        use std::sync::Arc;
+
+        let micros: ArrayRef = Arc::new(Time64MicrosecondArray::from(vec![
+            3_600_000_000,  // 01:00:00
+            86_399_000_000, // 23:59:59
+        ]));
+        let df = DataFrame::new(vec![("t", micros)]).unwrap();
+
+        let result = coerce_column_to_type(&df, "t", ArrayElementType::Time)
+            .expect("microsecond time should coerce to time");
+        let col = result.column("t").unwrap();
+        assert_eq!(col.data_type(), &DataType::Time64(TimeUnit::Nanosecond));
+        let nanos = col
+            .as_any()
+            .downcast_ref::<arrow::array::Time64NanosecondArray>()
+            .unwrap();
+        assert_eq!(nanos.value(0), 3_600_000_000_000);
+        assert_eq!(nanos.value(1), 86_399_000_000_000);
     }
 
     #[test]

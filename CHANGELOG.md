@@ -1,7 +1,29 @@
-## [Unreleased]
+## Unreleased
+
+### Changed
+
+- **Breaking** query validation has been reworked to only parse the full query
+  once. Generally, it has become more strict and no longer muffles errors
+  about misspecified aesthetics.
+    - Removal of `Validated` struct
+    - Signature change to `validate() -> ResolvedQuery`
+    - `prepare_data_with_reader()` no longer public API
+    - `VISUALISE` without layers is now an error
+- The VS Code / Positron extension has moved to its own repository,
+  [posit-dev/ggsql-vscode](https://github.com/posit-dev/ggsql-vscode), and now
+  releases on its own schedule. The kernel bundled into its VSIX builds comes
+  from the `ggsql-jupyter` PyPI release.
+
+## 0.6.0 - 2026-12-07
 
 ### Added
 
+- The smooth, density and violin layers now accept date, datetime and time
+  value axes (#250). The computation runs on epoch-microsecond numbers and
+  the result is converted back to timestamps, so a date axis stays a
+  temporal axis (rendered as datetimes, with labels falling back to plain
+  dates at midnight). Datetime labels at exact midnight now render as plain
+  dates everywhere.
 - Bar and histogram layers now support the `linewidth` and `linetype`
   aesthetics.
 - New `TABULATE` clause renders a query result as a table instead of a
@@ -45,14 +67,15 @@ determines whether text boxes get drawn and additional settings `padding`,
 
 ### Changed
 
-- **Breaking** query validation has been reworked to only parse the full query
-  once. Generally, it has become more strict and no longer muffles errors
-  about misspecified aesthetics.
-    - Removal of `Validated` struct
-    - Signature change to `validate() -> ResolvedQuery`
-    - `prepare_data_with_reader()` no longer public API
-    - `VISUALISE` without layers is now an error
-- **Breaking**: The `SCALE ... RENAMING` sub clause is renamed to 
+- Automatic break counts (`SCALE ... SETTING breaks => n`, and the default of
+  5) now name the desired number of *visible* ticks: the break algorithm's
+  grid brackets the data, and the terminal ticks that fall outside the domain
+  used to be dropped with no replacement — a continuous scale over
+  `[11000, 1.412e9]` kept only 2 of its 5 ticks. Resolution now re-asks with
+  a larger count until the clipped set reaches the target, so axes and
+  colorbars show the number of ticks asked for. Explicit break positions are
+  unaffected.
+- **Breaking**: The `SCALE ... RENAMING` sub clause is renamed to
   `SCALE ... LABEL`.
 - **Breaking**: The `LABEL` clause is renamed to `TITLE`. The keyword `title`
   is now `main` and the `subtitle` keyword is now `sub`.
@@ -163,6 +186,19 @@ determines whether text boxes get drawn and additional settings `padding`,
 
 ### Fixed
 
+- Map projections handle non-finite projected coordinates: positions behind
+  an orthographic horizon are culled rather than poisoning extents and break
+  generation, and a full-globe frame (e.g. `PROJECT TO robinson` over the
+  whole world) takes its graticule extent from the visible area rather than
+  the frame's inverse-projected corners.
+- A log scale whose domain spans less than a decade now gets tick marks and
+  labels again. The 1-2-5 break stops can all fall outside such a domain
+  (e.g. `Temp` in the airquality dataset spans 56–97, which holds none), which
+  previously left the axis bare; the breaks now fall back to the whole-number
+  multiples between powers (60, 70, 80, 90).
+- Density and violin layers now return their rows ordered along the value
+  axis. Grouped densities previously came back unordered, which renderers
+  that draw in row order turned into zigzagging fills.
 - A timestamp with a time zone is now written as a timestamp in UTC
   (`2024-01-02T03:04:05Z`) wherever ggsql shows a value as text, rather than
   as the name of its Arrow type (#595).
