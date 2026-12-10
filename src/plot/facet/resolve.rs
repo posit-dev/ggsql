@@ -580,6 +580,24 @@ mod tests {
     }
 
     #[test]
+    fn test_error_free_invalid_single_value() {
+        let mut facet = make_wrap_facet();
+        facet.properties = crate::params! { "free" => "z" };
+
+        let err = facet.validate(CARTESIAN).join("; ");
+        assert!(err.contains("invalid 'free' value 'z'"));
+    }
+
+    #[test]
+    fn test_error_unknown_setting() {
+        let mut facet = make_wrap_facet();
+        facet.properties = crate::params! { "bogus" => 2.0 };
+
+        let err = facet.validate(CARTESIAN).join("; ");
+        assert!(err.contains("bogus"));
+    }
+
+    #[test]
     fn test_error_free_duplicate_element() {
         let mut facet = make_wrap_facet();
         facet.properties.insert(

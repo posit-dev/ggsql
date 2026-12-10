@@ -4552,6 +4552,21 @@ mod tests {
     }
 
     #[test]
+    fn test_mapping_colour_normalized_to_color() {
+        let query = r#"
+            SELECT 1 as x, 2 as y
+            VISUALISE DRAW line MAPPING x AS x, y AS y, region AS colour
+        "#;
+
+        let result = parse_test_query(query);
+        assert!(result.is_ok());
+        let specs = result.unwrap();
+
+        assert!(specs[0].layers[0].mappings.contains_key("color"));
+        assert!(!specs[0].layers[0].mappings.contains_key("colour"));
+    }
+
+    #[test]
     fn test_parameter_col_normalized_to_color() {
         let query = r#"
             VISUALISE

@@ -1073,4 +1073,284 @@ mod tests {
         assert!(err.contains("'bogus1'"));
         assert!(err.contains("'bogus2'"));
     }
+
+    fn layer_with_mappings(geom: Geom, aesthetics: &[&str]) -> Layer {
+        let mut layer = Layer::new(geom);
+        for name in aesthetics {
+            layer
+                .mappings
+                .insert(*name, AestheticValue::standard_column("c".to_string()));
+        }
+        layer
+    }
+
+    #[test]
+    fn test_validate_mapping_reports_missing_required_with_user_facing_names() {
+        // Line requires both x and y; mapping only x is invalid. The message
+        // names the user-facing aesthetic, not the internal pos2.
+        let layer = layer_with_mappings(Geom::line(), &["pos1"]);
+
+        let ctx = AestheticContext::from_static(&["x", "y"], &[]);
+        let err = layer.validate_mapping(&ctx, false).unwrap_err();
+        assert!(err.contains("y"), "got: {err}");
+        assert!(!err.contains("pos2"), "got: {err}");
+    }
+
+    #[test]
+    fn test_validate_mapping_missing_required_uses_user_facing_names() {
+        // Internal names (pos1/pos2) must not leak into the message.
+        let layer = Layer::new(Geom::smooth());
+
+        let ctx = AestheticContext::from_static(&["x", "y"], &[]);
+        let err = layer.validate_mapping(&ctx, false).unwrap_err();
+        assert!(
+            err.contains("requires the aesthetic")
+                && err.contains("x")
+                && !err.contains("pos1")
+                && !err.contains("pos2"),
+            "got: {err}"
+        );
+    }
+
+    #[test]
+    fn test_validate_mapping_reports_unsupported_with_user_facing_names() {
+        // Point doesn't support xmin; the message names it, not pos1min.
+        let layer = layer_with_mappings(Geom::point(), &["pos1", "pos2", "pos1min"]);
+
+        let ctx = AestheticContext::from_static(&["x", "y"], &[]);
+        let err = layer.validate_mapping(&ctx, false).unwrap_err();
+        assert!(err.contains("`xmin`"), "got: {err}");
+        assert!(!err.contains("pos1min"), "got: {err}");
+    }
+
+    #[test]
+    fn test_validate_accepts_the_color_alias_on_line_and_point() {
+        let ctx = AestheticContext::from_static(&["x", "y"], &[]);
+        for geom in [Geom::line(), Geom::point()] {
+            let layer = layer_with_mappings(geom, &["pos1", "pos2", "color"]);
+            let errors = layer.validate(&Mappings::new(), &ctx);
+            assert!(errors.is_empty(), "{errors:?}");
+        }
+    }
+
+    #[test]
+    fn test_validate_accepts_background_on_text() {
+        // background is the text geom's box-background channel; it validates
+        // both mapped and as a constant.
+        let ctx = AestheticContext::from_static(&["x", "y"], &[]);
+
+        let mapped = layer_with_mappings(Geom::text(), &["pos1", "pos2", "label", "background"]);
+        let errors = mapped.validate(&Mappings::new(), &ctx);
+        assert!(errors.is_empty(), "{errors:?}");
+
+        let mut setting = layer_with_mappings(Geom::text(), &["pos1", "pos2", "label"]);
+        setting
+            .parameters
+            .insert("background".to_string(), "white".into());
+        let errors = setting.validate(&Mappings::new(), &ctx);
+        assert!(errors.is_empty(), "{errors:?}");
+    }
+
+    #[test]
+    fn test_validate_remappings_rejects_an_unknown_stat_column() {
+        let mut layer = Layer::new(Geom::histogram());
+        layer
+            .remappings
+            .insert("pos2", AestheticValue::standard_column("bogus".to_string()));
+
+        let ctx = AestheticContext::from_static(&["x", "y"], &[]);
+        let err = layer.validate_remappings(&ctx).unwrap_err();
+        assert!(err.contains("REMAPPING references unknown stat column 'bogus'"));
+    }
+
+    #[test]
+    fn test_validate_remappings_rejects_an_unsupported_target() {
+        let mut layer = Layer::new(Geom::histogram());
+        layer.remappings.insert(
+            "shape",
+            AestheticValue::standard_column("count".to_string()),
+        );
+
+        let ctx = AestheticContext::from_static(&["x", "y"], &[]);
+        let err = layer.validate_remappings(&ctx).unwrap_err();
+        assert!(
+            err.contains("REMAPPING targets unsupported aesthetic 'shape' for geom 'histogram'")
+        );
+    }
+
+    #[test]
+    fn test_validate_rejects_a_literal_weight() {
+        let mut layer = layer_with_mappings(Geom::bar(), &["pos1", "pos2"]);
+        layer
+            .mappings
+            .insert("weight", AestheticValue::Literal(5.0.into()));
+
+        let ctx = AestheticContext::from_static(&["x", "y"], &[]);
+        let errors = layer.validate(&Mappings::new(), &ctx);
+        assert!(errors
+            .iter()
+            .any(|e| e.contains("bar weight aesthetic must be a column, not a literal")));
+    }
+
+    #[test]
+    fn test_validate_place_rejects_mismatched_array_lengths() {
+        use crate::plot::ArrayElement;
+
+        let numbers = |vals: &[f64]| {
+            ParameterValue::Array(vals.iter().map(|v| ArrayElement::Number(*v)).collect())
+        };
+        let mut layer = Layer::new(Geom::text());
+        layer.source = Some(DataSource::Annotation);
+        layer
+            .parameters
+            .insert("pos1".to_string(), numbers(&[1.0, 2.0, 3.0]));
+        layer
+            .parameters
+            .insert("pos2".to_string(), numbers(&[10.0, 20.0]));
+        layer.parameters.insert(
+            "label".to_string(),
+            ParameterValue::Array(vec![
+                ArrayElement::String("a".to_string()),
+                ArrayElement::String("b".to_string()),
+                ArrayElement::String("c".to_string()),
+            ]),
+        );
+
+        let ctx = AestheticContext::from_static(&["x", "y"], &[]);
+        let errors = layer.validate(&Mappings::new(), &ctx);
+        assert!(errors
+            .iter()
+            .any(|e| e.contains("mismatched array lengths: 'y' has length 2")));
+    }
+
+    fn mappings_with(aesthetics: &[&str]) -> Mappings {
+        let mut mappings = Mappings::new();
+        for name in aesthetics {
+            mappings.insert(*name, AestheticValue::standard_column("c".to_string()));
+        }
+        mappings
+    }
+
+    #[test]
+    fn test_validate_aggregate_target_resolves_through_an_alias() {
+        // Execution splits the `color` mapping alias into stroke/fill before
+        // the stat runs (resolve_aesthetic_aliases), so an aggregate target
+        // of `color` resolves; validation mirrors the split.
+        let mut layer =
+            layer_with_mappings(Geom::range(), &["pos1", "pos2min", "pos2max", "color"]);
+        layer
+            .parameters
+            .insert("aggregate".to_string(), "color:diff".into());
+
+        let ctx = AestheticContext::from_static(&["x", "y"], &[]);
+        let errors = layer.validate(&Mappings::new(), &ctx);
+        assert!(errors.is_empty(), "{errors:?}");
+    }
+
+    #[test]
+    fn test_validate_aggregate_target_resolution_is_skipped_for_a_wildcard() {
+        // A wildcard layer's mappings are only known once the schema is, so
+        // target resolution is deferred to execution; the vocabulary half
+        // still runs.
+        let ctx = AestheticContext::from_static(&["x", "y"], &[]);
+
+        let mut layer = Layer::new(Geom::point());
+        layer
+            .parameters
+            .insert("aggregate".to_string(), "y:mean".into());
+        let errors = layer.validate(&Mappings::with_wildcard(), &ctx);
+        assert!(errors.is_empty(), "{errors:?}");
+
+        layer
+            .parameters
+            .insert("aggregate".to_string(), "y:notafunction".into());
+        let errors = layer.validate(&Mappings::with_wildcard(), &ctx);
+        assert!(!errors.is_empty());
+    }
+
+    #[test]
+    fn test_validate_null_mapping_opts_out_of_an_inherited_global() {
+        // `null AS fill` removes an inherited global mapping (execution's
+        // null sentinel), so it is valid even on a geom without fill.
+        let ctx = AestheticContext::from_static(&["x", "y"], &[]);
+        let global = mappings_with(&["pos1", "pos2", "fill"]);
+
+        let point = Layer::new(Geom::point());
+        let errors = point.validate(&global, &ctx);
+        assert!(errors.is_empty(), "{errors:?}");
+
+        let mut line = Layer::new(Geom::line());
+        line.mappings
+            .insert("fill", AestheticValue::Literal(ParameterValue::Null));
+        let errors = line.validate(&global, &ctx);
+        assert!(errors.is_empty(), "{errors:?}");
+    }
+
+    #[test]
+    fn test_validate_null_sentinel_counts_as_absent() {
+        // `null AS y` removes the inherited global y, so the layer is missing
+        // a required aesthetic — the sentinel is not counted as a mapping.
+        let ctx = AestheticContext::from_static(&["x", "y"], &[]);
+        let global = mappings_with(&["pos1", "pos2"]);
+
+        let mut layer = Layer::new(Geom::ribbon());
+        layer
+            .mappings
+            .insert("pos2", AestheticValue::Literal(ParameterValue::Null));
+        layer
+            .mappings
+            .insert("pos1min", AestheticValue::Literal(ParameterValue::Null));
+
+        let errors = layer.validate(&global, &ctx);
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.contains("requires the aesthetic") && e.contains("ymin")),
+            "{errors:?}"
+        );
+    }
+
+    #[test]
+    fn test_validate_does_not_inherit_globals_the_geom_does_not_support() {
+        // `line` has no fill aesthetic, so it doesn't inherit the global
+        // fill mapping — matching execution's filtered merge. An explicit
+        // unsupported mapping still errors.
+        let ctx = AestheticContext::from_static(&["x", "y"], &[]);
+        let global = mappings_with(&["pos1", "pos2", "fill"]);
+
+        let line = Layer::new(Geom::line());
+        let errors = line.validate(&global, &ctx);
+        assert!(errors.is_empty(), "{errors:?}");
+
+        let line = layer_with_mappings(Geom::line(), &["pos1", "pos2", "fill"]);
+        let errors = line.validate(&Mappings::new(), &ctx);
+        assert!(errors.iter().any(|e| e.contains("does not support")));
+    }
+
+    #[test]
+    fn test_validate_accepts_a_global_color_mapping() {
+        let ctx = AestheticContext::from_static(&["x", "y"], &[]);
+        let global = mappings_with(&["pos1", "pos2", "color"]);
+
+        let line = Layer::new(Geom::line());
+        let errors = line.validate(&global, &ctx);
+        assert!(errors.is_empty(), "{errors:?}");
+    }
+
+    #[test]
+    #[cfg(feature = "spatial")]
+    fn test_validate_spatial_geometry_mapping_is_optional() {
+        // The spatial geom auto-detects its geometry column from the result
+        // schema at execution time, so schema-less validation must not
+        // require an explicit `geometry` mapping.
+        let ctx = AestheticContext::from_static(&["x", "y"], &[]);
+
+        let layer = layer_with_mappings(Geom::spatial(), &["fill"]);
+        let errors = layer.validate(&Mappings::new(), &ctx);
+        assert!(errors.is_empty(), "{errors:?}");
+
+        let layer = layer_with_mappings(Geom::spatial(), &["geometry", "fill"]);
+        let errors = layer.validate(&Mappings::new(), &ctx);
+        assert!(errors.is_empty(), "{errors:?}");
+    }
 }

@@ -508,6 +508,30 @@ mod tests {
     }
 
     #[test]
+    fn validate_prefixes_clause_errors() {
+        let mut facet = Facet::new(crate::plot::facet::FacetLayout::Wrap {
+            variables: vec!["g".to_string()],
+        });
+        facet.properties = crate::params! { "bogus" => 1.0 };
+        let table = Table {
+            summaries: vec![Summary {
+                operation: SummaryOperation::Stat("meen".to_string()),
+                scope: SummaryScope::Group,
+                columns: vec!["a".to_string()],
+                settings: Parameters::new(),
+            }],
+            facet: Some(facet),
+            ..Table::new()
+        };
+
+        let errors = table.validate();
+        assert!(errors
+            .iter()
+            .any(|e| e.starts_with("SUMMARISE 1: Unknown operation 'meen'")));
+        assert!(errors.iter().any(|e| e.starts_with("FACET: ")));
+    }
+
+    #[test]
     fn validate_boundaries_rejects_a_span_over_a_stub_column() {
         let table = Table {
             formats: vec![Format {

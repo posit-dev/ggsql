@@ -362,4 +362,38 @@ mod tests {
         assert!(!f.is_free("pos1"));
         assert!(!f.is_free("pos2"));
     }
+
+    fn point_layer_with(aesthetics: &[&str]) -> Layer {
+        let mut layer = Layer::new(crate::plot::Geom::point());
+        for name in aesthetics {
+            layer.mappings.insert(
+                *name,
+                crate::plot::AestheticValue::standard_column("c".to_string()),
+            );
+        }
+        layer
+    }
+
+    #[test]
+    fn validate_layout_rejects_column_without_row() {
+        let ctx = crate::plot::AestheticContext::from_static(&["x", "y"], &["row", "column"]);
+        let layer = point_layer_with(&["pos1", "pos2", "facet2"]);
+
+        let errors = validate_layout(&[layer], &Mappings::new(), &ctx, None);
+        assert!(errors
+            .iter()
+            .any(|e| e.contains("requires both 'row' and 'column'")));
+    }
+
+    #[test]
+    fn validate_layout_rejects_row_column_mappings_under_a_wrap_clause() {
+        let ctx = crate::plot::AestheticContext::from_static(&["x", "y"], &["panel"]);
+        let layer = point_layer_with(&["pos1", "pos2", "facet1", "facet2"]);
+        let facet = Facet::new(FacetLayout::Wrap {
+            variables: vec!["g".to_string()],
+        });
+
+        let errors = validate_layout(&[layer], &Mappings::new(), &ctx, Some(&facet));
+        assert!(errors.iter().any(|e| e.contains("Wrap layout")));
+    }
 }

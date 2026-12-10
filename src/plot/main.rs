@@ -383,6 +383,104 @@ mod tests {
     }
 
     #[test]
+    fn test_validate_requires_at_least_one_layer() {
+        let errors = Plot::new().validate();
+        assert!(errors.iter().any(|e| e.contains("no layers")));
+    }
+
+    #[test]
+    fn test_validate_prefixes_facet_errors() {
+        let mut plot = Plot::new();
+        let mut facet = Facet::new(FacetLayout::Wrap {
+            variables: vec!["g".to_string()],
+        });
+        facet.properties = crate::params! { "bogus" => 1.0 };
+        plot.facet = Some(facet);
+
+        let errors = plot.validate();
+        assert!(errors.iter().any(|e| e.starts_with("FACET: ")));
+    }
+
+    #[cfg(feature = "spatial")]
+    fn named_projection(name: &str, properties: Parameters) -> Projection {
+        let coord = Coord::map(name, &properties).unwrap();
+        let aesthetics = coord
+            .position_aesthetic_names()
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        Projection {
+            coord,
+            aesthetics,
+            properties,
+            computed: Parameters::new(),
+        }
+    }
+
+    #[cfg(feature = "spatial")]
+    fn spatial_layer(fill: AestheticValue) -> Layer {
+        let mut layer = Layer::new(Geom::spatial());
+        layer.mappings.insert("fill", fill);
+        layer
+    }
+
+    #[cfg(feature = "spatial")]
+    fn point_layer() -> Layer {
+        let mut layer = Layer::new(Geom::point());
+        for (aes, col) in [("pos1", "lon"), ("pos2", "lat"), ("size", "mag")] {
+            layer
+                .mappings
+                .insert(aes, AestheticValue::standard_column(col.to_string()));
+        }
+        layer
+    }
+
+    #[test]
+    #[cfg(feature = "spatial")]
+    fn test_validate_accepts_the_canonical_map_patterns() {
+        // The canonical map patterns: all rely on geometry auto-detection and
+        // must pass schema-less validation.
+
+        // Choropleth: user data joined to a world geometry, fill mapping only.
+        let mut choropleth = Plot::new();
+        choropleth
+            .layers
+            .push(spatial_layer(AestheticValue::standard_column(
+                "revenue".to_string(),
+            )));
+        let errors = choropleth.validate();
+        assert!(errors.is_empty(), "{errors:?}");
+
+        // Point map: null-sentinel fill, named projection.
+        let mut point_map = Plot::new();
+        point_map.layers = vec![
+            spatial_layer(AestheticValue::Literal(crate::plot::ParameterValue::Null)),
+            point_layer(),
+        ];
+        point_map.project = Some(named_projection("natural", Parameters::new()));
+        let errors = point_map.validate();
+        assert!(errors.is_empty(), "{errors:?}");
+
+        // Orthographic globe with an explicit origin.
+        let mut globe = Plot::new();
+        globe.layers = vec![
+            spatial_layer(AestheticValue::Literal(crate::plot::ParameterValue::Null)),
+            point_layer(),
+        ];
+        let mut properties = Parameters::new();
+        properties.insert(
+            "origin".to_string(),
+            crate::plot::ParameterValue::Array(vec![
+                crate::plot::ArrayElement::Number(-165.0),
+                crate::plot::ArrayElement::Number(25.0),
+            ]),
+        );
+        globe.project = Some(named_projection("orthographic", properties));
+        let errors = globe.validate();
+        assert!(errors.is_empty(), "{errors:?}");
+    }
+
+    #[test]
     fn test_plot_with_global_mappings() {
         let mut mapping = Mappings::new();
         mapping.insert("x", AestheticValue::standard_column("date"));

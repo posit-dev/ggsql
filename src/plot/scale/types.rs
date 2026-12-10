@@ -479,6 +479,67 @@ mod tests {
     }
 
     // =========================================================================
+    // validate()
+    // =========================================================================
+
+    fn ctx() -> crate::plot::AestheticContext {
+        crate::plot::AestheticContext::from_static(&["x", "y"], &["panel"])
+    }
+
+    #[test]
+    fn validate_rejects_a_continuous_scale_on_a_facet() {
+        let mut scale = Scale::new("facet1");
+        scale.scale_type = Some(ScaleType::continuous());
+
+        let errors = scale.validate(&ctx());
+        assert!(errors
+            .iter()
+            .any(|e| e.contains("SCALE panel: facet variables require Discrete or Binned scales")));
+    }
+
+    #[test]
+    fn validate_rejects_a_transform_incompatible_with_the_explicit_type() {
+        let mut scale = Scale::new("pos1");
+        scale.scale_type = Some(ScaleType::discrete());
+        scale.transform = Some(Transform::log());
+
+        let errors = scale.validate(&ctx());
+        assert!(errors
+            .iter()
+            .any(|e| e.contains("SCALE x: discrete scale transform should be")));
+    }
+
+    #[test]
+    fn validate_rejects_properties_incompatible_with_the_explicit_type() {
+        // expand is position-only; oob is not a discrete-scale property.
+        let mut scale = Scale::new("fill");
+        scale.scale_type = Some(ScaleType::continuous());
+        scale.properties = crate::params! { "expand" => 0.1 };
+        assert!(scale
+            .validate(&ctx())
+            .iter()
+            .any(|e| e.contains("SCALE fill: expand is only valid for position aesthetics")));
+
+        let mut scale = Scale::new("pos1");
+        scale.scale_type = Some(ScaleType::discrete());
+        scale.properties = crate::params! { "oob" => "drop" };
+        assert!(scale
+            .validate(&ctx())
+            .iter()
+            .any(|e| e.contains("SCALE x: discrete scale property should be")));
+    }
+
+    #[test]
+    fn validate_accepts_a_valid_explicit_type() {
+        let mut scale = Scale::new("pos1");
+        scale.scale_type = Some(ScaleType::continuous());
+        scale.transform = Some(Transform::log());
+        scale.properties = crate::params! { "breaks" => 5.0 };
+
+        assert!(scale.validate(&ctx()).is_empty());
+    }
+
+    // =========================================================================
     // Continuous
     // =========================================================================
 
