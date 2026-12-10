@@ -30,21 +30,18 @@ impl SourceTree {
             .parse(&source, None)
             .ok_or_else(|| GgsqlError::ParseError("Failed to parse query".to_string()))?;
 
-        let source_tree = Self {
+        Ok(Self {
             tree,
             source,
             language,
-        };
-
-        // Reject ambiguous double-FROM: `FROM a VISUALISE FROM b …` has two
-        // data sources for one statement. Caught here (rather than at extract
-        // time) so extract_sql returns a plain Option and every consumer that
-        // already handles new()'s Result gets the check for free.
-        source_tree.check_no_double_from()?;
-
-        Ok(source_tree)
+        })
     }
 
+    // Reject ambiguous double-FROM: `FROM a VISUALISE FROM b …` has two
+    // data sources for one statement. Runs in validate() (not new()) so
+    // that all error-tree checks have a single entry point; a clean-parse
+    // double-FROM must therefore be checked before the has_error() early
+    // return.
     fn check_no_double_from(&self) -> Result<()> {
         let root = self.root();
         let has_sql_from = self
@@ -66,6 +63,8 @@ impl SourceTree {
 
     /// Validate that the parse tree has no errors
     pub fn validate(&self) -> Result<()> {
+        self.check_no_double_from()?;
+
         let root = self.tree.root_node();
         if !root.has_error() {
             return Ok(());
@@ -192,8 +191,8 @@ impl SourceTree {
     ///
     /// Returns `None` if there's no SQL portion and no FROM (on either
     /// VISUALISE or TABULATE) to inject. The ambiguous double-FROM case
-    /// (`FROM a VISUALISE FROM b …`) is rejected in `SourceTree::new`, so any
-    /// tree reaching here has at most one of the two FROMs.
+    /// (`FROM a VISUALISE FROM b …`) is rejected by `validate()`, so any
+    /// validated tree reaching here has at most one of the two FROMs.
     pub fn extract_sql(&self) -> Option<String> {
         let root = self.root();
 
@@ -665,12 +664,12 @@ mod tests {
     }
 
     #[test]
-    fn test_double_from_rejected_at_parse() {
-        // Leading FROM + VISUALISE FROM is ambiguous and must error at parse
-        // time (before any extract_sql call).
+    fn test_double_from_rejected_at_validate() {
+        // Leading FROM + VISUALISE FROM is ambiguous and must fail
+        // validation (before any extract_sql call).
         let query = "FROM a VISUALISE FROM b DRAW point MAPPING x AS x, y AS y";
-        let err = SourceTree::new(query).unwrap_err();
-        let msg = format!("{}", err);
+        let tree = SourceTree::new(query).unwrap();
+        let msg = format!("{}", tree.validate().unwrap_err());
         assert!(
             msg.contains("two FROM clauses"),
             "expected double-FROM rejection, got: {}",
