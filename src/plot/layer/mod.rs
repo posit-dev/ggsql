@@ -490,38 +490,44 @@ impl Layer {
     /// mappings (merged with the plot's global mappings), SETTING
     /// parameters, and the `aggregate` setting. Column existence is
     /// execution's job. Returns one message per problem found.
-    /// A copy of the layer with the plot's global mappings merged in (layer
-    /// mappings take precedence) and null removal sentinels stripped,
-    /// mirroring how execution sees it after `merge_global_mappings_into_layers`.
-    /// Used by validation, which runs before execution's merge.
-    ///
-    /// Like execution, a layer only inherits a global aesthetic the geom
+    /// Merge the plot's global mappings into this layer (layer mappings take
+    /// precedence). A layer only inherits a global aesthetic the geom
     /// supports (including flipped position counterparts and Delayed
-    /// aesthetics) or a facet aesthetic.
-    pub(crate) fn with_global_mappings(
-        &self,
+    /// aesthetics) or a facet aesthetic. Null removal sentinels are kept:
+    /// they block inheritance and wildcard expansion, and are stripped once
+    /// the merge is complete.
+    pub(crate) fn inherit_global_mappings(
+        &mut self,
         global_mappings: &Mappings,
         aesthetic_ctx: &AestheticContext,
-    ) -> Layer {
+    ) {
         let all_names = self.geom.aesthetics().names();
-        let mut layer = self.clone();
         for (aesthetic, value) in &global_mappings.aesthetics {
             let flipped = aesthetic_ctx.flip_position(aesthetic);
             let inherits = all_names.contains(&aesthetic.as_str())
                 || all_names.contains(&flipped.as_str())
                 || crate::plot::scale::is_facet_aesthetic(aesthetic);
             if inherits {
-                layer
-                    .mappings
+                self.mappings
                     .aesthetics
                     .entry(aesthetic.clone())
                     .or_insert(value.clone());
             }
         }
-        layer
-            .mappings
-            .aesthetics
-            .retain(|_, value| !matches!(value, AestheticValue::Literal(ParameterValue::Null)));
+    }
+
+    /// A copy of the layer with the plot's global mappings merged in (layer
+    /// mappings take precedence) and null removal sentinels stripped,
+    /// mirroring how execution sees it after `merge_global_mappings_into_layers`.
+    /// Used by validation, which runs before execution's merge.
+    pub(crate) fn with_global_mappings(
+        &self,
+        global_mappings: &Mappings,
+        aesthetic_ctx: &AestheticContext,
+    ) -> Layer {
+        let mut layer = self.clone();
+        layer.inherit_global_mappings(global_mappings, aesthetic_ctx);
+        layer.mappings.strip_null_sentinels();
         layer
     }
 

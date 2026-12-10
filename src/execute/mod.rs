@@ -201,14 +201,6 @@ fn normalize_column_references(specs: &mut [Plot], layer_schemas: &[Schema]) {
 // Global Mapping & Color Splitting
 // =============================================================================
 
-/// Check if an aesthetic value is a null sentinel (explicit removal marker)
-fn is_null_sentinel(value: &AestheticValue) -> bool {
-    matches!(
-        value,
-        AestheticValue::Literal(crate::plot::ParameterValue::Null)
-    )
-}
-
 /// Merge global mappings into layer aesthetics and expand wildcards
 ///
 /// This function performs smart wildcard expansion with schema awareness:
@@ -228,32 +220,10 @@ fn merge_global_mappings_into_layers(specs: &mut [Plot], layer_schemas: &[Schema
             }
 
             let supported = layer.geom.aesthetics().supported();
-            let all_names = layer.geom.aesthetics().names();
             let schema_columns: HashSet<&str> = schema.iter().map(|c| c.name.as_str()).collect();
 
             // 1. First merge explicit global aesthetics (layer overrides global)
-            // Note: facet aesthetics (panel, row, column) are also accepted,
-            // as they apply to all layers regardless of geom support
-            // Note: Use all_names (not supported) so that Delayed aesthetics like
-            // pos2 on histogram can be targeted by explicit global mappings, matching
-            // the behavior of layer-level MAPPING
-            // Note: Also accept flipped position counterparts so bidirectional geoms
-            // (e.g., range: pos1+pos2min+pos2max or pos2+pos1min+pos1max) can
-            // receive globals from either orientation.
-            for (aesthetic, value) in &spec.global_mappings.aesthetics {
-                let is_facet_aesthetic = crate::plot::scale::is_facet_aesthetic(aesthetic.as_str());
-                let flipped = aesthetic_ctx.flip_position(aesthetic);
-                if all_names.contains(&aesthetic.as_str())
-                    || all_names.contains(&flipped.as_str())
-                    || is_facet_aesthetic
-                {
-                    layer
-                        .mappings
-                        .aesthetics
-                        .entry(aesthetic.clone())
-                        .or_insert(value.clone());
-                }
-            }
+            layer.inherit_global_mappings(&spec.global_mappings, &aesthetic_ctx);
 
             // 2. Smart wildcard expansion: only expand to columns that exist in schema
             let has_wildcard = layer.mappings.wildcard || spec.global_mappings.wildcard;
@@ -289,10 +259,7 @@ fn merge_global_mappings_into_layers(specs: &mut [Plot], layer_schemas: &[Schema
             }
 
             // Remove null sentinel mappings (explicit "don't inherit" markers)
-            layer
-                .mappings
-                .aesthetics
-                .retain(|_, value| !is_null_sentinel(value));
+            layer.mappings.strip_null_sentinels();
         }
     }
 }
