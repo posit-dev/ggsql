@@ -1377,9 +1377,6 @@ fn build_project(node: &Node, source: &SourceTree) -> Result<Projection> {
             .collect()
     };
 
-    // Validate properties for this coord type
-    validate_project_properties(&coord, coord_type_name.as_deref(), &properties)?;
-
     Ok(Projection {
         coord,
         aesthetics,
@@ -1444,25 +1441,15 @@ fn parse_single_project_property(
     Ok((prop_name, prop_value))
 }
 
-/// Validate that properties are valid for the given coord type
-fn validate_project_properties(
-    coord: &Coord,
-    coord_type_name: Option<&str>,
-    properties: &Parameters,
-) -> Result<()> {
-    coord
-        .resolve_properties(coord_type_name, properties)
-        .map_err(GgsqlError::ParseError)?;
-    Ok(())
-}
-
 fn parse_coord_system(name: Option<&str>, properties: &Parameters) -> Result<Coord> {
     use crate::plot::projection::coord::map_projections::NAMED_PROJECTIONS;
     match name {
         Some("cartesian") | None => Ok(Coord::cartesian()),
         Some("polar") => Ok(Coord::polar()),
-        Some("crs") => Ok(Coord::map("crs", properties)),
-        Some(n) if NAMED_PROJECTIONS.contains(&n) => Ok(Coord::map(n, properties)),
+        Some("crs") => Coord::map("crs", properties).map_err(GgsqlError::ParseError),
+        Some(n) if NAMED_PROJECTIONS.contains(&n) => {
+            Coord::map(n, properties).map_err(GgsqlError::ParseError)
+        }
         Some(n) => Err(GgsqlError::ParseError(format!("Unknown coord type: {}", n))),
     }
 }
@@ -2154,6 +2141,7 @@ mod tests {
             PROJECT TO mercator SETTING target => '+proj=custom'
         "#;
 
+        // A named projection + target is rejected at coord construction
         let result = parse_test_query(query);
         assert!(result.is_err());
         let err = result.unwrap_err().to_string();

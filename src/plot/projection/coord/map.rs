@@ -867,7 +867,8 @@ pub(crate) fn resolve_map_projection(
         .as_map_projection()
         .is_some_and(|mp| mp.proj_code() == "unknown")
     {
-        projection.coord = super::Coord::map("crs", &projection.properties);
+        projection.coord = super::Coord::map("crs", &projection.properties)
+            .expect("crs with a target always builds");
     }
 
     // Step 4: Validate CRS by attempting a single point transform
@@ -1019,14 +1020,14 @@ mod tests {
 
     #[test]
     fn test_map_properties() {
-        let coord = Coord::map("crs", &Parameters::new());
+        let coord = Coord::map("crs", &Parameters::new()).unwrap();
         assert_eq!(coord.coord_kind(), CoordKind::Map);
         assert_eq!(coord.position_aesthetic_names(), &["lon", "lat"]);
     }
 
     #[test]
     fn test_map_default_properties() {
-        let coord = Coord::map("crs", &Parameters::new());
+        let coord = Coord::map("crs", &Parameters::new()).unwrap();
         let defaults = coord.default_properties();
         let names: Vec<&str> = defaults.iter().map(|p| p.name).collect();
         assert!(names.contains(&"target"));
@@ -1041,11 +1042,9 @@ mod tests {
     #[test]
     fn test_target_rejects_origin_and_parallel() {
         let props = crate::params! { "target" => "+proj=ortho", "origin" => 30.0 };
-        let coord = Coord::map("crs", &props);
+        let coord = Coord::map("crs", &props).unwrap();
 
-        let resolved = coord.resolve_properties(Some("crs"), &props);
-        assert!(resolved.is_err());
-        let err = resolved.unwrap_err();
+        let err = coord.validate_properties(&props).unwrap_err();
         assert!(err.contains("Cannot combine 'target'"));
     }
 
@@ -1059,11 +1058,9 @@ mod tests {
                 crate::plot::types::ArrayElement::Number(95.0),
             ]),
         );
-        let coord = Coord::map("albers", &props);
+        let coord = Coord::map("albers", &props).unwrap();
 
-        let resolved = coord.resolve_properties(Some("albers"), &props);
-        assert!(resolved.is_err());
-        let err = resolved.unwrap_err();
+        let err = coord.validate_properties(&props).unwrap_err();
         assert!(err.contains("origin latitude must be between -90 and 90"));
     }
 

@@ -86,16 +86,9 @@ pub trait CoordTrait: std::fmt::Debug + Send + Sync {
         &[]
     }
 
-    /// Resolve and validate properties.
-    /// `coord_type_name` is the user-facing name from the `PROJECT TO` clause (e.g. "mercator",
-    /// "crs"). Used to distinguish named projections from generic `crs` + `target`.
-    /// Default implementation validates against default_properties.
-    fn resolve_properties(
-        &self,
-        _coord_type_name: Option<&str>,
-        properties: &Parameters,
-    ) -> Result<Parameters, String> {
-        crate::params::resolve_parameters(
+    /// Validate properties against default_properties.
+    fn validate_properties(&self, properties: &Parameters) -> Result<(), String> {
+        crate::params::validate_parameters(
             properties,
             self.default_properties(),
             &format!("{} projection property", self.name()),
@@ -157,11 +150,11 @@ impl Coord {
     }
 
     /// Create a Map coord type from a projection name and properties.
-    pub fn map(name: &str, properties: &Parameters) -> Self {
-        Self(
-            map_projections::build_map_projection(Some(name), properties)
-                .expect("map coord name must be a known projection or 'map'"),
-        )
+    pub fn map(name: &str, properties: &Parameters) -> Result<Self, String> {
+        Ok(Self(map_projections::build_map_projection(
+            Some(name),
+            properties,
+        )?))
     }
 
     /// Create a Coord from a CoordKind
@@ -169,7 +162,9 @@ impl Coord {
         match kind {
             CoordKind::Cartesian => Self::cartesian(),
             CoordKind::Polar => Self::polar(),
-            CoordKind::Map => Self::map("crs", &Parameters::new()),
+            CoordKind::Map => {
+                Self::map("crs", &Parameters::new()).expect("crs without properties always builds")
+            }
         }
     }
 
@@ -194,13 +189,9 @@ impl Coord {
         self.0.default_properties()
     }
 
-    /// Resolve and validate properties.
-    pub fn resolve_properties(
-        &self,
-        coord_type_name: Option<&str>,
-        properties: &Parameters,
-    ) -> Result<Parameters, String> {
-        self.0.resolve_properties(coord_type_name, properties)
+    /// Validate properties.
+    pub fn validate_properties(&self, properties: &Parameters) -> Result<(), String> {
+        self.0.validate_properties(properties)
     }
 
     /// Downcast to `MapProjectionTrait` if this coord is a map projection.

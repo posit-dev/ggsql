@@ -201,6 +201,12 @@ impl Plot {
             errors.extend(scale.validate(&aesthetic_ctx));
         }
 
+        if let Some(project) = &self.project {
+            if let Err(e) = project.validate() {
+                errors.push(format!("PROJECT: {e}"));
+            }
+        }
+
         errors
     }
 
