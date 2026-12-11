@@ -527,85 +527,90 @@ gradient teal.
 </tr>
 <tr class="even">
 <td><code>mysql://</code></td>
-<td><code>mariadb://</code></td>
+<td></td>
 <td></td>
 </tr>
 <tr class="odd">
+<td><code>mariadb://</code></td>
+<td></td>
+<td>Uses the MariaDB ADBC driver (<code>dbc install mariadb</code>)</td>
+</tr>
+<tr class="even">
 <td><code>snowflake://</code></td>
 <td></td>
 <td></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>mssql://</code></td>
 <td><code>sqlserver://</code></td>
 <td>Spatial not supported</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>bigquery://</code></td>
 <td></td>
 <td>Geography is WGS84-only; reprojection fails server-side</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>databricks://</code></td>
 <td><code>spark://</code></td>
 <td></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>redshift://</code></td>
 <td></td>
 <td></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>clickhouse://</code></td>
 <td></td>
 <td>Spatial not supported</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>trino://</code></td>
 <td></td>
 <td>In-memory cache added automatically (no temp tables)</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>oracle://</code></td>
 <td></td>
 <td>Spatial not supported</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>exasol://</code></td>
 <td></td>
 <td></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>monetdb://</code></td>
 <td></td>
 <td></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>druid://</code></td>
 <td></td>
 <td>No date/time/boolean types; in-memory cache added automatically</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>drill://</code></td>
 <td></td>
 <td>Spatial not supported; in-memory cache added automatically</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>datafusion://</code></td>
 <td></td>
 <td>Spatial not supported; in-memory cache added automatically</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>flightsql://</code></td>
 <td></td>
 <td>ADBC Flight SQL endpoint</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>adbc://</code></td>
 <td></td>
 <td><code>adbc://&lt;driver-name-or-path&gt;?uri=…</code> for any ADBC driver</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>odbc://</code></td>
 <td></td>
 <td>Raw ODBC connection string, e.g.&nbsp;<code>odbc://Driver=…;Server=…</code>; the dialect is detected from the driver or DBMS name</td>

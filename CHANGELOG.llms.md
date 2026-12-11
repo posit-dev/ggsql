@@ -2,6 +2,8 @@
 
 ### Changed
 
+- The plot renderer dependency (the backend of the `png`, `jpeg`, `tiff`, `webp`, `svg`, `pdf` and `hep` writers) has been updated to hephaestus 0.6.1. Rendered output is unchanged except that Cartesian axis titles now stand ~2.75pt further off the axis chrome, an upstream fix.
+- `mariadb://` connection URIs now resolve to the dedicated MariaDB ADBC driver (`dbc install mariadb`) instead of the MySQL driver. The Foundry dropped MariaDB support from the MySQL driver in 0.9.0 (its server-side query cancellation probes `@@server_uuid`, a MySQL-only variable), so MariaDB connections through the MySQL driver now fail at connect time.
 - The VS Code / Positron extension has moved to its own repository, [posit-dev/ggsql-vscode](https://github.com/posit-dev/ggsql-vscode), and now releases on its own schedule. The kernel bundled into its VSIX builds comes from the `ggsql-jupyter` PyPI release.
 
 ## 0.6.0 - 2026-12-07
