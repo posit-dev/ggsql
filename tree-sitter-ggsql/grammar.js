@@ -1167,10 +1167,8 @@ module.exports = grammar({
     // TITLE clause (repeatable)
     title_clause: $ => seq(
       caseInsensitive('TITLE'),
-      optional(seq(
-        $.title_assignment,
-        repeat(seq(',', $.title_assignment))
-      ))
+      $.title_assignment,
+      repeat(seq(',', $.title_assignment))
     ),
 
     title_assignment: $ => seq(

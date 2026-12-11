@@ -95,18 +95,39 @@ impl SourceTree {
             .collect()
     }
 
-    // `TABULATE FROM t`: the grammar lexes FROM as a column name (the
-    // column selection precedes the optional single_source_from), so the
-    // real source lands in an error node.
+    // `TABULATE FROM t`: FROM can't open a column selection. Recovery
+    // either wraps FROM in an ERROR (the real source parsing as the
+    // selection) or lexes FROM as a column name, stranding the source in a
+    // top-level ERROR right after the statement.
     fn check_tabulate_from(&self) -> Result<()> {
         let root = self.root();
-        if let Some(node) = self
-            .find_node(
-                &root,
-                "(tabulate_statement (column_selection (mapping_list . (mapping_element (implicit_mapping (identifier (bare_identifier) @col))))))",
-            )
-            .filter(|n| self.get_text(n).eq_ignore_ascii_case("from"))
-        {
+        let node = self
+            .find_node(&root, "(tabulate_statement (ERROR (bare_identifier) @col))")
+            .or_else(|| {
+                self.find_nodes(
+                    &root,
+                    "(query (tabulate_statement (column_selection (mapping_list . (mapping_element (implicit_mapping (identifier (bare_identifier) @col)))))) . (ERROR))",
+                )
+                .into_iter()
+                .find(|node| {
+                    // `from` is a legitimate column name when the statement
+                    // has a FROM of its own.
+                    let mut stmt = *node;
+                    while stmt.kind() != "tabulate_statement" {
+                        stmt = match stmt.parent() {
+                            Some(parent) => parent,
+                            None => return false,
+                        };
+                    }
+                    let mut cursor = stmt.walk();
+                    let has_from = stmt
+                        .named_children(&mut cursor)
+                        .any(|c| c.kind() == "single_source_from");
+                    !has_from
+                })
+            })
+            .filter(|n| self.get_text(n).eq_ignore_ascii_case("from"));
+        if let Some(node) = node {
             return Err(error_at(
                 "TABULATE needs a column selection before FROM — did you mean `TABULATE * FROM ...`?",
                 &node,
@@ -136,21 +157,6 @@ impl SourceTree {
                     &node,
                 ));
             }
-        }
-        // `TITLE title => ...`: `title` lexes as a second TITLE keyword, so
-        // the assignment it heads has a missing name.
-        if let Some(node) = self
-            .find_nodes(
-                &root,
-                "(title_assignment name: (title_type (identifier (bare_identifier) @b)))",
-            )
-            .into_iter()
-            .find(|n| n.is_missing())
-        {
-            return Err(error_at(
-                "TITLE assignment is missing a name — the old `title` key is now `main`",
-                &node,
-            ));
         }
         Ok(())
     }
@@ -462,13 +468,6 @@ mod tests {
                 "got: {}",
                 msg
             );
-        }
-
-        #[test]
-        fn test_old_title_key() {
-            let msg =
-                validate_error("SELECT a FROM t VISUALISE a AS x DRAW point TITLE title => 'hi'");
-            assert!(msg.contains("`title` key is now `main`"), "got: {}", msg);
         }
     }
 
@@ -800,8 +799,8 @@ mod tests {
 
     #[test]
     fn test_tabulate_from_without_column_selection_names_the_mistake() {
-        // FROM is lexed as a column name, stranding the source in an error
-        // node — validate() should point at the missing column selection.
+        // FROM can't open a column selection, so it lands in an ERROR node
+        // — validate() should point at the missing column selection.
         let tree = SourceTree::new("TABULATE FROM t").unwrap();
         let msg = format!("{}", tree.validate().into_iter().next().unwrap());
         assert!(
@@ -810,9 +809,16 @@ mod tests {
         );
 
         // A bare column named `from` is unusual but parses without errors,
-        // so it must not trip the hint.
+        // so it must not trip the hint — not even when a later clause has
+        // an error of its own.
         let tree = SourceTree::new("TABULATE from, x FROM t").unwrap();
         assert!(tree.validate().is_empty());
+        let tree = SourceTree::new("TABULATE from, x FROM t TITLE").unwrap();
+        let msg = format!("{}", tree.validate().into_iter().next().unwrap());
+        assert!(
+            msg.contains("TITLE requires assignments"),
+            "expected the TITLE error, not the FROM hint, got: {msg}"
+        );
 
         // Other malformed queries fall through to the parse diagnostics.
         let tree = SourceTree::new("TABULATE * DRAW").unwrap();

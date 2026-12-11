@@ -1486,9 +1486,8 @@ fn build_titles(node: &Node, source: &SourceTree) -> Result<Titles> {
     Ok(Titles { titles })
 }
 
-/// Reject pre-rename TITLE keys. `title` can only arrive quoted (bare it
-/// lexes as the TITLE keyword, caught in validate()); `subtitle` arrives
-/// bare. Quoting opts out, for a column genuinely named so.
+/// Reject pre-rename TITLE keys. Quoting opts out, for a column genuinely
+/// named so.
 fn check_dead_keywords(raw_name: &str, title_type: &str) -> Result<()> {
     if raw_name != title_type {
         return Ok(());
@@ -4169,6 +4168,18 @@ mod tests {
 
     fn make_source(query: &str) -> SourceTree {
         SourceTree::new(query).unwrap()
+    }
+
+    #[test]
+    fn test_build_titles_rejects_old_title_key() {
+        let err =
+            parse_test_specs("SELECT a FROM t VISUALISE a AS x DRAW point TITLE title => 'hi'")
+                .unwrap_err();
+        assert!(
+            err.to_string().contains("`title` is now `main`"),
+            "got: {}",
+            err
+        );
     }
 
     #[test]

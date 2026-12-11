@@ -638,6 +638,9 @@ fn incomplete_clause_message(error_text: &str, node: Node, source: &str) -> Opti
         "SPAN" if remaining.eq_ignore_ascii_case("span") => {
             Some("SPAN requires a spanner name".into())
         }
+        "MAPPING" | "REMAPPING" if remaining.eq_ignore_ascii_case(&upper) => {
+            Some(format!("{} requires mappings (column AS aesthetic)", upper))
+        }
         _ => None,
     }
 }
@@ -821,6 +824,33 @@ mod tests {
         assert!(!diags.is_empty());
         assert!(
             diags[0].message.contains("spanner name"),
+            "got: {}",
+            diags[0].message
+        );
+    }
+
+    #[test]
+    fn test_incomplete_mapping_clause() {
+        for keyword in ["MAPPING", "REMAPPING"] {
+            let source = format!("SELECT * FROM t VISUALISE a AS x DRAW point {keyword}");
+            let diags = collect_diagnostics(&source);
+            assert!(!diags.is_empty());
+            assert!(
+                diags[0]
+                    .message
+                    .contains(&format!("{keyword} requires mappings")),
+                "got: {}",
+                diags[0].message
+            );
+        }
+    }
+
+    #[test]
+    fn test_incomplete_title_clause() {
+        let diags = collect_diagnostics("SELECT * FROM t VISUALISE a AS x DRAW point TITLE");
+        assert!(!diags.is_empty());
+        assert!(
+            diags[0].message.contains("TITLE requires assignments"),
             "got: {}",
             diags[0].message
         );
