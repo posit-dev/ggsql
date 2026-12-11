@@ -59,6 +59,11 @@ fn collect_recursive(
         // nodes if diagnose_error produced nothing.
     }
 
+    if let Some(diag) = diagnose_empty_value(node, source_tree) {
+        diagnostics.push(diag);
+        return;
+    }
+
     if node.has_error() && cursor.goto_first_child() {
         loop {
             collect_recursive(cursor, source_tree, diagnostics);
@@ -583,6 +588,37 @@ fn expression_as_column_message(subject: &str, found: &str) -> String {
     )
 }
 
+// A value omitted from an assignment (`TITLE main =>`) is repaired by the
+// parser as a zero-width value node whose MISSING token is not reachable
+// through the child API, so detect it from the assignment parent. A typed
+// `NULL` is four bytes wide and never matches.
+fn diagnose_empty_value(node: Node, source_tree: &SourceTree) -> Option<ParseDiagnostic> {
+    let clause = match node.kind() {
+        "title_assignment" => "TITLE assignment",
+        "label_assignment" => "LABEL assignment",
+        "parameter_assignment" => "SETTING",
+        _ => return None,
+    };
+    let value = node.child_by_field_name("value")?;
+    if value.start_byte() != value.end_byte() {
+        return None;
+    }
+    let name = node
+        .child_by_field_name("name")
+        .map(|n| source_tree.get_text(&n));
+    let pos = value.start_position();
+    let message = match name {
+        Some(name) => format!("{clause} `{name}` requires a value"),
+        None => format!("{clause} requires a value"),
+    };
+    Some(ParseDiagnostic {
+        message,
+        line: pos.row,
+        column: pos.column,
+        text: None,
+    })
+}
+
 fn diagnose_missing(node: Node, language: &Language) -> Option<ParseDiagnostic> {
     let pos = node.start_position();
     let kind_display = friendly_kind(node);
@@ -853,6 +889,66 @@ mod tests {
     fn collect_diagnostics(source: &str) -> Vec<ParseDiagnostic> {
         let tree = SourceTree::new(source).unwrap();
         collect(&tree)
+    }
+
+    #[test]
+    fn test_empty_title_value() {
+        let diags =
+            collect_diagnostics("SELECT * FROM t VISUALISE a AS x DRAW point TITLE main =>");
+        assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
+        assert!(
+            diags[0]
+                .message
+                .contains("TITLE assignment `main` requires a value"),
+            "got: {}",
+            diags[0].message
+        );
+    }
+
+    #[test]
+    fn test_empty_title_value_mid_list() {
+        let diags = collect_diagnostics(
+            "SELECT * FROM t VISUALISE a AS x DRAW point TITLE main => , subtitle => 's'",
+        );
+        assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
+        assert!(
+            diags[0].message.contains("TITLE assignment `main`"),
+            "got: {}",
+            diags[0].message
+        );
+    }
+
+    #[test]
+    fn test_empty_label_value() {
+        let diags =
+            collect_diagnostics("SELECT * FROM t VISUALISE a AS x DRAW point SCALE x LABEL 'a' =>");
+        assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
+        assert!(
+            diags[0]
+                .message
+                .contains("LABEL assignment `'a'` requires a value"),
+            "got: {}",
+            diags[0].message
+        );
+    }
+
+    #[test]
+    fn test_empty_setting_value() {
+        let diags =
+            collect_diagnostics("SELECT * FROM t VISUALISE a AS x DRAW point SETTING size =>");
+        assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
+        assert!(
+            diags[0].message.contains("SETTING `size` requires a value"),
+            "got: {}",
+            diags[0].message
+        );
+    }
+
+    #[test]
+    fn test_explicit_null_value_is_not_empty() {
+        let diags =
+            collect_diagnostics("SELECT * FROM t VISUALISE a AS x DRAW point TITLE main => NULL");
+        assert!(diags.is_empty(), "expected no diagnostics, got: {diags:?}");
     }
 
     #[test]
