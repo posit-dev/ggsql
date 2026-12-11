@@ -705,7 +705,7 @@ so one run inventories every gap at once. Implementation notes:
   not default. **Do not use a 1.87+ std API anywhere in the library** —
   `rust-version = "1.86"` keeps clippy flagging one as a lint, and that guard
   is why the declaration stays at 1.86 rather than following `parley`'s.
-- **The dependency is the published `0.5.0` crate** (`src/Cargo.toml`), pinned
+- **The dependency is the published `0.6.1` crate** (`src/Cargo.toml`), pinned
   with `default-features = false` so the GPU rasteriser arrives only with
   `raster`, and nothing here blocks publishing ggsql. hephaestus's own semver
   contract extends

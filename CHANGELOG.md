@@ -2,6 +2,10 @@
 
 ### Changed
 
+- The plot renderer dependency (the backend of the `png`, `jpeg`, `tiff`,
+  `webp`, `svg`, `pdf` and `hep` writers) has been updated to hephaestus
+  0.6.1. Rendered output is unchanged except that Cartesian axis titles now
+  stand ~2.75pt further off the axis chrome, an upstream fix.
 - The VS Code / Positron extension has moved to its own repository,
   [posit-dev/ggsql-vscode](https://github.com/posit-dev/ggsql-vscode), and now
   releases on its own schedule. The kernel bundled into its VSIX builds comes
