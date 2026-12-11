@@ -83,6 +83,10 @@ fn diagnose_error(node: Node, source_tree: &SourceTree) -> Option<ParseDiagnosti
         return Some(diag);
     }
 
+    if let Some(diag) = diagnose_cross_statement_clause(node, source_tree) {
+        return Some(diag);
+    }
+
     if let Some(msg) = incomplete_clause_message(&error_text, node, &source_tree.source) {
         return Some(ParseDiagnostic {
             message: msg,
@@ -213,6 +217,101 @@ fn diagnose_expression_as_column_name(
     }
 
     None
+}
+
+// Clause keywords exclusive to one statement family.
+const VISUALISE_ONLY_CLAUSES: [&str; 4] = ["DRAW", "PLACE", "SCALE", "PROJECT"];
+const TABULATE_ONLY_CLAUSES: [&str; 4] = ["SPAN", "FORMAT", "SUMMARISE", "SUMMARIZE"];
+
+// (this statement, other statement, clauses exclusive to the other) for a
+// statement node kind.
+fn clause_family(kind: &str) -> Option<(&'static str, &'static str, &'static [&'static str])> {
+    match kind {
+        "visualise_statement" => Some(("VISUALISE", "TABULATE", &TABULATE_ONLY_CLAUSES)),
+        "tabulate_statement" => Some(("TABULATE", "VISUALISE", &VISUALISE_ONLY_CLAUSES)),
+        _ => None,
+    }
+}
+
+// A clause from the wrong statement family (`DRAW` after TABULATE, `SPAN`
+// after VISUALISE). Two shapes: a top-level ERROR right after the closed
+// statement, where the clause keyword leads the ERROR's text; or an
+// in-statement ERROR where recovery swallowed completed subtrees and the
+// keyword sits somewhere inside (`SUMMARISE mean OF a`, `PROJECT TO
+// polar`).
+fn diagnose_cross_statement_clause(
+    node: Node,
+    source_tree: &SourceTree,
+) -> Option<ParseDiagnostic> {
+    let parent = node.parent()?;
+    let text = source_tree.get_text(&node);
+    let (this, other, wrong, search, base, leading_only) = match parent.kind() {
+        "query" => {
+            let (this, other, wrong) = clause_family(node.prev_named_sibling()?.kind())?;
+            // Only the leading token: junk further into the tail is not a
+            // clause attempt.
+            let lead = text.len() - text.trim_start().len();
+            (this, other, wrong, text.trim_start(), lead, true)
+        }
+        kind => {
+            let (this, other, wrong) = clause_family(kind)?;
+            (this, other, wrong, &text[..], 0, false)
+        }
+    };
+
+    let (word, offset) =
+        find_keyword(search, wrong).filter(|(_, offset)| !leading_only || *offset == 0)?;
+    let (line, column) = position_at(&source_tree.source, node.start_byte() + base + offset);
+    Some(ParseDiagnostic {
+        message: format!(
+            "{} is a {} clause — it isn't valid in a {} statement",
+            word.to_uppercase(),
+            other,
+            this
+        ),
+        line,
+        column,
+        text: Some(truncate_text(text[base + offset..].trim())),
+    })
+}
+
+// First whole word in `text` matching one of `keywords` (case-insensitive),
+// as (word, byte offset).
+fn find_keyword<'a>(text: &'a str, keywords: &[&str]) -> Option<(&'a str, usize)> {
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_' {
+            let start = i;
+            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                i += 1;
+            }
+            let word = &text[start..i];
+            if keywords.iter().any(|kw| word.eq_ignore_ascii_case(kw)) {
+                return Some((word, start));
+            }
+        } else {
+            i += 1;
+        }
+    }
+    None
+}
+
+// (row, column) of a byte offset, both 0-based, column in bytes — matching
+// tree-sitter's Point.
+fn position_at(source: &str, byte: usize) -> (usize, usize) {
+    let mut row = 0;
+    let mut row_start = 0;
+    for (i, b) in source.bytes().enumerate() {
+        if i >= byte {
+            break;
+        }
+        if b == b'\n' {
+            row += 1;
+            row_start = i + 1;
+        }
+    }
+    (row, byte - row_start)
 }
 
 // SQL where FROM takes a single source name: a statement's
@@ -609,40 +708,45 @@ fn symbol_display(symbol_name: &str) -> Option<&'static str> {
 /// Special-case messages for a bare clause keyword at end of input, where
 /// the generic machinery produces noise.
 fn incomplete_clause_message(error_text: &str, node: Node, source: &str) -> Option<String> {
+    const INCOMPLETE_CLAUSES: [(&str, &str); 12] = [
+        (
+            "DRAW",
+            "{} requires a geom type (point, line, bar, area, ...)",
+        ),
+        (
+            "PLACE",
+            "{} requires a geom type (point, line, bar, area, ...)",
+        ),
+        ("SCALE", "{} requires an aesthetic name (x, y, color, ...)"),
+        ("FACET", "{} requires variable names"),
+        (
+            "PROJECT",
+            "{} requires TO followed by a coordinate type (cartesian, polar)",
+        ),
+        ("TITLE", "{} requires assignments (main => '...')"),
+        (
+            "FORMAT",
+            "{} may take a target (e.g. BODY) and requires column names",
+        ),
+        (
+            "SUMMARISE",
+            "{} requires an operation (e.g. mean) followed by OF and column names",
+        ),
+        (
+            "SUMMARIZE",
+            "{} requires an operation (e.g. mean) followed by OF and column names",
+        ),
+        ("SPAN", "{} requires a spanner name"),
+        ("MAPPING", "{} requires mappings (column AS aesthetic)"),
+        ("REMAPPING", "{} requires mappings (column AS aesthetic)"),
+    ];
     let upper = error_text.trim().to_uppercase();
     let remaining = source[node.start_byte()..].trim();
 
-    match upper.as_str() {
-        "DRAW" | "PLACE" if remaining.eq_ignore_ascii_case(&upper) => Some(format!(
-            "{} requires a geom type (point, line, bar, area, ...)",
-            upper
-        )),
-        "SCALE" if remaining.eq_ignore_ascii_case("scale") => {
-            Some("SCALE requires an aesthetic name (x, y, color, ...)".into())
-        }
-        "FACET" if remaining.eq_ignore_ascii_case("facet") => {
-            Some("FACET requires variable names".into())
-        }
-        "PROJECT" if remaining.eq_ignore_ascii_case("project") => {
-            Some("PROJECT requires TO followed by a coordinate type (cartesian, polar)".into())
-        }
-        "TITLE" if remaining.eq_ignore_ascii_case("title") => {
-            Some("TITLE requires assignments (main => '...')".into())
-        }
-        "FORMAT" if remaining.eq_ignore_ascii_case("format") => {
-            Some("FORMAT may take a target (e.g. BODY) and requires column names".into())
-        }
-        "SUMMARISE" if remaining.eq_ignore_ascii_case("summarise") => Some(
-            "SUMMARISE requires an operation (e.g. mean) followed by OF and column names".into(),
-        ),
-        "SPAN" if remaining.eq_ignore_ascii_case("span") => {
-            Some("SPAN requires a spanner name".into())
-        }
-        "MAPPING" | "REMAPPING" if remaining.eq_ignore_ascii_case(&upper) => {
-            Some(format!("{} requires mappings (column AS aesthetic)", upper))
-        }
-        _ => None,
-    }
+    let (_, template) = INCOMPLETE_CLAUSES
+        .iter()
+        .find(|(keyword, _)| remaining.eq_ignore_ascii_case(keyword))?;
+    Some(template.replace("{}", &upper))
 }
 
 // User-facing wording for a MISSING node. Where the grandparent names the
@@ -854,6 +958,60 @@ mod tests {
             "got: {}",
             diags[0].message
         );
+    }
+
+    #[test]
+    fn test_tabulate_clause_after_visualise() {
+        // Top-level ERROR shape: the keyword leads the tail.
+        for tail in ["SPAN g OVER a", "FORMAT a"] {
+            let source = format!("SELECT a FROM t VISUALISE a AS x DRAW point {tail}");
+            let diags = collect_diagnostics(&source);
+            let keyword = tail.split(' ').next().unwrap();
+            assert!(
+                diags[0]
+                    .message
+                    .contains(&format!("{keyword} is a TABULATE clause")),
+                "got: {}",
+                diags[0].message
+            );
+        }
+
+        // Rolled-back shape: recovery swallowed the spec into an
+        // in-statement ERROR — the keyword is still named and located.
+        let diags =
+            collect_diagnostics("SELECT a FROM t VISUALISE a AS x DRAW point SUMMARISE mean OF a");
+        assert!(
+            diags[0].message.contains("SUMMARISE is a TABULATE clause"),
+            "got: {}",
+            diags[0].message
+        );
+        assert_eq!((diags[0].line, diags[0].column), (0, 44));
+    }
+
+    #[test]
+    fn test_visualise_clause_after_tabulate() {
+        for tail in ["DRAW point", "PLACE x", "SCALE x"] {
+            let source = format!("SELECT a FROM t TABULATE a {tail}");
+            let diags = collect_diagnostics(&source);
+            let keyword = tail.split(' ').next().unwrap();
+            assert!(
+                diags[0]
+                    .message
+                    .contains(&format!("{keyword} is a VISUALISE clause")),
+                "got: {}",
+                diags[0].message
+            );
+        }
+
+        // Rolled-back shape: TABULATE can't close without a column
+        // selection, so recovery wraps it into an in-statement ERROR.
+        let diags = collect_diagnostics("SELECT a FROM t TABULATE a PROJECT TO polar");
+        assert!(
+            diags[0].message.contains("PROJECT is a VISUALISE clause"),
+            "got: {}",
+            diags[0].message
+        );
+        assert_eq!((diags[0].line, diags[0].column), (0, 27));
     }
 
     #[test]
