@@ -71,10 +71,11 @@ impl SourceTree {
         }
         self.check_tabulate_from()?;
         self.check_dead_clauses()?;
-        let diag = crate::parser::diagnostics::collect(self)
-            .into_iter()
-            .next()
-            .expect("a tree with errors yields at least one diagnostic");
+        // SQL-side errors yield no diagnostics; the reader reports them at
+        // execution.
+        let Some(diag) = crate::parser::diagnostics::collect(self).into_iter().next() else {
+            return Ok(());
+        };
         Err(GgsqlError::parse_location(
             diag.message,
             diag.line..diag.line,
@@ -482,13 +483,14 @@ mod tests {
     }
 
     #[test]
-    fn test_sql_side_error_does_not_blame_spec() {
-        let (msg, _) =
-            validate_error_with_location("SELECT @@@ FROM t VISUALISE a AS x, b AS y DRAW point");
+    fn test_sql_side_error_passes_validation() {
+        // Broken SQL with a recovered spec: the reader reports the error at
+        // execution.
         assert!(
-            !msg.contains("was not recognized"),
-            "SQL-side error should not blame the spec, got: {}",
-            msg
+            SourceTree::new("SELECT @@@ FROM t VISUALISE a AS x, b AS y DRAW point")
+                .unwrap()
+                .validate()
+                .is_ok()
         );
     }
 

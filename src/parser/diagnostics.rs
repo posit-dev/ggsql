@@ -16,7 +16,8 @@ pub struct ParseDiagnostic {
     pub text: Option<String>,
 }
 
-/// Collect diagnostics for all parse errors in the tree, in source order.
+/// Collect diagnostics for parse errors in the spec (VISUALISE/TABULATE)
+/// side of the tree, in source order.
 pub fn collect(source_tree: &SourceTree) -> Vec<ParseDiagnostic> {
     let root = source_tree.tree.root_node();
     if !root.has_error() {
@@ -34,6 +35,12 @@ fn collect_recursive(
     diagnostics: &mut Vec<ParseDiagnostic>,
 ) {
     let node = cursor.node();
+
+    // The SQL portion is the reader's domain: the grammar models only a
+    // subset of any dialect, so errors there surface at execution.
+    if node.kind() == "sql_portion" {
+        return;
+    }
 
     if node.is_missing() {
         if let Some(diag) = diagnose_missing(node, &source_tree.language) {
@@ -819,13 +826,20 @@ mod tests {
     }
 
     #[test]
-    fn test_sql_side_error() {
-        let diags = collect_diagnostics("SELECT @@@ FROM t VISUALISE a AS x, b AS y DRAW point");
-        assert!(!diags.is_empty(), "should have diagnostics for SQL error");
-        assert!(
-            diags[0].line == 0,
-            "error should be on line 0 for single-line query"
-        );
+    fn test_sql_side_error_is_left_to_the_reader() {
+        // Broken SQL with a valid spec: no diagnostic, validation passes,
+        // the reader reports the SQL error at execution.
+        let source = "SELECT @@@ FROM t VISUALISE a AS x, b AS y DRAW point";
+        assert!(collect_diagnostics(source).is_empty());
+        assert!(SourceTree::new(source).unwrap().validate().is_ok());
+    }
+
+    #[test]
+    fn test_sql_error_after_complete_statement_is_still_diagnosed() {
+        // Trailing junk past a complete statement is not part of the SQL
+        // portion and keeps its diagnostic.
+        let diags = collect_diagnostics("SELECT a FROM t VISUALISE a AS x DRAW point; SELECT @@@");
+        assert!(!diags.is_empty(), "expected a diagnostic");
     }
 
     #[test]

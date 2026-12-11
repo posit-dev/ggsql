@@ -566,19 +566,11 @@ mod tests {
     }
 
     #[test]
-    fn test_validate_sql_side_error_does_not_blame_visualise() {
-        // When the parse error is in the SQL portion but the VISUALISE clause
-        // is fully recovered, we must not emit the "VISUALISE clause was not
-        // recognized" message — the VISUALISE clause is fine.
-        let query = "SELECT @@@ FROM t VISUALISE a AS x, b AS y DRAW point";
-        let validated = validate(query);
-        assert!(!validated.valid());
-        assert!(!validated.errors().is_empty());
-        let msg = &validated.errors()[0].message();
-        assert!(
-            !msg.contains("VISUALISE clause was not recognized"),
-            "SQL-side error should not be reported as a VISUALISE error, got: {msg}"
-        );
+    fn test_validate_sql_side_error_passes_validation() {
+        // Broken SQL with a valid spec: the grammar models only a subset of
+        // any dialect, so SQL syntax is checked at execution, not here.
+        let validated = validate("SELECT @@@ FROM t VISUALISE a AS x, b AS y DRAW point");
+        assert!(validated.valid());
     }
 
     #[test]
@@ -617,17 +609,6 @@ mod tests {
         assert!(
             matches!(err, GgsqlError::ParseError(..)),
             "viz-side parse error should be a ParseError, got: {err:?}"
-        );
-    }
-
-    #[test]
-    fn test_validate_sql_side_error_is_parse_error() {
-        let validated = validate("SELECT @@@ FROM t VISUALISE a AS x, b AS y DRAW point");
-        assert!(!validated.valid());
-        assert!(
-            matches!(validated.errors()[0], GgsqlError::ParseError(..)),
-            "SQL-side parse error should be a ParseError, got: {:?}",
-            validated.errors()[0]
         );
     }
 }
