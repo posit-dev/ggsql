@@ -795,9 +795,14 @@ mod tests {
             "VISUALISE FROM tbl t DRAW point",
         ] {
             let tree = SourceTree::new(query).expect("tree should build even when invalid");
+            let msg = format!(
+                "{}",
+                tree.validate()
+                    .expect_err(&format!("expected `{query}` to be rejected"))
+            );
             assert!(
-                tree.validate().is_err(),
-                "expected `{query}` to be rejected"
+                msg.contains("takes a single source name"),
+                "expected `{query}` to mention the single-source rule, got: {msg}"
             );
         }
 

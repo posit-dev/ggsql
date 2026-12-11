@@ -67,6 +67,10 @@ fn diagnose_error(node: Node, source_tree: &SourceTree) -> Option<ParseDiagnosti
     let language = &source_tree.language;
     let error_text = truncate_text(&source_tree.get_text(&node));
 
+    if let Some(diag) = diagnose_from_source(node, source_tree) {
+        return Some(diag);
+    }
+
     if let Some(diag) = diagnose_expression_as_column_name(node, source_tree) {
         return Some(diag);
     }
@@ -121,38 +125,41 @@ fn diagnose_expression_as_column_name(
     ];
 
     let error_text = truncate_text(&source_tree.get_text(&node));
+    let parent = node.parent()?;
+    let top_level = parent.kind() == "query";
 
     // Postfix shape (`f(...)`, `t.x`): the parser consumes the leading
     // identifier as the list item, chokes on what follows, and wraps
     // everything up to that point — SQL side, keyword, partial lists — in
     // one top-level ERROR. The rest reparses as bogus SQL.
-    for (stmt_kind, kw_kind, fallback_subject) in SPEC_STATEMENTS {
-        let mut cursor = node.walk();
-        let rolled_back = node
-            .named_children(&mut cursor)
-            .any(|c| c.kind() == stmt_kind || c.kind() == kw_kind);
-        if !rolled_back {
-            continue;
+    if top_level {
+        for (stmt_kind, kw_kind, fallback_subject) in SPEC_STATEMENTS {
+            let mut cursor = node.walk();
+            let rolled_back = node
+                .named_children(&mut cursor)
+                .any(|c| c.kind() == stmt_kind || c.kind() == kw_kind);
+            if !rolled_back {
+                continue;
+            }
+            let anchor = last_list_name(node)?;
+            // Anchor at the list name that headed the expression: the parser
+            // choked right after consuming it, so the ERROR ends at it. A later
+            // end means the break happened elsewhere.
+            if anchor.end_byte() != node.end_byte() {
+                return None;
+            }
+            let subject = enclosing_subject(anchor, &LIST_SUBJECTS).unwrap_or(fallback_subject);
+            let pos = anchor.start_position();
+            let text = truncate_text(&source_tree.get_text(&anchor));
+            return Some(ParseDiagnostic {
+                message: expression_as_column_message(subject, &text),
+                line: pos.row,
+                column: pos.column,
+                text: Some(text),
+            });
         }
-        let anchor = last_list_name(node)?;
-        // Anchor at the list name that headed the expression: the parser
-        // choked right after consuming it, so the ERROR ends at it. A later
-        // end means the break happened elsewhere.
-        if anchor.end_byte() != node.end_byte() {
-            return None;
-        }
-        let subject = enclosing_subject(anchor, &LIST_SUBJECTS).unwrap_or(fallback_subject);
-        let pos = anchor.start_position();
-        let text = truncate_text(&source_tree.get_text(&anchor));
-        return Some(ParseDiagnostic {
-            message: expression_as_column_message(subject, &text),
-            line: pos.row,
-            column: pos.column,
-            text: Some(text),
-        });
     }
 
-    let parent = node.parent()?;
     let prev = node.prev_named_sibling();
 
     // Inside a surviving statement the ERROR stays small and its own text
@@ -162,7 +169,7 @@ fn diagnose_expression_as_column_name(
     // head infixes there (`MAPPING a + 1 AS color`, where `1 AS color`
     // reparses as a literal mapping). The enclosing list supplies the
     // subject.
-    if parent.kind() != "query" && looks_like_expression(&error_text) {
+    if !top_level && looks_like_expression(&error_text) {
         if let Some(subject) = enclosing_subject(node, &LIST_SUBJECTS) {
             let pos = node.start_position();
             return Some(ParseDiagnostic {
@@ -179,7 +186,7 @@ fn diagnose_expression_as_column_name(
     // the operator tail sits in a top-level ERROR right after it. Anchored
     // in a column list only, so operator-led junk after a mapping-only
     // statement (`DRAW point + 1`) keeps the generic message.
-    if parent.kind() == "query"
+    if top_level
         && matches!(
             prev.map(|p| p.kind()),
             Some("visualise_statement") | Some("tabulate_statement")
@@ -198,6 +205,137 @@ fn diagnose_expression_as_column_name(
     }
 
     None
+}
+
+// SQL where FROM takes a single source name: a statement's
+// single_source_from (shared by VISUALISE and TABULATE) or a layer's FROM
+// in a MAPPING clause. Joins, comma lists and aliases break the parse in
+// one of the shapes described at each block below.
+fn diagnose_from_source(node: Node, source_tree: &SourceTree) -> Option<ParseDiagnostic> {
+    // Junk inside the source construct: the ERROR sits under
+    // single_source_from — before the recovered `source` field (`FROM a
+    // JOIN b ON ...`, `FROM a, b`, `FROM a b`) or within its dotted name
+    // (`FROM u.k = v.k`) — or in a layer's mapping_clause outside its
+    // mapping list: before the recovered layer_source (`MAPPING a AS
+    // color FROM u, v`) or inside its qualified_name (`FROM u JOIN v ON
+    // u.k = v.k`, where `= v.k` breaks the dotted-name recovery). ERRORs
+    // inside the mapping list are left for the column-name diagnostic.
+    let mut current = node.parent();
+    while let Some(p) = current {
+        match p.kind() {
+            "single_source_from" => {
+                return Some(from_source_diagnostic(
+                    node,
+                    p.end_byte(),
+                    from_subject(p),
+                    source_tree,
+                ));
+            }
+            "mapping_clause" => {
+                let source_node = p.child_by_field_name("layer_source")?;
+                let mut cursor = p.walk();
+                let in_list = p.named_children(&mut cursor).any(|c| {
+                    c.kind() == "mapping_list"
+                        && c.start_byte() <= node.start_byte()
+                        && node.end_byte() <= c.end_byte()
+                });
+                if in_list {
+                    return None;
+                }
+                return Some(from_source_diagnostic(
+                    node,
+                    source_node.end_byte(),
+                    "A layer's FROM",
+                    source_tree,
+                ));
+            }
+            "draw_clause" | "visualise_statement" | "tabulate_statement" | "query" => break,
+            _ => current = p.parent(),
+        }
+    }
+
+    // Alias (`FROM a AS t`): the source itself recovered cleanly and the
+    // ERROR sits right after it.
+    if let Some(from) = node
+        .prev_named_sibling()
+        .filter(|p| p.kind() == "single_source_from")
+    {
+        return Some(from_source_diagnostic(
+            node,
+            from.end_byte(),
+            from_subject(from),
+            source_tree,
+        ));
+    }
+
+    // Rolled-back statement (`VISUALISE FROM a, b DRAW point` without a
+    // SQL side): the recovered statement — source and all — sits inside a
+    // top-level ERROR, and the tail after the source reparses as bogus
+    // SQL. The break is at the first byte past the source.
+    if node.parent().is_some_and(|p| p.kind() == "query") {
+        if let Some(from) = find_kind_in(node, "single_source_from") {
+            if !from.has_error() && from.end_byte() == node.end_byte() {
+                let pos = from.end_position();
+                let found = truncate_text(source_tree.source[from.end_byte()..].trim());
+                return Some(ParseDiagnostic {
+                    message: from_message(from_subject(from), &found),
+                    line: pos.row,
+                    column: pos.column,
+                    text: Some(found),
+                });
+            }
+        }
+    }
+
+    None
+}
+
+fn from_subject(from: Node) -> &'static str {
+    match from.parent().map(|p| p.kind()) {
+        Some("tabulate_statement") => "TABULATE FROM",
+        _ => "VISUALISE FROM",
+    }
+}
+
+fn from_message(subject: &str, found: &str) -> String {
+    format!(
+        "{subject} takes a single source name (found `{found}`). \
+         Write the source in the SELECT clause instead."
+    )
+}
+
+// The first node of `kind` in source order within a subtree, excluding
+// the root itself.
+fn find_kind_in<'a>(node: Node<'a>, kind: &str) -> Option<Node<'a>> {
+    let mut cursor = node.walk();
+    for child in node.named_children(&mut cursor) {
+        if child.kind() == kind {
+            return Some(child);
+        }
+        if let Some(found) = find_kind_in(child, kind) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+fn from_source_diagnostic(
+    node: Node,
+    construct_end: usize,
+    subject: &str,
+    source_tree: &SourceTree,
+) -> ParseDiagnostic {
+    let pos = node.start_position();
+    // Span to the end of the recovered construct, so the found text shows
+    // everything the user wrote after FROM, not just where the parse broke.
+    let end = node.end_byte().max(construct_end);
+    let found = truncate_text(&source_tree.source[node.start_byte()..end]);
+    ParseDiagnostic {
+        message: from_message(subject, &found),
+        line: pos.row,
+        column: pos.column,
+        text: Some(found),
+    }
 }
 
 // The column_list clauses, with the subject phrase for each. The trailing
@@ -226,14 +364,9 @@ const LIST_SUBJECTS: [(&str, &str); 9] = [
 ];
 
 // The subject phrase of the nearest enclosing list, walking up from a node.
-// Source references bound the walk: SQL junk after FROM sits inside the
-// statement but is no list's business.
 fn enclosing_subject(node: Node, lists: &[(&'static str, &'static str)]) -> Option<&'static str> {
     let mut current = node.parent();
     while let Some(p) = current {
-        if matches!(p.kind(), "single_source_from" | "source_ref") {
-            return None;
-        }
         if let Some((_, subject)) = lists.iter().find(|(kind, _)| *kind == p.kind()) {
             return Some(subject);
         }
@@ -847,10 +980,125 @@ mod tests {
     #[test]
     fn test_sql_after_from_is_not_a_list_expression() {
         let diags = collect_diagnostics("VISUALISE FROM a JOIN b ON a.k = b.k DRAW point");
-        assert!(!diags.is_empty());
+        assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
+        let d = &diags[0];
         assert!(
-            !diags[0].message.contains("not SQL expressions"),
+            !d.message.contains("not SQL expressions"),
             "FROM-source SQL should not get the column-name message, got: {}",
+            d.message
+        );
+        assert!(
+            d.message
+                .contains("VISUALISE FROM takes a single source name"),
+            "got: {}",
+            d.message
+        );
+        assert_eq!(d.text.as_deref(), Some("a JOIN b ON a.k = b.k"));
+    }
+
+    #[test]
+    fn test_from_comma_list() {
+        let diags = collect_diagnostics("SELECT * FROM t VISUALISE FROM a, b DRAW point");
+        assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
+        let d = &diags[0];
+        assert!(
+            d.message
+                .contains("VISUALISE FROM takes a single source name"),
+            "got: {}",
+            d.message
+        );
+        assert_eq!(d.text.as_deref(), Some("a, b"));
+    }
+
+    #[test]
+    fn test_from_alias() {
+        let diags = collect_diagnostics("SELECT * FROM t VISUALISE FROM tbl AS t DRAW point");
+        assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
+        let d = &diags[0];
+        assert!(
+            d.message
+                .contains("VISUALISE FROM takes a single source name"),
+            "got: {}",
+            d.message
+        );
+        assert_eq!(d.text.as_deref(), Some("AS t"));
+    }
+
+    #[test]
+    fn test_from_tabulate_join() {
+        let diags = collect_diagnostics("SELECT * FROM t TABULATE * FROM a JOIN b ON a.k = b.k");
+        assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
+        assert!(
+            diags[0]
+                .message
+                .contains("TABULATE FROM takes a single source name"),
+            "got: {}",
+            diags[0].message
+        );
+    }
+
+    #[test]
+    fn test_from_broken_dotted_name() {
+        // `= v.k` chokes the dotted-name recovery: the ERROR nests inside
+        // the source's qualified_name.
+        let diags = collect_diagnostics("SELECT * FROM t VISUALISE FROM u.k = v.k DRAW point");
+        assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
+        let d = &diags[0];
+        assert!(
+            d.message
+                .contains("VISUALISE FROM takes a single source name"),
+            "got: {}",
+            d.message
+        );
+        assert_eq!(d.text.as_deref(), Some("= v.k"));
+    }
+
+    #[test]
+    fn test_layer_from_comma_list() {
+        let diags = collect_diagnostics(
+            "SELECT * FROM t VISUALISE a AS x DRAW point MAPPING b AS color FROM u, v",
+        );
+        assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
+        let d = &diags[0];
+        assert!(
+            d.message
+                .contains("A layer's FROM takes a single source name"),
+            "got: {}",
+            d.message
+        );
+        assert_eq!(d.text.as_deref(), Some("u, v"));
+    }
+
+    #[test]
+    fn test_layer_from_join() {
+        let diags = collect_diagnostics(
+            "SELECT * FROM t VISUALISE a AS x DRAW point MAPPING b AS color FROM u JOIN v ON u.k = v.k",
+        );
+        assert!(!diags.is_empty());
+        // The break and the choked dotted-name recovery both point at FROM.
+        for d in &diags {
+            assert!(
+                d.message
+                    .contains("A layer's FROM takes a single source name"),
+                "got: {}",
+                d.message
+            );
+        }
+    }
+
+    #[test]
+    fn test_layer_mapping_list_error_is_not_a_from_error() {
+        // An expression in the mapping list of a layer that also has a
+        // FROM keeps the column-name message.
+        let diags = collect_diagnostics(
+            "SELECT * FROM t VISUALISE a AS x DRAW point MAPPING sum(b) AS color FROM u",
+        );
+        assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
+        assert!(
+            diags[0]
+                .message
+                .contains("MAPPING entries must be column names"),
+            "got: {}",
             diags[0].message
         );
     }
