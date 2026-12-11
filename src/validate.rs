@@ -114,17 +114,6 @@ pub struct ValidationWarning {
 // Validation Function
 // ============================================================================
 
-fn has_error_ancestor(node: &tree_sitter::Node) -> bool {
-    let mut cur = node.parent();
-    while let Some(p) = cur {
-        if p.is_error() {
-            return true;
-        }
-        cur = p.parent();
-    }
-    false
-}
-
 /// Resolution step 1: build the source tree from a query string.
 ///
 /// The tree is returned even when it contains errors, so callers can inspect
@@ -142,41 +131,7 @@ pub fn resolve_query(query: &str) -> (Option<SourceTree>, Diagnostics) {
     };
 
     if let Err(e) = source_tree.validate() {
-        let root = source_tree.root();
-        let visualise_stmt = source_tree.find_node(&root, "(visualise_statement) @viz");
-        // The lexer always tokenises VISUALISE / VISUALIZE as
-        // `visualise_keyword` (token prec 10 in grammar.js), so the keyword
-        // survives even when parsing fails. We give a ggsql-aware message
-        // only when the parse error lies on the VISUALISE side: either no
-        // visualise_statement was recovered (keyword stranded in an ERROR
-        // node) or one was recovered as a fragment under an ERROR ancestor
-        // (partial recovery — common when a mapping holds a SQL expression
-        // and the parser rolls forward into the SQL portion). When the
-        // visualise_statement is a clean top-level child of `query`, the
-        // error is in the SQL portion and the generic message is more honest.
-        let kw_pos = source_tree
-            .find_node(&root, "(visualise_keyword) @kw")
-            .map(|n| n.start_position());
-        let visualise_side_failed = match &visualise_stmt {
-            Some(node) => node.has_error() || has_error_ancestor(node),
-            None => kw_pos.is_some(),
-        };
-        // A specific message from SourceTree::validate() (anything but the
-        // generic fallback) is more useful than the VISUALISE-side guess.
-        let visualise_side_failed = visualise_side_failed
-            && matches!(&e, GgsqlError::ParseError(m, _) if m == "Parse tree contains errors");
-        let error = if visualise_side_failed {
-            GgsqlError::parse(
-                "VISUALISE clause was not recognized. Mappings accept column \
-                 names only, and FROM accepts a single bare source — not SQL \
-                 expressions. Move data transformations to the SELECT clause and \
-                 reference the resulting column by name in VISUALISE."
-                    .to_string(),
-            )
-        } else {
-            e
-        };
-        diagnostics.push_error(error);
+        diagnostics.push_error(e);
     }
 
     (Some(source_tree), diagnostics)

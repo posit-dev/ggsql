@@ -71,7 +71,53 @@ impl SourceTree {
         }
         self.check_tabulate_from()?;
         self.check_dead_clauses()?;
+        self.check_spec_recognized()?;
         Err(GgsqlError::parse("Parse tree contains errors".to_string()))
+    }
+
+    // SQL expressions in a VISUALISE mapping or TABULATE column selection
+    // break out of the grammar: the keyword always survives (token prec 10
+    // in grammar.js), but the statement is recovered as a fragment under an
+    // ERROR ancestor, or the keyword is stranded in an ERROR node outright.
+    // A SQL-side error leaves a clean statement node, so this only fires
+    // when the spec side is at fault. Runs after the more specific checks,
+    // whose error trees also sit inside the statement node.
+    fn check_spec_recognized(&self) -> Result<()> {
+        let root = self.root();
+        for (stmt_kind, kw_kind, clause, subject) in [
+            (
+                "visualise_statement",
+                "visualise_keyword",
+                "VISUALISE",
+                "Mappings accept",
+            ),
+            (
+                "tabulate_statement",
+                "tabulate_keyword",
+                "TABULATE",
+                "The column selection accepts",
+            ),
+        ] {
+            let stmt = self.find_node(&root, &format!("({}) @s", stmt_kind));
+            let keyword = self.find_node(&root, &format!("({}) @k", kw_kind));
+            let failed = match &stmt {
+                Some(node) => node.has_error() || has_error_ancestor(node),
+                None => keyword.is_some(),
+            };
+            if !failed {
+                continue;
+            }
+            let message = format!(
+                "{clause} clause was not recognized. {subject} column names only, and FROM \
+                 accepts a single bare source — not SQL expressions. Move data transformations \
+                 to the SELECT clause and reference the resulting column by name."
+            );
+            return Err(match keyword.or(stmt) {
+                Some(node) => error_at(message, &node),
+                None => GgsqlError::parse(message),
+            });
+        }
+        Ok(())
     }
 
     // `TABULATE FROM t`: the grammar lexes FROM as a column name (the
@@ -354,6 +400,17 @@ impl SourceTree {
     }
 }
 
+fn has_error_ancestor(node: &Node) -> bool {
+    let mut cur = node.parent();
+    while let Some(p) = cur {
+        if p.is_error() {
+            return true;
+        }
+        cur = p.parent();
+    }
+    false
+}
+
 // A parse error located at a node's span. A missing node has zero width, so
 // it produces a point location.
 fn error_at(message: impl Into<String>, node: &Node) -> GgsqlError {
@@ -440,6 +497,48 @@ mod tests {
                 validate_error("SELECT a FROM t VISUALISE a AS x DRAW point TITLE title => 'hi'");
             assert!(msg.contains("`title` key is now `main`"), "got: {}", msg);
         }
+    }
+
+    fn validate_error_with_location(query: &str) -> (String, Option<crate::Location>) {
+        match SourceTree::new(query).unwrap().validate() {
+            Err(GgsqlError::ParseError(msg, ctx)) => (msg, ctx.location),
+            other => panic!("expected ParseError, got: {:?}", other.is_ok()),
+        }
+    }
+
+    #[test]
+    fn test_visualise_expression_not_recognized() {
+        let (msg, loc) = validate_error_with_location(
+            "SELECT t, v FROM data VISUALISE date_trunc('day', t) AS x, v AS y DRAW line",
+        );
+        assert!(
+            msg.contains("VISUALISE clause was not recognized"),
+            "got: {}",
+            msg
+        );
+        assert!(loc.is_some(), "error should be located");
+    }
+
+    #[test]
+    fn test_tabulate_expression_not_recognized() {
+        let (msg, loc) = validate_error_with_location("SELECT a, b FROM t TABULATE a + b");
+        assert!(
+            msg.contains("TABULATE clause was not recognized"),
+            "got: {}",
+            msg
+        );
+        assert!(loc.is_some(), "error should be located");
+    }
+
+    #[test]
+    fn test_sql_side_error_does_not_blame_spec() {
+        let (msg, _) =
+            validate_error_with_location("SELECT @@@ FROM t VISUALISE a AS x, b AS y DRAW point");
+        assert!(
+            !msg.contains("was not recognized"),
+            "SQL-side error should not blame the spec, got: {}",
+            msg
+        );
     }
 
     #[test]
