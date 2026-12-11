@@ -96,6 +96,10 @@ fn diagnose_error(node: Node, source_tree: &SourceTree) -> Option<ParseDiagnosti
         });
     }
 
+    if let Some(diag) = diagnose_dangling_as(node, source_tree) {
+        return Some(diag);
+    }
+
     let expected = find_state_before(node, language)
         .map(|state| collect_expected_symbols(language, state))
         .unwrap_or_default();
@@ -312,6 +316,64 @@ fn position_at(source: &str, byte: usize) -> (usize, usize) {
         }
     }
     (row, byte - row_start)
+}
+
+const DANGLING_AS_MESSAGE: &str =
+    "In mappings, AS requires a column name before it (`column AS aesthetic`)";
+
+// A dangling `AS` with no column before it: the parser lexes AS as a
+// column name, so the real mistake surfaces one token late. Two shapes:
+// the ERROR *is* the AS (head of a layer MAPPING/REMAPPING, where the
+// clause can't close without a mapping list and wraps the AS itself), or
+// the AS ended up as the last implicit mapping of the preceding statement
+// and the ERROR holds the aesthetic name after it.
+fn diagnose_dangling_as(node: Node, source_tree: &SourceTree) -> Option<ParseDiagnostic> {
+    let text = source_tree.get_text(&node);
+    if text.trim().eq_ignore_ascii_case("as") && node.parent()?.kind() == "mapping_clause" {
+        let pos = node.start_position();
+        return Some(ParseDiagnostic {
+            message: DANGLING_AS_MESSAGE.into(),
+            line: pos.row,
+            column: pos.column,
+            text: Some(text.trim().to_string()),
+        });
+    }
+
+    // Only a lone identifier — anything richer isn't the aesthetic name
+    // after a dangling AS.
+    let trimmed = text.trim();
+    if !is_bare_word(trimmed) {
+        return None;
+    }
+    let prev = node.prev_named_sibling()?;
+    if !matches!(prev.kind(), "visualise_statement" | "tabulate_statement") {
+        return None;
+    }
+    let as_node = source_tree
+        .find_nodes(&prev, "(implicit_mapping) @m")
+        .into_iter()
+        .last()?;
+    if !source_tree.get_text(&as_node).eq_ignore_ascii_case("as") {
+        return None;
+    }
+    // Only whitespace between the AS and the ERROR.
+    if !source_tree.source[as_node.end_byte()..node.start_byte()]
+        .trim()
+        .is_empty()
+    {
+        return None;
+    }
+    let pos = as_node.start_position();
+    Some(ParseDiagnostic {
+        message: DANGLING_AS_MESSAGE.into(),
+        line: pos.row,
+        column: pos.column,
+        text: Some(source_tree.get_text(&as_node)),
+    })
+}
+
+fn is_bare_word(text: &str) -> bool {
+    !text.is_empty() && text.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
 // SQL where FROM takes a single source name: a statement's
@@ -1012,6 +1074,55 @@ mod tests {
             diags[0].message
         );
         assert_eq!((diags[0].line, diags[0].column), (0, 27));
+    }
+
+    #[test]
+    fn test_dangling_as() {
+        // Head of a layer MAPPING: the ERROR is the AS itself.
+        let diags =
+            collect_diagnostics("SELECT a FROM t VISUALISE a AS x DRAW point MAPPING AS color");
+        assert!(
+            diags[0].message.contains("AS requires a column name"),
+            "got: {}",
+            diags[0].message
+        );
+        assert_eq!((diags[0].line, diags[0].column), (0, 52));
+
+        // AS consumed as a column; the ERROR holds the aesthetic after it,
+        // and the diagnostic points back at the AS.
+        let diags = collect_diagnostics("SELECT a FROM t VISUALISE AS x");
+        assert!(
+            diags[0].message.contains("AS requires a column name"),
+            "got: {}",
+            diags[0].message
+        );
+        assert_eq!((diags[0].line, diags[0].column), (0, 26));
+
+        for source in [
+            "SELECT a FROM t VISUALISE a AS x, AS y",
+            "SELECT a FROM t VISUALISE a AS x DRAW point MAPPING a AS x, AS y",
+            "SELECT a FROM t VISUALISE a AS x DRAW point REMAPPING AS y",
+            "SELECT a FROM t TABULATE AS x",
+        ] {
+            let diags = collect_diagnostics(source);
+            assert!(
+                diags[0].message.contains("AS requires a column name"),
+                "{source}: got: {}",
+                diags[0].message
+            );
+        }
+    }
+
+    #[test]
+    fn test_column_named_as_keeps_clause_hints() {
+        // A trailing column literally named `as` must not steal the
+        // incomplete-clause message.
+        let diags = collect_diagnostics("SELECT a FROM t VISUALISE a AS x, as DRAW");
+        assert!(
+            diags[0].message.contains("geom type"),
+            "got: {}",
+            diags[0].message
+        );
     }
 
     #[test]
