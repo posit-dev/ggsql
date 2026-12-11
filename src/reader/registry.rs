@@ -305,10 +305,21 @@ pub static REGISTRY: &[DatabaseEntry] = &[
         adbc!("adbc_driver_postgresql", "postgresql", Passthrough, true)
     ),
     entry!(
+        "mariadb",
+        &[],
+        "MariaDB",
+        &[Has("mariadb")],
+        &MySqlDialect,
+        // MariaDB has its own Foundry driver: the mysql driver dropped
+        // MariaDB support in 0.9.0 (its server-side cancel probes
+        // @@server_uuid, a MySQL-only variable).
+        adbc!("adbc_driver_mariadb", "mariadb", MySqlGoDsn, true)
+    ),
+    entry!(
         "mysql",
-        &["mariadb"],
+        &[],
         "MySQL",
-        &[Has("mariadb"), Has("mysql")],
+        &[Has("mysql")],
         &MySqlDialect,
         adbc!("adbc_driver_mysql", "mysql", MySqlGoDsn, true)
     ),
