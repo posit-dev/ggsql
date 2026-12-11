@@ -44,7 +44,7 @@ use crate::{AestheticValue, DataFrame, GgsqlError, Layer, Plot, Result};
 ///   (see [Known gaps](AGENTS.md)).
 pub fn ggsql_theme() -> Theme {
     let mut theme = Theme::default();
-    theme.legend.bar.frame = Element::Set(RectElement {
+    theme.plot.legend.bar.frame = Element::Set(RectElement {
         // The bar's own gradient fills the interior; only the border changes.
         fill: None,
         linewidth_pt: Some(Length::Abs(0.0)),

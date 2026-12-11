@@ -64,6 +64,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
+name = "agalma"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "37a729c30f0588661953b37bae890c260b6bd43882af9c64dc5af73dd32e66ec"
+dependencies = [
+ "kurbo",
+ "zygos",
+]
+
+[[package]]
 name = "ahash"
 version = "0.7.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1926,6 +1936,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "graphe"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c6f7f12d2cf64ae12db6ff46632760cfe54c5d101f5eb324b883edb10b470058"
+dependencies = [
+ "agalma",
+ "pulldown-cmark",
+ "zygos",
+]
+
+[[package]]
 name = "guillotiere"
 version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2023,15 +2044,17 @@ checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 
 [[package]]
 name = "hephaestus"
-version = "0.5.2"
+version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cf199fee7c85475e92a100acba1aa820b90865a777757ab3afbcc9dde212583f"
+checksum = "9bfb08532932b586e596128e173f96058390ddebf31ad22d32bd16f75711ab48"
 dependencies = [
+ "agalma",
  "bytemuck",
  "clipper2-rust",
  "flate2",
  "futures-intrusive",
  "glifo",
+ "graphe",
  "image-webp",
  "jpeg-decoder",
  "jpeg-encoder",
@@ -2040,7 +2063,6 @@ dependencies = [
  "peniko",
  "png",
  "pollster",
- "pulldown-cmark",
  "skrifa 0.44.0",
  "thiserror 2.0.21",
  "tiff",
@@ -6881,9 +6903,9 @@ dependencies = [
 
 [[package]]
 name = "zygos"
-version = "0.5.0"
+version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "97e2e0b6594104cfe267f438c9c4e49974e2d0110fbbe492067f6b9293e2da80"
+checksum = "5e88a4ed2edf616c37ec8ed9b7e07d7a151b723892e7512e75ebcfa339a11439"
 dependencies = [
  "peniko",
 ]

@@ -957,7 +957,7 @@ mod tests {
             Some(("adbc_driver_postgresql", "postgresql"))
         );
         assert_eq!(names("trino"), Some(("adbc_driver_trino", "trino")));
-        assert_eq!(names("mariadb"), Some(("adbc_driver_mysql", "mysql")));
+        assert_eq!(names("mariadb"), Some(("adbc_driver_mariadb", "mariadb")));
         assert_eq!(names("nosuch"), None);
     }
 

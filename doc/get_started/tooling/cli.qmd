@@ -92,7 +92,8 @@ Beyond `duckdb://` and `sqlite://`, ggsql speaks directly to the databases below
 | Scheme | Aliases | Notes |
 | --- | --- | --- |
 | `postgres://` | `postgresql://` | PostGIS used for spatial features |
-| `mysql://` | `mariadb://` | |
+| `mysql://` | | |
+| `mariadb://` | | Uses the MariaDB ADBC driver (`dbc install mariadb`) |
 | `snowflake://` | | |
 | `mssql://` | `sqlserver://` | Spatial not supported |
 | `bigquery://` | | Geography is WGS84-only; reprojection fails server-side |
