@@ -7,6 +7,7 @@
 
 use std::collections::HashMap;
 
+use hephaestus::plot::PlotComposition;
 use hephaestus::SceneBuilder;
 
 use super::canvas::Canvas;
@@ -31,4 +32,12 @@ pub fn draw(
     let mut view = compose::prepare(spec, data)?;
     view.render(scene, canvas.size(), canvas.dims.dpi);
     Ok(())
+}
+
+/// The table-side counterpart to [`draw`]: draw a prepared table composition
+/// into `scene`. The caller prepares and sizes first (see
+/// [`table::fit_canvas`](super::table::fit_canvas)), because the scene itself
+/// is created at the render size.
+pub fn draw_table(view: &mut PlotComposition, canvas: &Canvas, scene: &mut dyn SceneBuilder) {
+    view.render(scene, canvas.size(), canvas.dims.dpi);
 }

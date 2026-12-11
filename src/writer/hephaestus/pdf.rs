@@ -1,5 +1,5 @@
-//! The PDF writer.
-
+/// | `width` | Canvas width, in `units` | 1500 px; a table fits its natural width |
+/// | `height` | Canvas height, in `units` | 1000 px; a table fits its natural height |//! The PDF writer.
 use std::collections::HashMap;
 
 use hephaestus::pdf::{encode_pdf, PdfConfig, PdfScene, PdfWarning};
@@ -12,7 +12,7 @@ use crate::{DataFrame, Plot, Result};
 /// Option keys [`PdfWriter`] adds to the shared canvas set.
 const PDF_OPTIONS: &[&str] = &["compress", "links"];
 
-/// Writer that renders a ggsql plot to a PDF page.
+/// Writer that renders a ggsql plot or table to a PDF page.
 ///
 /// Needs no GPU adapter — like the SVG writer, it records the same drawing
 /// commands the rasteriser would have executed. The page carries vector geometry
@@ -37,9 +37,15 @@ const PDF_OPTIONS: &[&str] = &["compress", "links"];
 ///
 /// `compress=false` leaves the content stream as readable text, which is how
 /// you inspect what was emitted or diff two figures.
+///
+/// A table render fits the table's natural size on any axis whose dimension
+/// was not set, so a `TABULATE` query produces a page exactly the table's
+/// size. [`PdfWriter::new`] fixes both dimensions, as an explicit size always
+/// does.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PdfWriter {
     canvas: Canvas,
+    table_fit: super::table::TableFit,
     compress: bool,
     links: bool,
 }
@@ -49,6 +55,7 @@ impl PdfWriter {
     pub fn new(width: u32, height: u32, dpi: f64) -> Self {
         Self {
             canvas: Canvas::new(width, height, dpi),
+            table_fit: super::table::TableFit::CANVAS,
             ..Self::default()
         }
     }
@@ -106,6 +113,35 @@ impl PdfWriter {
         self.write_reporting(spec.plot(), spec.data())
     }
 
+    /// Render a resolved table layout, reporting anything PDF could not
+    /// express. The table-side counterpart to [`Self::write_reporting`].
+    ///
+    /// # Errors
+    ///
+    /// Returns `GgsqlError::WriterError` if the table cannot be composed.
+    pub fn write_table_reporting(
+        &self,
+        layout: &crate::TableLayout,
+    ) -> Result<(Vec<u8>, Vec<String>)> {
+        let mut view = super::table::prepare(layout)?;
+        let canvas = super::table::fit_canvas(&view, &self.canvas, self.table_fit);
+        let mut scene = PdfScene::with_config(canvas.size(), canvas.dims.dpi, self.config());
+        vector::draw_table(&mut view, &canvas, &mut scene);
+        Ok((encode_pdf(&scene), describe(scene.warnings())))
+    }
+
+    /// [`Self::write_table_reporting`] from a resolved table.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::write_table_reporting`].
+    pub fn render_table_reporting(
+        &self,
+        table: &crate::reader::ResolvedTable,
+    ) -> Result<(Vec<u8>, Vec<String>)> {
+        self.write_table_reporting(table.layout())
+    }
+
     /// The emission options this writer's settings amount to.
     fn config(&self) -> PdfConfig {
         PdfConfig::new()
@@ -119,6 +155,7 @@ impl Default for PdfWriter {
     fn default() -> Self {
         Self {
             canvas: Canvas::default(),
+            table_fit: super::table::TableFit::default(),
             compress: true,
             links: true,
         }
@@ -131,6 +168,7 @@ impl Writer for PdfWriter {
     fn from_options(options: &WriterOptions) -> Result<Self> {
         Ok(Self {
             canvas: Canvas::from_options(options, PDF_OPTIONS)?,
+            table_fit: super::table::TableFit::from_options(options),
             compress: options.boolean("compress")?.unwrap_or(true),
             links: options.boolean("links")?.unwrap_or(true),
         })
@@ -142,6 +180,10 @@ impl Writer for PdfWriter {
 
     fn write_plot(&self, spec: &Plot, data: &HashMap<String, DataFrame>) -> Result<Self::Output> {
         self.write_reporting(spec, data).map(|(pdf, _)| pdf)
+    }
+
+    fn write_table(&self, layout: &crate::TableLayout) -> Result<Self::Output> {
+        self.write_table_reporting(layout).map(|(pdf, _)| pdf)
     }
 }
 

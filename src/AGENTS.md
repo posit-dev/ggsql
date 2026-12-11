@@ -93,7 +93,7 @@ The pipeline that takes a parsed `Plot` (or `Table`) plus a `Reader` and produce
 `Writer` trait in `mod.rs` (associated `Output` type so writers can return text or bytes, and `from_options` for configuration a frontend collects as key–value pairs — `options.rs`'s `WriterOptions`, parsed from the CLI's `--writer-option`). Two families:
 
 - **Vega-Lite** (`vegalite` feature, default) — emits Vega-Lite JSON. Deep-dive: [`writer/vegalite/AGENTS.md`](writer/vegalite/AGENTS.md).
-- **HTML** (`html` feature, default) — `HtmlWriter` renders a resolved `Table` (a `TABULATE` query) as a bare `<table>`; the only writer that supports tables at all. Plot-only otherwise (`vegalite` and the hephaestus writers below).
+- **HTML** (`html` feature, default) — `HtmlWriter` renders a resolved `Table` (a `TABULATE` query) as a bare `<table>`. Plot-only otherwise (`vegalite`); the hephaestus writers below render both plots and tables.
 - **The renderer-backed writers** (seven of them; `svg`, `pdf` and `hep` default, the four raster ones not) — all live in `writer/hephaestus/`, named after the renderer they wrap; that name is internal, and the module is private so only the writers, `Canvas` and `RasterRenderer` are public. They share their whole pipeline — `Canvas` for configuration, `compose` for the plot composition, then either `raster` for pixels or `vector` for drawing commands — and differ only in what they do with the result. Deep-dive (architecture + known gaps): [`writer/hephaestus/AGENTS.md`](writer/hephaestus/AGENTS.md).
 
   | Feature | Default | Writer | Output | GPU |
@@ -151,7 +151,7 @@ Defined in `Cargo.toml`:
 | `parquet` | ✓ | Parquet support in readers/data |
 | `spatial` | ✓ | Spatial/geometry support (geozero for WKT↔GeoJSON) |
 | `vegalite` | ✓ | Vega-Lite writer |
-| `html` | ✓ | `HtmlWriter` — renders a `TABULATE` query as a bare `<table>` |
+| `html` | ✓ | `HtmlWriter` — renders a `TABULATE` query as a bare `<table>` (the renderer-backed writers render tables too) |
 | `graphics` | — | *Internal.* The shared plot-composition layer; no GPU |
 | `raster` | — | *Internal.* `graphics` + the GPU rasteriser (wgpu/vello-hybrid) |
 | `png` | — | PNG writer (`raster`; genuinely 1.88+, excluded from the MSRV check) |

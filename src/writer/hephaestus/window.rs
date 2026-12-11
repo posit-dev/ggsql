@@ -129,7 +129,22 @@ impl PlotViewer {
     /// GPU adapter can drive a window, or if the event loop fails.
     pub fn show(&self, spec: &ResolvedPlot) -> Result<Dimensions> {
         let view = super::compose::prepare(spec.plot(), spec.data())?;
+        self.run(view)
+    }
 
+    /// Show a resolved table layout, blocking like [`Self::show`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::show`].
+    pub fn show_table(&self, layout: &crate::TableLayout) -> Result<Dimensions> {
+        let view = super::table::prepare(layout)?;
+        self.run(view)
+    }
+
+    /// Open the window on `view` and block until it closes, returning the
+    /// closing frame's dimensions.
+    fn run(&self, view: PlotComposition) -> Result<Dimensions> {
         let config = WindowConfig::new(self.title.clone())
             .size(self.width, self.height)
             .background(self.background);

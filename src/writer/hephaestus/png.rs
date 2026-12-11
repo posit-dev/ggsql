@@ -1,5 +1,5 @@
-//! The PNG writer.
-
+/// | `width` | Canvas width, in `units` | 1500 px; a table fits its natural width |
+/// | `height` | Canvas height, in `units` | 1000 px; a table fits its natural height |//! The PNG writer.
 use std::collections::HashMap;
 
 use hephaestus::png::{encode_png, PngCompression};
@@ -15,7 +15,7 @@ const PNG_OPTIONS: &[&str] = &["compression"];
 /// How hard the PNG encoder works to make the file small.
 const COMPRESSION_VALUES: &[&str] = &["none", "fast", "balanced", "small"];
 
-/// Writer that renders a ggsql plot to a PNG image.
+/// Writer that renders a ggsql plot or table to a PNG image.
 ///
 /// Configured with a target pixel size and DPI because raster rendering needs
 /// concrete dimensions, unlike the resolution-independent Vega-Lite writer.
@@ -37,9 +37,15 @@ const COMPRESSION_VALUES: &[&str] = &["none", "fast", "balanced", "small"];
 ///
 /// Rendering requires a working wgpu adapter (hardware or software, e.g.
 /// lavapipe) at render time.
+///
+/// A table render fits the table's natural size on any axis whose dimension
+/// was not set, so a `TABULATE` query produces an image exactly the table's
+/// size. [`PngWriter::new`] fixes both dimensions, as an explicit size
+/// always does.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PngWriter {
     canvas: Canvas,
+    table_fit: super::table::TableFit,
     compression: PngCompression,
 }
 
@@ -48,6 +54,7 @@ impl PngWriter {
     pub fn new(width: u32, height: u32, dpi: f64) -> Self {
         Self {
             canvas: Canvas::new(width, height, dpi),
+            table_fit: super::table::TableFit::CANVAS,
             compression: PngCompression::Balanced,
         }
     }
@@ -105,12 +112,37 @@ impl PngWriter {
     ) -> Result<Vec<u8>> {
         self.write_with(spec.plot(), spec.data(), renderer)
     }
+
+    /// Render a resolved table layout through a renderer the caller keeps.
+    /// The table-side counterpart to [`Self::write_with`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::write_with`].
+    pub fn write_table_with(
+        &self,
+        layout: &crate::TableLayout,
+        renderer: &mut RasterRenderer,
+    ) -> Result<Vec<u8>> {
+        let mut view = super::table::prepare(layout)?;
+        let canvas = super::table::fit_canvas(&view, &self.canvas, self.table_fit);
+        let pixels = raster::pixels_table(&mut view, &canvas, renderer)?;
+        encode_png(
+            canvas.dims.width,
+            canvas.dims.height,
+            &pixels,
+            self.compression,
+            canvas.dpi_hint(),
+        )
+        .map_err(|e| GgsqlError::WriterError(format!("png encode failed: {e}")))
+    }
 }
 
 impl Default for PngWriter {
     fn default() -> Self {
         Self {
             canvas: Canvas::default(),
+            table_fit: super::table::TableFit::default(),
             compression: PngCompression::Balanced,
         }
     }
@@ -129,6 +161,7 @@ impl Writer for PngWriter {
         };
         Ok(Self {
             canvas,
+            table_fit: super::table::TableFit::from_options(options),
             compression,
         })
     }
@@ -140,6 +173,11 @@ impl Writer for PngWriter {
     fn write_plot(&self, spec: &Plot, data: &HashMap<String, DataFrame>) -> Result<Self::Output> {
         let mut renderer = RasterRenderer::new()?;
         self.write_with(spec, data, &mut renderer)
+    }
+
+    fn write_table(&self, layout: &crate::TableLayout) -> Result<Self::Output> {
+        let mut renderer = RasterRenderer::new()?;
+        self.write_table_with(layout, &mut renderer)
     }
 }
 
