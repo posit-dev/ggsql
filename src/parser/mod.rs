@@ -44,6 +44,7 @@ assert_eq!(plot.layers[0].geom, Geom::line());
 use crate::{Result, Spec};
 
 pub mod builder;
+pub mod diagnostics;
 pub mod source_tree;
 pub mod sql;
 

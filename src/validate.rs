@@ -678,4 +678,32 @@ mod tests {
         );
         assert!(!validated.tree.as_ref().is_some_and(SourceTree::has_spec));
     }
+
+    // Parse-error plumbing: validate() surfaces diagnostics with locations
+    // instead of the generic fallback. Message content is specified by the
+    // parser::diagnostics tests.
+    #[test]
+    fn test_validate_viz_side_parse_error_has_location() {
+        let validated = validate("SELECT * FROM t VISUALISE DRAW point BLARG");
+        assert!(!validated.valid());
+        let err = &validated.errors()[0];
+        assert!(
+            err.location.is_some(),
+            "viz-side parse error should have location info"
+        );
+        assert_ne!(
+            err.message, "Parse tree contains errors",
+            "expected a specific message, got the generic fallback"
+        );
+    }
+
+    #[test]
+    fn test_validate_sql_side_error_has_location() {
+        let validated = validate("SELECT @@@ FROM t VISUALISE a AS x, b AS y DRAW point");
+        assert!(!validated.valid());
+        assert!(
+            validated.errors()[0].location.is_some(),
+            "SQL-side error should have location info"
+        );
+    }
 }
