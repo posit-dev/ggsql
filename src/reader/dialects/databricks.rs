@@ -11,6 +11,16 @@ use crate::reader::SqlDialect;
 pub struct DatabricksDialect;
 
 impl SqlDialect for DatabricksDialect {
+    // Java regular expressions, unanchored.
+    fn sql_regex_match(&self, expr: &str, pattern: &str, case_sensitive: bool) -> Option<String> {
+        let pattern = super::inline_regex_flag(self, pattern, case_sensitive);
+        Some(format!("{expr} RLIKE {pattern}"))
+    }
+
+    fn sql_string_literal(&self, value: &str) -> String {
+        super::backslash_quote_literal(value)
+    }
+
     fn type_names(&self) -> crate::reader::TypeNames {
         crate::reader::TypeNames {
             number: Some("DOUBLE"),
@@ -88,6 +98,24 @@ impl SqlDialect for DatabricksDialect {
             C::DateTime => format!("unix_micros({expr})"),
             _ => {
                 let ty = self.type_names().number.unwrap_or("DOUBLE");
+                self.sql_cast(expr, ty)
+            }
+        }
+    }
+
+    fn sql_number_as_temporal(
+        &self,
+        expr: &str,
+        kind: crate::plot::types::CastTargetType,
+    ) -> String {
+        use crate::plot::types::CastTargetType as C;
+        match kind {
+            C::DateTime => format!(
+                "TIMESTAMP '1970-01-01 00:00:00' + CAST({expr} AS BIGINT) * INTERVAL 1 MICROSECOND"
+            ),
+            C::Date => format!("DATE_ADD(DATE '1970-01-01', CAST({expr} AS INT))"),
+            _ => {
+                let ty = self.type_names().datetime.unwrap_or("TIMESTAMP");
                 self.sql_cast(expr, ty)
             }
         }

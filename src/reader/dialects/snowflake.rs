@@ -11,6 +11,18 @@ use crate::reader::SqlDialect;
 pub struct SnowflakeDialect;
 
 impl SqlDialect for SnowflakeDialect {
+    // `REGEXP_LIKE` matches the whole string here, so search with `REGEXP_INSTR`.
+    fn sql_regex_match(&self, expr: &str, pattern: &str, case_sensitive: bool) -> Option<String> {
+        let flags = if case_sensitive { "c" } else { "i" };
+        Some(format!(
+            "REGEXP_INSTR({expr}, {pattern}, 1, 1, 0, '{flags}') > 0"
+        ))
+    }
+
+    fn sql_string_literal(&self, value: &str) -> String {
+        super::backslash_quote_literal(value)
+    }
+
     fn type_names(&self) -> crate::reader::TypeNames {
         crate::reader::TypeNames {
             number: Some("DOUBLE"),
@@ -56,6 +68,24 @@ impl SqlDialect for SnowflakeDialect {
 
     fn sql_datetime_literal(&self, microseconds_since_epoch: i64) -> String {
         format!("DATEADD(microsecond, {microseconds_since_epoch}, TIMESTAMP '1970-01-01 00:00:00')")
+    }
+
+    fn sql_number_as_temporal(
+        &self,
+        expr: &str,
+        kind: crate::plot::types::CastTargetType,
+    ) -> String {
+        use crate::plot::types::CastTargetType as C;
+        match kind {
+            // TO_TIMESTAMP with a numeric argument reads (fractional)
+            // seconds since epoch.
+            C::DateTime => format!("TO_TIMESTAMP({expr} / 1000000.0)"),
+            C::Date => format!("DATEADD(day, CAST({expr} AS INT), DATE '1970-01-01')"),
+            _ => {
+                let ty = self.type_names().datetime.unwrap_or("TIMESTAMP");
+                self.sql_cast(expr, ty)
+            }
+        }
     }
 
     fn sql_time_literal(&self, nanoseconds_since_midnight: i64) -> String {

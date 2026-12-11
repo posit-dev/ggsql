@@ -14,6 +14,18 @@ use crate::reader::SqlDialect;
 pub struct SqliteDialect;
 
 impl SqlDialect for SqliteDialect {
+    // `LIKE` ignores ASCII case, so a case-sensitive match is a `GLOB`.
+    fn sql_like(&self, expr: &str, pattern: &str, case_sensitive: bool) -> String {
+        if case_sensitive {
+            format!(
+                "{expr} GLOB {}",
+                self.sql_string_literal(&super::like_to_glob(pattern))
+            )
+        } else {
+            super::like_with_escape_clause(self, expr, pattern, false)
+        }
+    }
+
     fn type_names(&self) -> crate::reader::TypeNames {
         crate::reader::TypeNames {
             number: Some("REAL"),
@@ -54,6 +66,22 @@ impl SqlDialect for SqliteDialect {
             C::Date => format!("(JULIANDAY({expr}) - 2440587.5)"),
             C::DateTime => format!("((JULIANDAY({expr}) - 2440587.5) * 86400000000.0)"),
             _ => format!("CAST({expr} AS REAL)"),
+        }
+    }
+
+    fn sql_number_as_temporal(
+        &self,
+        expr: &str,
+        kind: crate::plot::types::CastTargetType,
+    ) -> String {
+        // Temporal values are ISO text here; build them via modifiers.
+        use crate::plot::types::CastTargetType as C;
+        match kind {
+            C::DateTime => format!(
+                "DATETIME('1970-01-01 00:00:00', '+' || ({expr} / 1000000.0) || ' seconds')"
+            ),
+            C::Date => format!("DATE('1970-01-01', '+' || CAST({expr} AS INTEGER) || ' days')"),
+            _ => format!("CAST({expr} AS TEXT)"),
         }
     }
 
@@ -195,6 +223,19 @@ mod tests {
         assert_eq!(
             SqliteDialect.sql_temporal_as_number("\"d\"", C::DateTime),
             "((JULIANDAY(\"d\") - 2440587.5) * 86400000000.0)"
+        );
+    }
+
+    #[test]
+    fn number_as_temporal_builds_iso_text() {
+        use crate::plot::types::CastTargetType as C;
+        assert_eq!(
+            SqliteDialect.sql_number_as_temporal("x", C::DateTime),
+            "DATETIME('1970-01-01 00:00:00', '+' || (x / 1000000.0) || ' seconds')"
+        );
+        assert_eq!(
+            SqliteDialect.sql_number_as_temporal("x", C::Date),
+            "DATE('1970-01-01', '+' || CAST(x AS INTEGER) || ' days')"
         );
     }
 

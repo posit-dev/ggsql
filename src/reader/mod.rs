@@ -441,6 +441,29 @@ pub trait SqlDialect {
         self.sql_cast(expr, ty)
     }
 
+    /// Expression converting an epoch number back to a temporal value: the
+    /// inverse of [`sql_temporal_as_number`]. Input units match that method —
+    /// days since epoch for dates, microseconds for datetimes, nanoseconds
+    /// for times. Fractional input is truncated to the representable value
+    /// (e.g. fractional microseconds are dropped for datetimes).
+    ///
+    /// Used by stats that compute over temporal columns numerically
+    /// (e.g. smooth) and must return their result on the original temporal
+    /// axis. Date-typed axes are returned as datetimes, since the computed
+    /// values generally don't fall on whole days.
+    ///
+    /// Default: a plain cast from the number, mirroring the default of
+    /// `sql_temporal_as_number`. Dialects that override that method should
+    /// override this one too.
+    ///
+    /// [`sql_temporal_as_number`]: SqlDialect::sql_temporal_as_number
+    fn sql_number_as_temporal(&self, expr: &str, kind: CastTargetType) -> String {
+        let ty = self
+            .type_name_for(kind)
+            .unwrap_or(self.type_names().datetime.unwrap_or("TIMESTAMP"));
+        self.sql_cast(expr, ty)
+    }
+
     /// SQL literal for a boolean value.
     fn sql_boolean_literal(&self, value: bool) -> String {
         if value {
@@ -448,6 +471,55 @@ pub trait SqlDialect {
         } else {
             "FALSE".to_string()
         }
+    }
+
+    /// SQL string literal for `value`.
+    ///
+    /// Default is SQL-standard single quotes with embedded quotes doubled.
+    /// Override for backends that read a backslash inside a string literal as
+    /// an escape (`dialects::backslash_quote_literal`).
+    fn sql_string_literal(&self, value: &str) -> String {
+        naming::quote_literal(value)
+    }
+
+    /// Whether `expr` matches the regular expression in the SQL string
+    /// literal `pattern`, or `None` when the backend has no regular
+    /// expressions. Default `None`.
+    fn sql_regex_match(&self, expr: &str, pattern: &str, case_sensitive: bool) -> Option<String> {
+        let _ = (expr, pattern, case_sensitive);
+        None
+    }
+
+    /// Whether `expr` matches the `LIKE` pattern `pattern`, given as raw text
+    /// rather than a SQL literal: `%` and `_` are wildcards, and a backslash
+    /// makes the next character literal. Case-insensitive matching folds both
+    /// sides with `LOWER`.
+    ///
+    /// Default names the backslash with an `ESCAPE` clause. Override for
+    /// backends with no `ESCAPE` clause, or with more wildcards than `%` and
+    /// `_`.
+    fn sql_like(&self, expr: &str, pattern: &str, case_sensitive: bool) -> String {
+        dialects::like_with_escape_clause(self, expr, pattern, case_sensitive)
+    }
+
+    /// Whether `expr` is the empty string, or with `negate`, is not.
+    ///
+    /// Default compares with `''`. Override for backends that store the
+    /// empty string as NULL (Oracle).
+    fn sql_is_empty_string(&self, expr: &str, negate: bool) -> String {
+        let op = if negate { "<>" } else { "=" };
+        format!("{expr} {op} {}", self.sql_string_literal(""))
+    }
+
+    /// One `ORDER BY` term sorting `expr` with its NULLs placed explicitly,
+    /// since backends disagree on where they go by default.
+    ///
+    /// Default uses `NULLS FIRST` / `NULLS LAST`. Override for backends
+    /// without them (`dialects::nulls_order_by_case`).
+    fn sql_order_term(&self, expr: &str, ascending: bool, nulls_last: bool) -> String {
+        let direction = if ascending { "ASC" } else { "DESC" };
+        let nulls = if nulls_last { "LAST" } else { "FIRST" };
+        format!("{expr} {direction} NULLS {nulls}")
     }
 
     // =====================================================================
@@ -1324,6 +1396,12 @@ impl RegisteredTables {
         self.0.borrow_mut().remove(name);
     }
 
+    /// Forget every name, for a reader whose connection was replaced and
+    /// took its temp tables with it.
+    pub(crate) fn clear(&self) {
+        self.0.borrow_mut().clear();
+    }
+
     pub(crate) fn is_registered(&self, name: &str) -> bool {
         self.0.borrow().contains(name)
     }
@@ -1500,6 +1578,17 @@ mod helper_tests {
         assert_eq!(t.names(), vec!["a".to_string()]);
         t.note_unregistered("a");
         assert!(!t.is_registered("a"));
+    }
+
+    #[test]
+    fn registered_tables_clear_forgets_every_name() {
+        let t = RegisteredTables::new();
+        t.note_registered("a");
+        t.note_registered("b");
+        t.clear();
+        assert!(!t.is_registered("a"));
+        assert!(!t.is_registered("b"));
+        assert!(t.names().is_empty());
     }
 }
 
@@ -1813,6 +1902,9 @@ pub struct ColumnInfo {
 /// — see that function's doc comment for how the two relate.
 pub fn resolve_plot_with_reader(reader: &dyn Reader, query: &str) -> Result<ResolvedPlot> {
     let validated = validate(query)?;
+    // No early return on invalid here: plot validation runs before the
+    // execution-time transforms (e.g. the rule geom's setup_layer hook moving
+    // a SETTING intercept into mappings), so it has false positives.
     let warnings: Vec<ValidationWarning> = validated.warnings().to_vec();
 
     let prepared_data = prepare_data_with_reader(query, reader)?;

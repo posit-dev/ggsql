@@ -42,11 +42,7 @@ geozero = { workspace = true, optional = true, features = ["with-wkb", "with-wkt
 # Backend for the renderer-backed writers (non-default; gated, excluded from the
 # MSRV 1.86 build). The GPU rasteriser is *not* requested here: it arrives with
 # the `raster` feature, so a build wanting only vector output pulls no wgpu.
-# Pinned to the `table` branch (PR #65) for the table-rendering API until that
-# lands in a published release.
-# Temporarily on a local path while the row-group API is uncommitted
-# upstream; repin to the `table` branch once it is pushed.
-hephaestus = { path = "../../hephaestus", optional = true, default-features = false }
+hephaestus = { version = "0.6.1", optional = true, default-features = false }
 
 # Scale primitives (transforms, breaks, palettes, OOB policies). Unlike
 # hephaestus this is a core dependency: the executor resolves scales through

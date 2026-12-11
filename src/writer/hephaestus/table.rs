@@ -26,14 +26,14 @@ use hephaestus::composition::{grid, Composition, Element, Patch};
 use hephaestus::layout::Extent;
 use hephaestus::plot::theme::{HAlign, Theme};
 use hephaestus::plot::{
-    PlotComposition, Table as HTable, TableCell as HCell, TableCellKind as HKind,
-    TableScaledAesthetic,
+    PlotComposition, Table as HTable, TableCell as HCell, TableCellAesthetic,
+    TableCellKind as HKind,
 };
 
 use super::wiring;
 use crate::plot::ParameterValue;
 use crate::table::standardise_hjust;
-use crate::{GgsqlError, Result, TableCell, TableCellKind, TableClass, TableLayout};
+use crate::{GgsqlError, Result, TableCell, TableCellKind, TableClass, TableLayout, TableRow};
 
 /// The one patch a table-only composition has.
 const PATCH_ID: &str = "table";
@@ -164,7 +164,7 @@ fn build_table(composition: &Composition, layout: &TableLayout) -> HTable {
 
     let mut table = HTable::new(composition, PATCH_ID);
     for cell in layout.cells() {
-        if let Some(hcell) = convert_cell(cell, &ordinals) {
+        if let Some(hcell) = convert_cell(cell, &layout.rows()[cell.top], &ordinals) {
             table = table.cell(hcell);
         }
     }
@@ -229,7 +229,7 @@ fn body_ordinals(layout: &TableLayout) -> Vec<usize> {
 /// and draws nothing, and the renderer needs no cell to hold a grid position,
 /// so it goes unrepresented rather than arriving as an empty cell of some
 /// other kind.
-fn convert_cell(cell: &TableCell, ordinals: &[usize]) -> Option<HCell> {
+fn convert_cell(cell: &TableCell, table_row: &TableRow, ordinals: &[usize]) -> Option<HCell> {
     let row = ordinals[cell.top];
     let kind = match cell.kind {
         TableCellKind::Title => HKind::Title,
@@ -252,6 +252,20 @@ fn convert_cell(cell: &TableCell, ordinals: &[usize]) -> Option<HCell> {
                 HKind::RowGroup
             }
         }
+        // Summary rows split by scope: a grand summary's rule region nests
+        // one deeper than a group summary's, and the row's classes are what
+        // records which this row is.
+        TableCellKind::SummaryValue | TableCellKind::SummaryLabel => {
+            if table_row.classes.contains(&TableClass::GrandSummary) {
+                HKind::GrandSummary {
+                    row: ordinals[cell.top],
+                }
+            } else {
+                HKind::Summary {
+                    row: ordinals[cell.top],
+                }
+            }
+        }
         TableCellKind::Filler => return None,
     };
     let mut hcell = HCell::new(
@@ -264,7 +278,7 @@ fn convert_cell(cell: &TableCell, ordinals: &[usize]) -> Option<HCell> {
     if cell.classes.contains(&TableClass::StubRowGroup) {
         // A rowspanned group label reads from the first row of its group
         // (gt's `vertical-align: top`), unlike a plain stub label.
-        hcell = hcell.fixed(TableScaledAesthetic::Valign, "top");
+        hcell = hcell.fixed(TableCellAesthetic::Valign, "top");
     }
     if let Some(align) = cell.properties.get("hjust").and_then(standardise_hjust) {
         // The same bucketing the HTML writer's `hjust_class` uses, so the two

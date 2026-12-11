@@ -15,6 +15,23 @@ use crate::reader::SqlDialect;
 pub struct OracleDialect;
 
 impl SqlDialect for OracleDialect {
+    // An empty string is NULL, so `<> ''` is never true and "not empty" is
+    // `IS NOT NULL`. "Empty" stays `= ''`, which matches nothing here, as no
+    // value read from Oracle is the empty string.
+    fn sql_is_empty_string(&self, expr: &str, negate: bool) -> String {
+        if negate {
+            format!("{expr} IS NOT NULL")
+        } else {
+            format!("{expr} = ''")
+        }
+    }
+
+    // Unanchored.
+    fn sql_regex_match(&self, expr: &str, pattern: &str, case_sensitive: bool) -> Option<String> {
+        let flags = if case_sensitive { "c" } else { "i" };
+        Some(format!("REGEXP_LIKE({expr}, {pattern}, '{flags}')"))
+    }
+
     fn type_names(&self) -> crate::reader::TypeNames {
         crate::reader::TypeNames {
             number: Some("BINARY_DOUBLE"),
@@ -73,6 +90,24 @@ impl SqlDialect for OracleDialect {
     fn sql_datetime_literal(&self, microseconds_since_epoch: i64) -> String {
         let secs = microseconds_since_epoch as f64 / 1_000_000.0;
         format!("TIMESTAMP '1970-01-01 00:00:00' + NUMTODSINTERVAL({secs}, 'SECOND')")
+    }
+
+    fn sql_number_as_temporal(
+        &self,
+        expr: &str,
+        kind: crate::plot::types::CastTargetType,
+    ) -> String {
+        use crate::plot::types::CastTargetType as C;
+        match kind {
+            C::DateTime => format!(
+                "TIMESTAMP '1970-01-01 00:00:00' + NUMTODSINTERVAL({expr} / 1000000.0, 'SECOND')"
+            ),
+            C::Date => format!("(DATE '1970-01-01' + CAST({expr} AS NUMBER))"),
+            _ => {
+                let ty = self.type_names().datetime.unwrap_or("TIMESTAMP");
+                self.sql_cast(expr, ty)
+            }
+        }
     }
 
     fn drop_table_sql(&self, name: &str) -> String {

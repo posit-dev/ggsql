@@ -19,16 +19,13 @@ assignees: ''
       - `__version__` in `tree-sitter-ggsql/bindings/python/__init__.py`.
     - ggsql-jupyter
       - `version` in `[project]` section in `ggsql-jupyter/pyproject.toml`.
-    - ggsql-vscode
-      - `version` in `ggsql-vscode/package.json`.
     - ggsql-wasm needs no edit: `build-wasm.sh` stamps `ggsql-wasm/pkg/package.json` from the crate version.
+    - The VS Code extension lives in [posit-dev/ggsql-vscode](https://github.com/posit-dev/ggsql-vscode) and releases separately — nothing to bump here.
 - [ ] Update lock files:
     - Run `cargo build`, ensure `Cargo.lock` updates.
     - Run `(cd ggsql-wasm && ./build-wasm.sh && cd demo && npm install)`, ensure that `ggsql-wasm/pkg/package-lock.json` and `ggsql-wasm/demo/package-lock.json` update.
-    - Run `(cd ggsql-vscode && npm install)`, ensure that `ggsql-vscode/package-lock.json` updates.
 - [ ] Ensure news bullets are up to date, add a new header for this release.
     - `CHANGELOG.md`
-    - `ggsql-vscode/CHANGELOG.md`
 - [ ] Push the branch, make a PR.
 - [ ] Watch CI. Once all green, and we are happy, squash-merge the PR.
 - [ ] Create a new GitHub release, create a new tag in the form `vX.Y.Z`
@@ -41,4 +38,5 @@ assignees: ''
     - [ ] [ggsql-r](https://github.com/posit-dev/ggsql-r)
     - [ ] [ggsql-python](https://github.com/posit-dev/ggsql-python)
     - [ ] [ggsql-duckdb](https://github.com/posit-dev/ggsql-duckdb)
+    - [ ] [ggsql-vscode](https://github.com/posit-dev/ggsql-vscode) — bump the `KERNEL_VERSION` pins in its workflows so the extension tests against and bundles the new kernel
 - [ ] Update the ggsql skill at [posit-dev/skills](https://github.com/posit-dev/skills)

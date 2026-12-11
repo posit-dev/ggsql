@@ -14,7 +14,7 @@ FROM sales
 WHERE year = 2024
 VISUALISE date AS x, revenue AS y, region AS color
 DRAW line
-LABEL title => 'Sales by Region'
+TITLE main => 'Sales by Region'
 ```
 
 ## Architecture
@@ -39,7 +39,6 @@ pub mod array_util;
 pub mod compute;
 pub mod dataframe;
 pub mod format;
-pub mod labels;
 pub mod naming;
 pub mod params;
 pub mod parser;
@@ -47,6 +46,7 @@ pub mod plot;
 pub mod spec;
 pub mod sql;
 pub mod table;
+pub mod titles;
 pub mod util;
 
 pub mod reader;
@@ -75,7 +75,7 @@ pub use plot::{
 
 // Re-export the parse-time Plot/Table result and the Table stub
 pub use spec::Spec;
-pub use table::{ColumnSection, Format, SelectionItem, Spanner, Table};
+pub use table::{ColumnSection, Format, SelectionItem, Spanner, Summary, Table};
 
 // Re-export aesthetic classification utilities
 pub use plot::aesthetic::{
@@ -1120,6 +1120,41 @@ mod integration_tests {
         assert!(
             !vl_spec["projection"]["translate"].is_null(),
             "projection.translate should be present"
+        );
+    }
+
+    #[cfg(feature = "spatial")]
+    #[test]
+    fn test_end_to_end_spatial_world_robinson_graticule() {
+        let reader = DuckDBReader::from_connection_string("duckdb://memory").unwrap();
+
+        // The full-globe frame's corners inverse-project to non-finite values;
+        // the graticule extent comes from the clip boundary instead.
+        let query = r#"
+            VISUALISE continent AS fill FROM ggsql:world
+            DRAW spatial
+            PROJECT TO robinson
+        "#;
+
+        let prepared = execute::prepare_data_with_reader(query, &reader).unwrap();
+        let computed = &prepared.specs[0]
+            .project
+            .as_ref()
+            .expect("map projection")
+            .computed;
+        assert!(
+            matches!(
+                computed.get("graticule_lon"),
+                Some(crate::plot::ParameterValue::String(_))
+            ),
+            "graticule_lon should be populated"
+        );
+        assert!(
+            matches!(
+                computed.get("graticule_lat"),
+                Some(crate::plot::ParameterValue::String(_))
+            ),
+            "graticule_lat should be populated"
         );
     }
 

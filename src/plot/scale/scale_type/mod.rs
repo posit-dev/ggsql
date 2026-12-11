@@ -761,6 +761,25 @@ pub trait ScaleTypeTrait: std::fmt::Debug + std::fmt::Display + Send + Sync {
         properties: &Parameters,
         transform: Option<&Transform>,
     ) -> Option<Vec<ArrayElement>> {
+        // Get break count from properties
+        let count = match properties.get("breaks") {
+            Some(ParameterValue::Number(n)) => *n as usize,
+            _ => super::breaks::DEFAULT_BREAK_COUNT,
+        };
+        self.resolve_breaks_with_count(input_range, properties, transform, count)
+    }
+
+    /// Like [`resolve_breaks`], but with an explicit target count rather than
+    /// the one in `properties`. Shared by the automatic-breaks path in
+    /// `resolve`, which re-asks with a larger count when domain clipping drops
+    /// the algorithm's terminal ticks.
+    fn resolve_breaks_with_count(
+        &self,
+        input_range: Option<&[ArrayElement]>,
+        properties: &Parameters,
+        transform: Option<&Transform>,
+        count: usize,
+    ) -> Option<Vec<ArrayElement>> {
         // Only applicable to continuous-like scales
         if !self.supports_breaks() {
             return None;
@@ -785,12 +804,6 @@ pub trait ScaleTypeTrait: std::fmt::Debug + std::fmt::Display + Send + Sync {
         if !min.is_finite() || !max.is_finite() {
             return None;
         }
-
-        // Get break count from properties
-        let count = match properties.get("breaks") {
-            Some(ParameterValue::Number(n)) => *n as usize,
-            _ => super::breaks::DEFAULT_BREAK_COUNT,
-        };
 
         // Get pretty flag from properties (defaults to true)
         let pretty = match properties.get("pretty") {
@@ -851,10 +864,10 @@ pub trait ScaleTypeTrait: std::fmt::Debug + std::fmt::Display + Send + Sync {
     ///
     /// Default: each break is its own typed `ArrayElement`, so a temporal
     /// break labels as its ISO string rather than as the epoch number its
-    /// position projects to. Labelling (RENAMING, templates) happens in
+    /// position projects to. Labelling (LABEL, templates) happens in
     /// [`Scale::labelled_breaks`](crate::plot::Scale), which matches rename
     /// keys against the element — so the element must be in the same form
-    /// `RENAMING` keys are written in. Discrete/ordinal override to pair
+    /// `LABEL` keys are written in. Discrete/ordinal override to pair
     /// position indices with input-range category elements.
     fn break_labels(&self, scale: &super::Scale) -> Vec<(f64, ArrayElement)> {
         if let Some(ParameterValue::Array(breaks)) = scale.properties.get("breaks") {
@@ -925,19 +938,37 @@ pub trait ScaleTypeTrait: std::fmt::Debug + std::fmt::Display + Send + Sync {
                 &resolved_transform,
             );
             match scale.properties.get("breaks") {
-                Some(ParameterValue::Number(_)) => {
-                    // Scalar count → calculate actual breaks and store as Array
-                    if let Some(breaks) = self.resolve_breaks(
-                        scale.input_range.as_deref(),
-                        &scale.properties,
-                        scale.transform.as_ref(),
-                    ) {
-                        // Filter to input range
-                        let filtered = if let Some(ref range) = scale.input_range {
-                            super::super::breaks::filter_breaks_to_range(&breaks, range)
-                        } else {
-                            breaks
+                Some(ParameterValue::Number(n)) => {
+                    // Scalar count → calculate actual breaks and store as Array.
+                    // Wilkinson's grid brackets the data, so after clipping to the
+                    // domain the terminal ticks are usually gone. Treat the count
+                    // as the desired *visible* count: re-ask with a larger count
+                    // until the clipped set reaches it. The algorithm needn't
+                    // honour the count exactly, so bound the attempts.
+                    let target = (*n as usize).max(1);
+                    let mut ask = target;
+                    let filtered = loop {
+                        let Some(breaks) = self.resolve_breaks_with_count(
+                            scale.input_range.as_deref(),
+                            &scale.properties,
+                            scale.transform.as_ref(),
+                            ask,
+                        ) else {
+                            break Vec::new();
                         };
+                        // Filter to input range
+                        let kept = match scale.input_range.as_deref() {
+                            Some(range) => {
+                                super::super::breaks::filter_breaks_to_range(&breaks, range)
+                            }
+                            None => breaks,
+                        };
+                        if kept.len() >= target || ask >= target + 10 {
+                            break kept;
+                        }
+                        ask += target - kept.len();
+                    };
+                    if !filtered.is_empty() {
                         scale
                             .properties
                             .insert("breaks".to_string(), ParameterValue::Array(filtered));
@@ -1052,7 +1083,7 @@ pub trait ScaleTypeTrait: std::fmt::Debug + std::fmt::Display + Send + Sync {
         }
 
         // 6. Labelling needs no resolution step: `Scale::labelled_breaks`
-        // renders `label_spec` (RENAMING renames plus the wildcard template)
+        // renders `label_spec` (LABEL renames plus the wildcard template)
         // against the current breaks on every read.
 
         // 7. Resolve output range (TO clause)
@@ -1193,7 +1224,7 @@ pub(super) fn categorical_numeric_domain(scale: &super::Scale) -> Option<(f64, f
 /// category elements themselves.
 ///
 /// The element doubles as the rename-match key, so it must stay the typed
-/// `ArrayElement` — the same form `RENAMING` keys are written in. Formatting
+/// `ArrayElement` — the same form `LABEL` keys are written in. Formatting
 /// a number through `to_json()` instead would yield `"6.0"` against a key of
 /// `"6"`, silently dropping every rename on a non-string domain.
 pub(super) fn categorical_break_labels(scale: &super::Scale) -> Vec<(f64, ArrayElement)> {
@@ -2317,6 +2348,26 @@ pub fn coerce_dtypes(dtypes: &[DataType]) -> Result<DataType, String> {
 
     // All temporal - check they're all the same type
     if has_temporal && !has_numeric {
+        // Date + Datetime upcasts to Datetime: a date is midnight on that
+        // day, so the upcast is lossless. Stats that compute over temporal
+        // columns numerically (e.g. smooth) return timestamps even for
+        // date axes, producing this mix across layers.
+        let has_date = dtypes
+            .iter()
+            .any(|d| matches!(d, DataType::Date32 | DataType::Date64));
+        let has_datetime = dtypes
+            .iter()
+            .any(|d| matches!(d, DataType::Timestamp(_, _)));
+        let has_time = dtypes
+            .iter()
+            .any(|d| matches!(d, DataType::Time32(_) | DataType::Time64(_)));
+        if has_date && has_datetime && !has_time {
+            return Ok(DataType::Timestamp(
+                arrow::datatypes::TimeUnit::Microsecond,
+                None,
+            ));
+        }
+
         let first = &dtypes[0];
         let all_same = dtypes.iter().all(|d| {
             matches!(
@@ -3573,6 +3624,66 @@ mod tests {
     }
 
     #[test]
+    fn test_resolve_breaks_refills_clipped_terminals() {
+        use crate::plot::scale::Scale;
+
+        // A material aesthetic (fill) gets no domain expansion, so Wilkinson's
+        // bracketing terminal ticks (0 and 1.5e9 here) clip away. The count is
+        // the desired *visible* count: resolution re-asks until the clipped set
+        // reaches it.
+        let mut scale = Scale::new("fill");
+        scale.scale_type = Some(ScaleType::continuous());
+        scale.input_range = Some(vec![
+            ArrayElement::Number(11_000.0),
+            ArrayElement::Number(1.412e9),
+        ]);
+        scale.properties = crate::params! { "breaks" => 5.0 };
+
+        let context = ScaleDataContext::new();
+        ScaleType::continuous()
+            .resolve(&mut scale, &context, "fill")
+            .unwrap();
+
+        let breaks = scale.numeric_breaks();
+        assert!(
+            breaks.len() >= 5,
+            "expected at least 5 visible breaks after refill, got {breaks:?}"
+        );
+        assert!(
+            breaks.iter().all(|b| *b >= 11_000.0 && *b <= 1.412e9),
+            "breaks must stay within the domain: {breaks:?}"
+        );
+    }
+
+    #[test]
+    fn test_resolve_breaks_refill_preserves_non_finite_none() {
+        use crate::plot::scale::Scale;
+
+        // A range resolve_breaks refuses (non-finite bound) must not turn the
+        // refill into a retry loop or an empty-array insert.
+        let mut scale = Scale::new("fill");
+        scale.scale_type = Some(ScaleType::continuous());
+        scale.input_range = Some(vec![
+            ArrayElement::Number(0.0),
+            ArrayElement::Number(f64::INFINITY),
+        ]);
+        scale.properties = crate::params! { "breaks" => 5.0 };
+
+        let context = ScaleDataContext::new();
+        ScaleType::continuous()
+            .resolve(&mut scale, &context, "fill")
+            .unwrap();
+
+        assert!(
+            matches!(
+                scale.properties.get("breaks"),
+                Some(ParameterValue::Number(_))
+            ),
+            "breaks should stay a count when none can be computed"
+        );
+    }
+
+    #[test]
     fn test_resolve_derives_temporal_minor_breaks_as_dates() {
         use crate::plot::scale::Scale;
 
@@ -3945,11 +4056,27 @@ mod tests {
     }
 
     #[test]
-    fn test_coerce_dtypes_temporal_mixed_error() {
+    fn test_coerce_dtypes_date_and_datetime_upcast() {
         use arrow::datatypes::TimeUnit;
-        // Mixed temporal types error
+        // Date + Datetime upcasts to Datetime (a date is midnight on that
+        // day). Smooth over a date axis returns timestamps, producing this
+        // mix across layers.
         let result = coerce_dtypes(&[
             DataType::Date32,
+            DataType::Timestamp(TimeUnit::Microsecond, None),
+        ]);
+        assert_eq!(
+            result.unwrap(),
+            DataType::Timestamp(TimeUnit::Microsecond, None)
+        );
+    }
+
+    #[test]
+    fn test_coerce_dtypes_temporal_mixed_error() {
+        use arrow::datatypes::TimeUnit;
+        // Time mixed with another temporal type still errors
+        let result = coerce_dtypes(&[
+            DataType::Time64(TimeUnit::Nanosecond),
             DataType::Timestamp(TimeUnit::Microsecond, None),
         ]);
         assert!(result.is_err());

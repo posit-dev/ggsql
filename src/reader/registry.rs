@@ -176,9 +176,16 @@ pub struct DatabaseEntry {
     /// Pre-connect hook rewriting the ODBC connection string to supply
     /// credentials the driver cannot obtain itself (Snowflake: resolve
     /// `ConnectionName=` from `~/.snowflake/connections.toml`, inject a
-    /// Posit Workbench OAuth token). Dispatched on the `Driver=` value, so
+    /// Posit Workbench OAuth token; Databricks: inject a Posit Workbench
+    /// OAuth token). Dispatched on the `Driver=` value, so
     /// it fires before the DBMS name is known.
     pub odbc_credential_provider: Option<fn(&mut String)>,
+    /// Case-insensitive substrings of driver error text that mean the
+    /// credential the hook supplied has expired. The ODBC reader reconnects,
+    /// re-running the hook, and retries the statement or catalog call once
+    /// when an error contains one of these. Databricks: Workbench OAuth tokens last about
+    /// an hour and the Simba Spark driver does not refresh them.
+    pub odbc_expired_credential_errors: &'static [&'static str],
     /// In-process reader to prefer when its cargo feature is compiled in
     /// (duckdb, sqlite). `None` for backends reached only through external
     /// ADBC/ODBC drivers.
@@ -210,6 +217,7 @@ macro_rules! entry {
             odbc_row_array_size: None,
             odbc_numeric_as_double: false,
             odbc_credential_provider: None,
+            odbc_expired_credential_errors: &[],
             native_reader: None,
         }
     };
@@ -247,6 +255,14 @@ const SNOWFLAKE_CREDENTIAL_PROVIDER: Option<fn(&mut String)> =
     Some(crate::reader::odbc::snowflake::apply_workbench_credentials);
 #[cfg(not(feature = "odbc"))]
 const SNOWFLAKE_CREDENTIAL_PROVIDER: Option<fn(&mut String)> = None;
+
+/// Databricks' ODBC credential hook, present only when the `odbc` feature
+/// (and with it the `odbc::databricks` module) is compiled in.
+#[cfg(feature = "odbc")]
+const DATABRICKS_CREDENTIAL_PROVIDER: Option<fn(&mut String)> =
+    Some(crate::reader::odbc::databricks::apply_workbench_credentials);
+#[cfg(not(feature = "odbc"))]
+const DATABRICKS_CREDENTIAL_PROVIDER: Option<fn(&mut String)> = None;
 
 /// All supported backends. **Order matters for detection**: entries are
 /// scanned top to bottom, so more specific patterns must precede generic
@@ -289,10 +305,21 @@ pub static REGISTRY: &[DatabaseEntry] = &[
         adbc!("adbc_driver_postgresql", "postgresql", Passthrough, true)
     ),
     entry!(
+        "mariadb",
+        &[],
+        "MariaDB",
+        &[Has("mariadb")],
+        &MySqlDialect,
+        // MariaDB has its own Foundry driver: the mysql driver dropped
+        // MariaDB support in 0.9.0 (its server-side cancel probes
+        // @@server_uuid, a MySQL-only variable).
+        adbc!("adbc_driver_mariadb", "mariadb", MySqlGoDsn, true)
+    ),
+    entry!(
         "mysql",
-        &["mariadb"],
+        &[],
         "MySQL",
-        &[Has("mariadb"), Has("mysql")],
+        &[Has("mysql")],
         &MySqlDialect,
         adbc!("adbc_driver_mysql", "mysql", MySqlGoDsn, true)
     ),
@@ -321,20 +348,24 @@ pub static REGISTRY: &[DatabaseEntry] = &[
             ddl_empty_result_error: Some("no destination table to read")
         )
     ),
-    entry!(
-        "databricks",
-        &["spark"],
-        "Databricks",
-        &[Has("databricks"), Has("spark")],
-        &DatabricksDialect,
-        adbc!(
-            "adbc_driver_databricks",
+    DatabaseEntry {
+        odbc_credential_provider: DATABRICKS_CREDENTIAL_PROVIDER,
+        odbc_expired_credential_errors: &["access token expired", "invalid_token"],
+        ..entry!(
             "databricks",
-            Passthrough,
-            false,
-            ddl_retry_error: Some("schema bytes are empty")
+            &["spark"],
+            "Databricks",
+            &[Has("databricks"), Has("spark")],
+            &DatabricksDialect,
+            adbc!(
+                "adbc_driver_databricks",
+                "databricks",
+                Passthrough,
+                false,
+                ddl_retry_error: Some("schema bytes are empty")
+            )
         )
-    ),
+    },
     entry!(
         "clickhouse",
         &[],

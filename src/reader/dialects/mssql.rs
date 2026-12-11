@@ -18,6 +18,24 @@ use crate::reader::SqlDialect;
 pub struct MssqlDialect;
 
 impl SqlDialect for MssqlDialect {
+    // No `NULLS FIRST` / `NULLS LAST`.
+    fn sql_order_term(&self, expr: &str, ascending: bool, nulls_last: bool) -> String {
+        super::nulls_order_by_case(expr, ascending, nulls_last)
+    }
+
+    // `[` opens a character class in T-SQL's `LIKE`, so it is escaped too.
+    // Comparison follows the column's collation, case-insensitive by
+    // default, so a case-sensitive match names a case-sensitive one.
+    fn sql_like(&self, expr: &str, pattern: &str, case_sensitive: bool) -> String {
+        let pattern = pattern.replace('[', "\\[");
+        if case_sensitive {
+            let expr = format!("{expr} COLLATE Latin1_General_CS_AS");
+            super::like_with_escape_clause(self, &expr, &pattern, true)
+        } else {
+            super::like_with_escape_clause(self, expr, &pattern, false)
+        }
+    }
+
     fn type_names(&self) -> crate::reader::TypeNames {
         crate::reader::TypeNames {
             number: Some("FLOAT"),
@@ -51,6 +69,28 @@ impl SqlDialect for MssqlDialect {
                 format!("DATEDIFF_BIG(MICROSECOND, '1970-01-01T00:00:00', {expr})")
             }
             _ => format!("CAST({expr} AS FLOAT)"),
+        }
+    }
+
+    fn sql_number_as_temporal(
+        &self,
+        expr: &str,
+        kind: crate::plot::types::CastTargetType,
+    ) -> String {
+        // DATEADD's count is an int, so split whole seconds from the
+        // microsecond remainder; epoch microseconds overflow int on
+        // their own.
+        use crate::plot::types::CastTargetType as C;
+        match kind {
+            C::DateTime => format!(
+                "DATEADD(microsecond, CAST({expr} AS BIGINT) % 1000000, \
+                 DATEADD(second, CAST(FLOOR({expr} / 1000000.0) AS INT), \
+                 CAST('1970-01-01T00:00:00' AS DATETIME2)))"
+            ),
+            C::Date => {
+                format!("DATEADD(day, CAST({expr} AS INT), CAST('1970-01-01' AS DATE))")
+            }
+            _ => format!("CAST({expr} AS DATETIME2)"),
         }
     }
 

@@ -4,7 +4,7 @@
 //! any SQL. Use this for IDE integration, syntax checking, and query inspection.
 
 use crate::parser;
-use crate::{Result, Spec};
+use crate::{GgsqlError, Result, Spec};
 
 // ============================================================================
 // Core Types
@@ -55,6 +55,21 @@ impl Validated {
     /// Validation warnings.
     pub fn warnings(&self) -> &[ValidationWarning] {
         &self.warnings
+    }
+
+    /// The validation errors joined into one message, when the query is invalid.
+    pub fn invalid_reason(&self) -> Option<String> {
+        if self.valid {
+            None
+        } else {
+            Some(
+                self.errors
+                    .iter()
+                    .map(|e| e.message.as_str())
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            )
+        }
     }
 }
 
@@ -147,6 +162,10 @@ pub fn validate(query: &str) -> Result<Validated> {
             Some(node) => node.has_error() || has_error_ancestor(node),
             None => kw_pos.is_some(),
         };
+        // A specific message from SourceTree::validate() (anything but the
+        // generic fallback) is more useful than the VISUALISE-side guess.
+        let visualise_side_failed = visualise_side_failed
+            && matches!(&e, GgsqlError::ParseError(m) if m == "Parse tree contains errors");
         let (message, location) = if visualise_side_failed {
             (
                 "VISUALISE clause was not recognized. Mappings accept column \
@@ -312,42 +331,14 @@ pub fn validate(query: &str) -> Result<Validated> {
         });
     }
 
-    // Validate each SPAN's SETTING parameters (unknown key, or wrong shape
-    // for a recognized one) — mirrors the per-layer settings validation
-    // above.
+    // Validate the table's clauses (settings, spanner ids, boundaries,
+    // operations) — mirrors the per-layer settings validation above.
     if let Some(table) = first_table {
-        for (idx, spanner) in table.spans.iter().enumerate() {
-            if let Err(e) = spanner.resolve_settings() {
-                errors.push(ValidationError {
-                    message: format!("SPAN {}: {}", idx + 1, e),
-                    location: None,
-                });
-            }
-        }
-
-        match table.resolve_spanner_ids() {
-            Ok(resolved_spans) => {
-                if let Err(e) = table.validate_boundaries(&resolved_spans) {
-                    errors.push(ValidationError {
-                        message: e,
-                        location: None,
-                    });
-                }
-            }
-            Err(e) => errors.push(ValidationError {
-                message: e,
+        for message in table.validate() {
+            errors.push(ValidationError {
+                message,
                 location: None,
-            }),
-        }
-
-        // Validate each FORMAT's SETTING parameters the same way.
-        for (idx, format) in table.formats.iter().enumerate() {
-            if let Err(e) = format.resolve_settings() {
-                errors.push(ValidationError {
-                    message: format!("FORMAT {}: {}", idx + 1, e),
-                    location: None,
-                });
-            }
+            });
         }
     }
 
@@ -423,6 +414,68 @@ mod tests {
             validate("SELECT 1 AS x TABULATE * FORMAT x SETTING bogus => 1 VISUALISE x DRAW point")
                 .unwrap();
         assert!(!validated.valid());
+    }
+
+    #[test]
+    fn test_validate_table_facet_rejects_an_unknown_setting() {
+        let validated = validate("TABULATE * FROM sales FACET region SETTING bogus => 1").unwrap();
+        assert!(!validated.valid());
+        assert!(validated.errors()[0].message.starts_with("FACET: "));
+    }
+
+    #[test]
+    fn test_validate_summarise_rejects_an_unknown_operation() {
+        let validated = validate("TABULATE * FROM sales SUMMARISE meen OF foo").unwrap();
+        assert!(!validated.valid());
+        assert!(validated.errors()[0]
+            .message
+            .contains("SUMMARISE 1: Unknown operation 'meen'"));
+    }
+
+    #[test]
+    fn test_validate_summarise_accepts_operations_case_insensitively() {
+        let validated = validate("TABULATE * FROM sales SUMMARISE MEAN OF foo").unwrap();
+        assert!(validated.valid());
+    }
+
+    #[test]
+    fn test_validate_summarise_rejects_positional_operations() {
+        let validated = validate("TABULATE * FROM sales SUMMARISE first OF foo").unwrap();
+        assert!(!validated.valid());
+    }
+
+    #[test]
+    fn test_validate_summarise_accepts_a_template_with_known_stats() {
+        let validated =
+            validate("TABULATE * FROM sales SUMMARISE '{mean:num %.2f} +/- {SDEV}' OF foo")
+                .unwrap();
+        assert!(validated.valid());
+    }
+
+    #[test]
+    fn test_validate_summarise_rejects_a_template_with_an_unknown_stat() {
+        let validated =
+            validate("TABULATE * FROM sales SUMMARISE '{mean} of {meen}' OF foo").unwrap();
+        assert!(!validated.valid());
+        assert!(validated.errors()[0]
+            .message
+            .contains("SUMMARISE 1: Unknown operation 'meen'"));
+    }
+
+    #[test]
+    fn test_validate_summarise_rejects_a_malformed_template() {
+        let validated = validate("TABULATE * FROM sales SUMMARISE '{mean' OF foo").unwrap();
+        assert!(!validated.valid());
+        assert!(validated.errors()[0].message.contains("Missing '}'"));
+    }
+
+    #[test]
+    fn test_validate_summarise_rejects_a_bad_setting() {
+        let validated =
+            validate("TABULATE * FROM sales SUMMARISE mean OF foo SETTING place => 'middle'")
+                .unwrap();
+        assert!(!validated.valid());
+        assert!(validated.errors()[0].message.contains("SUMMARISE 1:"));
     }
 
     #[test]

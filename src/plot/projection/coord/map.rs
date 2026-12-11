@@ -471,14 +471,14 @@ fn graticule_bbox(
     dialect: &dyn SqlDialect,
     execute_query: &dyn Fn(&str) -> crate::Result<DataFrame>,
 ) -> crate::Result<Option<BBox>> {
-    let mut geo_bbox = match bbox.reproject("EPSG:4326", dialect, execute_query) {
-        Some(b) => b.clamp(-180.0, -90.0, 180.0, 90.0),
-        None => return Ok(None),
-    };
+    let mut geo_bbox = bbox
+        .reproject("EPSG:4326", dialect, execute_query)
+        .map(|b| b.clamp(-180.0, -90.0, 180.0, 90.0));
 
     // For azimuthal projections the bbox corners often inverse-project to
-    // degenerate or incomplete values. Use the clip boundary extent which
-    // correctly represents the visible hemisphere.
+    // degenerate or non-finite values, and full-globe frames inverse-project
+    // to nothing at all. Use the clip boundary extent which correctly
+    // represents the visible area.
     if let Some(wkt) = clip_boundary_wkt {
         let geom_rel = crate::sql::Select::new(dialect)
             .select(format!("{} AS g", dialect.sql_geom_from_text(wkt)))
@@ -486,10 +486,14 @@ fn graticule_bbox(
         let sql = dialect.sql_geometry_bbox("g", &geom_rel);
         if let Ok(df) = execute_query(&sql) {
             if let Some(clip_bbox) = BBox::from_df(&df, "EPSG:4326") {
-                geo_bbox = clip_bbox;
+                geo_bbox = Some(clip_bbox);
             }
         }
     }
+
+    let Some(mut geo_bbox) = geo_bbox else {
+        return Ok(None);
+    };
 
     // For projections showing the full globe, expand to full range
     if geo_bbox.xmax - geo_bbox.xmin > 300.0 {

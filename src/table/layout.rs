@@ -7,9 +7,9 @@ use std::collections::BTreeMap;
 use std::collections::HashSet;
 
 use super::ColumnSection;
-use crate::labels::Labels;
 use crate::params::Parameters;
 use crate::plot::ParameterValue;
+use crate::titles::Titles;
 use crate::{GgsqlError, Result};
 
 /// What role a `TableCell` plays in the table's layout.
@@ -27,16 +27,21 @@ pub enum TableCellKind {
     StubHead,
     /// A data value (gt's `body`).
     Body,
+    /// A computed value in a `SUMMARISE` row.
+    SummaryValue,
     /// A row-label value in the stub (`TABULATE FORMAT STUB`, gt's `stub`).
     StubRowLabel,
+    /// A summary row's label cell in the stub (`SUMMARISE`'s `rowlabel` or
+    /// the operation name).
+    SummaryLabel,
     /// A spanner cell, grouping several columns under one label (`TABULATE
     /// SPAN`).
     Spanner,
-    /// The table's title (`LABEL title => ...`, gt's `gt_title`).
+    /// The table's title (`TITLE main => ...`, gt's `gt_title`).
     Title,
-    /// The table's subtitle (`LABEL subtitle => ...`, gt's `gt_subtitle`).
+    /// The table's subtitle (`TITLE sub => ...`, gt's `gt_subtitle`).
     Subtitle,
-    /// The table's caption (`LABEL caption => ...`, gt's `tab_caption()`).
+    /// The table's caption (`TITLE caption => ...`, gt's `tab_caption()`).
     /// Full-width like `Title`/`Subtitle`, but rendered outside the normal
     /// row grid entirely — see `HtmlWriter`'s module doc.
     Caption,
@@ -63,6 +68,7 @@ impl TableCellKind {
                 | TableCellKind::Subtitle
                 | TableCellKind::Filler // every current case is header-shaped
                 | TableCellKind::StubRowLabel
+                | TableCellKind::SummaryLabel
         )
     }
 }
@@ -73,7 +79,9 @@ impl std::fmt::Display for TableCellKind {
             TableCellKind::ColumnLabel => "column label",
             TableCellKind::StubHead => "stub head",
             TableCellKind::Body => "body",
+            TableCellKind::SummaryValue => "summary value",
             TableCellKind::StubRowLabel => "stub row label",
+            TableCellKind::SummaryLabel => "summary label",
             TableCellKind::Spanner => "spanner",
             TableCellKind::Title => "title",
             TableCellKind::Subtitle => "subtitle",
@@ -127,6 +135,8 @@ pub enum TableClass {
     /// The first body row of a facet group (gt's `gt_row_group_first`) —
     /// carries the thick border separating a group from what precedes it.
     RowGroupFirst,
+    /// A `SUMMARISE` row (gt's `gt_summary_row`).
+    SummaryRow,
 
     // -------------------------- Cell-scoped -------------------------
     // Recorded on `TableCell::classes`, rendered on the `<th>`/`<td>`.
@@ -157,6 +167,25 @@ pub enum TableClass {
     /// A group-label cell (`TableCellKind::GroupHeading`, gt's
     /// `gt_group_heading`).
     GroupHeading,
+    /// A cell in a `SUMMARISE GROUP` row (gt's `gt_summary_row`).
+    GroupSummary,
+    /// A cell in the first row of a summary block — carries the border
+    /// separating the block from what precedes it (gt's
+    /// `gt_first_summary_row`).
+    SummaryFirst,
+    /// A cell in the last row of a summary block (gt's
+    /// `gt_last_summary_row`).
+    SummaryLast,
+    /// A cell in a `SUMMARISE GRAND` row (gt's `gt_grand_summary_row`).
+    GrandSummary,
+    /// A cell in the first row of a bottom-placed grand-summary block —
+    /// carries the double border separating the block from the body (gt's
+    /// `gt_first_grand_summary_row`).
+    GrandSummaryFirst,
+    /// A cell in the last row of a top-placed grand-summary block — carries
+    /// the double border separating the block from the body (gt's
+    /// `gt_last_grand_summary_row_top`).
+    GrandSummaryLast,
     /// Left/center/right-aligned cell content (gt's
     /// `gt_left`/`gt_center`/`gt_right`).
     AlignLeft,
@@ -190,6 +219,13 @@ impl TableClass {
         TableClass::GroupHeading,
         TableClass::GroupHeadingRow,
         TableClass::RowGroupFirst,
+        TableClass::SummaryRow,
+        TableClass::GroupSummary,
+        TableClass::SummaryFirst,
+        TableClass::SummaryLast,
+        TableClass::GrandSummary,
+        TableClass::GrandSummaryFirst,
+        TableClass::GrandSummaryLast,
         TableClass::AlignLeft,
         TableClass::AlignCenter,
         TableClass::AlignRight,
@@ -219,6 +255,13 @@ impl std::fmt::Display for TableClass {
             TableClass::Subtitle => "subtitle",
             TableClass::Caption => "caption",
             TableClass::Heading => "heading",
+            TableClass::SummaryRow => "summary_row",
+            TableClass::GroupSummary => "group_summary",
+            TableClass::SummaryFirst => "summary_first",
+            TableClass::SummaryLast => "summary_last",
+            TableClass::GrandSummary => "grand_summary",
+            TableClass::GrandSummaryFirst => "grand_summary_first",
+            TableClass::GrandSummaryLast => "grand_summary_last",
             TableClass::GroupHeading => "group_heading",
             TableClass::GroupHeadingRow => "group_heading_row",
             TableClass::RowGroupFirst => "row_group_first",
@@ -299,9 +342,21 @@ impl TableCell {
             .with_classes(vec![TableClass::StubHead])
     }
 
-    /// A stub row-label cell (`TableClass::Stub`).
+    /// A stub row-label cell (`TableClass::Row`, `TableClass::Stub`).
     pub(crate) fn new_stub_row_label(row: usize, index: usize, content: String) -> Self {
         Self::new(TableCellKind::StubRowLabel, row, row, index, index, content)
+            .with_classes(vec![TableClass::Row, TableClass::Stub])
+    }
+
+    /// A summary value cell (`TableClass::Row`).
+    pub(crate) fn new_summary_value(row: usize, col: usize, content: String) -> Self {
+        Self::new(TableCellKind::SummaryValue, row, row, col, col, content)
+            .with_classes(vec![TableClass::Row])
+    }
+
+    /// A summary row's stub label cell (`TableClass::Stub`).
+    pub(crate) fn new_summary_label(row: usize, index: usize, content: String) -> Self {
+        Self::new(TableCellKind::SummaryLabel, row, row, index, index, content)
             .with_classes(vec![TableClass::Stub])
     }
 
@@ -515,6 +570,18 @@ impl TableRow {
     pub fn group_heading(group: Vec<usize>) -> Self {
         Self {
             classes: vec![TableClass::GroupHeadingRow],
+            group,
+            ..Self::body()
+        }
+    }
+
+    /// A summary row (`TableClass::SummaryRow`) keyed by its chunk's `group`
+    /// — empty for a `GRAND` row. The key marks the row as having no data
+    /// row behind it, so later passes (group-stub merge, group-label weave)
+    /// treat it accordingly.
+    pub fn summary(group: Vec<usize>) -> Self {
+        Self {
+            classes: vec![TableClass::SummaryRow],
             group,
             ..Self::body()
         }
@@ -970,7 +1037,7 @@ pub(crate) fn create_column_labels(columns: &[TableColumn]) -> Vec<TableCell> {
         .collect()
 }
 
-/// A table's resolved `LABEL title`/`subtitle`/`caption` texts.
+/// A table's resolved `TITLE main`/`sub`/`caption` texts.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct TableTitles {
     pub title: Option<String>,
@@ -978,15 +1045,15 @@ pub(crate) struct TableTitles {
     pub caption: Option<String>,
 }
 
-/// Pop the reserved `title`/`subtitle`/`caption` keys out of a `TABULATE`
-/// `LABEL` clause's resolved map into `TableTitles`, leaving only genuine
+/// Pop the reserved `main`/`sub`/`caption` keys out of a `TABULATE`
+/// `TITLE` clause's resolved map into `TableTitles`, leaving only genuine
 /// column-name overrides behind. `.flatten()` treats "key absent" and "key
 /// present but NULL" the same: neither produces a title/subtitle/caption.
-pub(crate) fn extract_table_titles(labels: &mut Labels) -> TableTitles {
+pub(crate) fn extract_table_titles(titles: &mut Titles) -> TableTitles {
     TableTitles {
-        title: labels.labels.remove("title").flatten(),
-        subtitle: labels.labels.remove("subtitle").flatten(),
-        caption: labels.labels.remove("caption").flatten(),
+        title: titles.titles.remove("main").flatten(),
+        subtitle: titles.titles.remove("sub").flatten(),
+        caption: titles.titles.remove("caption").flatten(),
     }
 }
 

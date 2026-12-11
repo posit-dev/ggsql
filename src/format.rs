@@ -1,6 +1,6 @@
 //! Break-label generation, delegated to [`zygos::LabelSpec`]
 //!
-//! ggsql's RENAMING clause maps to zygos's label spec: explicit
+//! ggsql's LABEL subclause maps to zygos's label spec: explicit
 //! `'value' => 'label'` entries become renames/suppressions and the
 //! wildcard `* => '...'` becomes the fallback template. Labels are
 //! rendered against the *current* break set on every call, so
@@ -17,7 +17,7 @@ use arrow::array::{Array, ArrayRef, BooleanArray, Int64Array, UInt64Array};
 use arrow::datatypes::DataType;
 use zygos::{LabelSpec, Value};
 
-use crate::array_util::{as_f64, as_str, cast_array, new_str_array};
+use crate::array_util::{as_f32, as_f64, as_str, cast_array, new_str_array};
 use crate::plot::ArrayElement;
 
 /// Serde mirror for [`zygos::LabelSpec`], which is dependency-free and has no
@@ -25,7 +25,7 @@ use crate::plot::ArrayElement;
 /// the same key-typing rule the parser uses (`'A'` → string, `25` → number,
 /// `NULL` → null); the template round-trips as its source text. Shared by
 /// every spec type that stores a `LabelSpec` (`Scale::label_spec`,
-/// `Format::renaming`).
+/// `Format::label_spec`).
 pub(crate) mod label_spec_serde {
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
     use zygos::{LabelSpec, Value};
@@ -46,7 +46,7 @@ pub(crate) mod label_spec_serde {
             Value::Number(n) => ArrayElement::Number(*n),
             Value::Bool(b) => ArrayElement::Boolean(*b),
             Value::Null => ArrayElement::Null,
-            // Only RENAMING literals reach a LabelSpec — string, number,
+            // Only LABEL literals reach a LabelSpec — string, number,
             // boolean, null. Anything else stringifies.
             other => ArrayElement::String(zygos::default_label(other, None).unwrap_or_default()),
         }
@@ -124,7 +124,7 @@ fn key_string(value: &Value) -> String {
         Value::Number(n) => n.to_string(),
         Value::Bool(b) => b.to_string(),
         Value::Null => "null".to_string(),
-        // Temporal and other keys never arise from RENAMING literals;
+        // Temporal and other keys never arise from LABEL literals;
         // give them their default rendering so the rule stays total.
         other => zygos::default_label(other, None).unwrap_or_default(),
     }
@@ -154,7 +154,7 @@ pub fn label_elements(spec: &LabelSpec, breaks: &[ArrayElement]) -> Vec<Option<S
 }
 
 /// Resolve one display text per row of a column, for `TABULATE FORMAT`'s
-/// `RENAMING` clause: an explicit rename wins outright (a suppression
+/// `LABEL` subclause: an explicit rename wins outright (a suppression
 /// blanks the cell's text); every other value goes through the spec's
 /// template or default rendering, except a null with no explicit `NULL`
 /// entry, which is left unresolved.
@@ -171,6 +171,24 @@ pub fn resolve_column_values(
     // suppression blanks the cell; a bare null stays unresolved so the
     // caller falls back to its own default rendering.
     Ok(render_labels(spec, &values, false, Some(""), None))
+}
+
+/// Like [`resolve_column_values`], but consulting only the spec's direct
+/// renames — the wildcard template is ignored. For already-rendered text
+/// (a `SUMMARISE` template cell), where re-rendering a string through a
+/// numeric template is meaningless.
+pub fn resolve_column_values_direct(
+    column: &ArrayRef,
+    spec: &LabelSpec,
+) -> Result<Vec<Option<String>>, String> {
+    let mut direct = LabelSpec::new();
+    for (key, label) in spec.renames() {
+        match label {
+            Some(label) => direct.rename(key.clone(), label),
+            None => direct.suppress(key.clone()),
+        };
+    }
+    resolve_column_values(column, &direct)
 }
 
 /// Shared label rendering behind [`label_elements`] and
@@ -412,6 +430,54 @@ pub fn format_dataframe_column(
         .map_err(|e| format!("Failed to replace column: {}", e))
 }
 
+/// Decimal places to display a float column consistently: the most any
+/// non-null value needs. Non-float columns need none.
+pub fn display_decimals(column: &ArrayRef) -> usize {
+    let decimals: Box<dyn Iterator<Item = f64> + '_> = match column.data_type() {
+        DataType::Float64 => Box::new(
+            as_f64(column)
+                .unwrap()
+                .iter()
+                .map(|v| v.unwrap_or(f64::NAN)),
+        ),
+        DataType::Float32 => Box::new(
+            as_f32(column)
+                .unwrap()
+                .iter()
+                .map(|v| f64::from(v.unwrap_or(f32::NAN))),
+        ),
+        _ => return 0,
+    };
+    // Search each value only upward from the running maximum: a value
+    // fitting at fewer decimals cannot lower it, and a fit at `d` fits at
+    // every larger `d`, so nothing below the maximum needs checking.
+    let mut max = 0;
+    for v in decimals {
+        max = minimal_decimals(v, max);
+        if max == 15 {
+            break;
+        }
+    }
+    max
+}
+
+/// Fewest decimal places that represent `v` within float noise: the
+/// smallest `d >= from` whose rounded value is within a few ULP of `v`.
+/// Caps at 15. Non-finite values contribute nothing.
+fn minimal_decimals(v: f64, from: usize) -> usize {
+    if !v.is_finite() {
+        return from;
+    }
+    let tol = 4.0 * f64::EPSILON * v.abs();
+    // Past 15 decimals an f64 carries no real information
+    (from..=15)
+        .find(|&d| {
+            let factor = 10f64.powi(d as i32);
+            ((v * factor).round() / factor - v).abs() <= tol
+        })
+        .unwrap_or(15)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -424,6 +490,36 @@ mod tests {
 
     fn numbers(breaks: &[f64]) -> Vec<ArrayElement> {
         breaks.iter().map(|n| ArrayElement::Number(*n)).collect()
+    }
+
+    fn floats(values: &[f64]) -> ArrayRef {
+        std::sync::Arc::new(arrow::array::Float64Array::from(values.to_vec()))
+    }
+
+    #[test]
+    fn display_decimals_pads_to_the_widest_value() {
+        assert_eq!(display_decimals(&floats(&[39.1, 37.7, 50.0])), 1);
+        assert_eq!(display_decimals(&floats(&[1.25, 3.75])), 2);
+    }
+
+    #[test]
+    fn display_decimals_trims_binary_float_noise() {
+        assert_eq!(display_decimals(&floats(&[0.1 + 0.2, 1.5])), 1);
+        // An irrational value rounds at no decimal count: full precision.
+        assert_eq!(display_decimals(&floats(&[std::f64::consts::PI])), 15);
+    }
+
+    #[test]
+    fn display_decimals_keeps_real_low_order_digits() {
+        assert_eq!(display_decimals(&floats(&[1234567.01])), 2);
+        assert_eq!(display_decimals(&floats(&[1e-8])), 8);
+    }
+
+    #[test]
+    fn display_decimals_is_zero_for_whole_and_non_float_columns() {
+        assert_eq!(display_decimals(&floats(&[50.0, 60.0])), 0);
+        let ints: ArrayRef = std::sync::Arc::new(arrow::array::Int64Array::from(vec![1, 2]));
+        assert_eq!(display_decimals(&ints), 0);
     }
 
     fn strings(breaks: &[&str]) -> Vec<ArrayElement> {

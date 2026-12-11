@@ -5,22 +5,22 @@
 use serde::{Deserialize, Serialize};
 
 use super::layout::{TableCell, TableClass, TableColumn, TableLayout, TableRow};
-use crate::labels::Labels;
 use crate::params::{
     DefaultParamValue, ParamConstraint, ParamDefinition, ParameterValue, Parameters,
 };
+use crate::titles::Titles;
 
 /// One `SPAN` clause: a named group of columns rendered as one spanner cell
 /// above them.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Spanner {
     /// This spanner's identifier, unparsed (quotes included, if quoted).
-    /// Referenced by a later `SPAN`'s `OVER` list or a `LABEL <id> =>
+    /// Referenced by a later `SPAN`'s `OVER` list or a `TITLE <id> =>
     /// ...` override. `SPAN NULL` still gets a real, internally generated
     /// id here — nothing else can reasonably reference it.
     pub id: String,
     /// Dequoted default display text. `None` for `SPAN NULL` — blank cell,
-    /// columns still group. `LABEL <id> => ...` overrides either way.
+    /// columns still group. `TITLE <id> => ...` overrides either way.
     pub label: Option<String>,
     /// The columns this spanner covers, in the order written.
     pub columns: Vec<String>,
@@ -30,7 +30,8 @@ pub struct Spanner {
 
 /// `SETTING` parameters `SPAN` accepts — one static name/default/constraint
 /// list, mirroring how a `GeomTrait` declares `default_params()`, so
-/// `Spanner::resolve_settings` doesn't hand-roll its own type checks per key.
+/// `Spanner::validate_settings` doesn't hand-roll its own type checks per
+/// key.
 const SPAN_PARAMS: &[ParamDefinition] = &[
     ParamDefinition {
         name: "gather",
@@ -47,6 +48,17 @@ const SPAN_PARAMS: &[ParamDefinition] = &[
 ];
 
 impl Spanner {
+    /// Validate everything checkable without the query result's schema:
+    /// `settings` against `SPAN_PARAMS`.
+    pub fn validate(&self) -> Result<(), String> {
+        self.validate_settings()
+    }
+
+    /// Validate `settings` against `SPAN_PARAMS`.
+    pub fn validate_settings(&self) -> Result<(), String> {
+        crate::params::validate_parameters(&self.settings, SPAN_PARAMS, "SPAN setting")
+    }
+
     /// Validate `settings` against `SPAN_PARAMS` and resolve each to its
     /// effective value: the user's value if present, otherwise the
     /// definition's default.
@@ -84,10 +96,10 @@ impl Spanner {
         Ok(())
     }
 
-    /// Overlay a `LABEL <id> => ...` entry onto `label`, if the query has
+    /// Overlay a `TITLE <id> => ...` entry onto `label`, if the query has
     /// one for this spanner's id; otherwise leaves `label` as-is.
-    pub fn apply_labels(&mut self, labels: &Labels) {
-        if let Some(override_label) = labels.entry(&self.id) {
+    pub fn apply_titles(&mut self, titles: &Titles) {
+        if let Some(override_label) = titles.entry(&self.id) {
             self.label = override_label.clone();
         }
     }
@@ -127,7 +139,7 @@ fn gather_columns(columns: Vec<TableColumn>, members: &[String]) -> Vec<TableCol
     let anchor_index = columns
         .iter()
         .position(|c| &c.name == anchor)
-        .expect("Table::resolve_spanners already validated every OVER column exists");
+        .expect("Table::setup_spanners already validated every OVER column exists");
     let insertion_index = columns[..anchor_index]
         .iter()
         .filter(|c| !members.contains(&c.name))
@@ -148,7 +160,7 @@ fn gather_columns(columns: Vec<TableColumn>, members: &[String]) -> Vec<TableCol
     for name in members {
         let column = by_name
             .remove(name)
-            .expect("Table::resolve_spanners already validated every OVER column exists");
+            .expect("Table::setup_spanners already validated every OVER column exists");
         result.push(column);
     }
     result.extend(remainder);
@@ -163,7 +175,7 @@ fn gather_columns(columns: Vec<TableColumn>, members: &[String]) -> Vec<TableCol
 /// arm). Levels are then compacted to remove gaps explicit levels can leave
 /// (e.g. 1, 3, 4 → 1, 2, 3).
 ///
-/// Infallible: `level`'s type is checked by `Spanner::resolve_settings`.
+/// Infallible: `level`'s type is checked by `Spanner::validate_settings`.
 fn assign_spanner_levels(spans: &[Spanner]) -> Vec<usize> {
     let mut levels: Vec<usize> = Vec::with_capacity(spans.len());
 
@@ -212,7 +224,7 @@ pub(crate) fn create_spanners(columns: &[TableColumn], spans: &[Spanner]) -> Tab
         return TableLayout::new(columns.to_vec(), Vec::new(), Vec::new());
     }
 
-    // Spanners with no display text (`SPAN NULL`, or `LABEL <id> => NULL`)
+    // Spanners with no display text (`SPAN NULL`, or `TITLE <id> => NULL`)
     // contribute no cells, so their level shouldn't affect other levels.
     let spans: Vec<Spanner> = spans
         .iter()
@@ -372,7 +384,7 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "Table::resolve_spanners already validated")]
+    #[should_panic(expected = "Table::setup_spanners already validated")]
     fn gather_columns_panics_on_an_unvalidated_unknown_column() {
         let columns = vec![column("a", "a"), column("b", "b")];
 
@@ -673,10 +685,10 @@ mod tests {
     }
 
     #[test]
-    fn resolve_settings_accepts_valid_gather_and_level() {
+    fn validate_settings_accepts_valid_gather_and_level() {
         let settings = crate::params! { "gather" => false, "level" => 2.0 };
 
-        assert!(spanner_with_settings(settings).resolve_settings().is_ok());
+        assert!(spanner_with_settings(settings).validate_settings().is_ok());
     }
 
     #[test]

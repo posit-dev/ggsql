@@ -21,8 +21,10 @@ copyFileSync(
   join(__dirname, "node_modules/vscode-oniguruma/release/onig.wasm"),
   join(distDir, "onig.wasm"),
 );
+// Vendored copy of the extension's grammar (posit-dev/ggsql-vscode,
+// syntaxes/ggsql.tmLanguage.json); refresh it when that file changes.
 copyFileSync(
-  join(__dirname, "../../ggsql-vscode/syntaxes/ggsql.tmLanguage.json"),
+  join(__dirname, "syntaxes/ggsql.tmLanguage.json"),
   join(distDir, "ggsql.tmLanguage.json"),
 );
 // A browser enumerates no fonts of its own, so the faces have to be served

@@ -79,6 +79,32 @@ fn register_builtin_datasets_duckdb(sql: &str, conn: &Connection) -> Result<()> 
 // working for existing callers.
 pub use super::dialects::DuckDbDialect;
 
+/// Build the DuckDB config for a connection URI's query string.
+///
+/// Each `key=value` pair is a DuckDB configuration option, set when the
+/// database is opened (`access_mode=read_only`, `threads=4`, ...). Some
+/// options, `access_mode` among them, cannot be changed once the database is
+/// running, so they have to come in through the URI. DuckDB rejects unknown
+/// keys and invalid values.
+fn duckdb_config(query: &str) -> Result<duckdb::Config> {
+    let mut config = duckdb::Config::default();
+    for segment in query.split('&').filter(|s| !s.is_empty()) {
+        let (key, value) = segment.split_once('=').ok_or_else(|| {
+            GgsqlError::ReaderError(format!(
+                "DuckDB option '{}' in connection URI needs a value (key=value)",
+                segment
+            ))
+        })?;
+        config = config.with(key, value).map_err(|e| {
+            GgsqlError::ReaderError(format!(
+                "Invalid DuckDB option '{}={}' in connection URI: {}",
+                key, value, e
+            ))
+        })?;
+    }
+    Ok(config)
+}
+
 /// DuckDB database reader
 ///
 /// Executes SQL queries against DuckDB databases (in-memory or file-based)
@@ -96,6 +122,9 @@ pub use super::dialects::DuckDbDialect;
 /// // File-based database
 /// let reader = DuckDBReader::from_connection_string("duckdb://data.db")?;
 /// let df = reader.execute_sql("SELECT * FROM sales")?;
+///
+/// // Read-only, so other read-only processes can open the file at the same time
+/// let reader = DuckDBReader::from_connection_string("duckdb://data.db?access_mode=read_only")?;
 /// ```
 pub struct DuckDBReader {
     conn: Connection,
@@ -107,7 +136,9 @@ impl DuckDBReader {
     ///
     /// # Arguments
     ///
-    /// * `uri` - Connection string (e.g., "duckdb://memory" or "duckdb://file.db")
+    /// * `uri` - Connection string (e.g., "duckdb://memory" or "duckdb://file.db"),
+    ///   optionally followed by DuckDB configuration options
+    ///   (e.g., "duckdb://file.db?access_mode=read_only")
     ///
     /// # Returns
     ///
@@ -117,18 +148,21 @@ impl DuckDBReader {
     ///
     /// Returns an error if:
     /// - The connection string format is invalid
+    /// - A configuration option is unknown or invalid
     /// - The database file cannot be opened
     /// - DuckDB initialization fails
     pub fn from_connection_string(uri: &str) -> Result<Self> {
-        let path = uri.strip_prefix("duckdb://").ok_or_else(|| {
+        let rest = uri.strip_prefix("duckdb://").ok_or_else(|| {
             GgsqlError::ReaderError(format!(
                 "DuckDB URI must start with duckdb://, got '{}'",
                 uri
             ))
         })?;
+        let (path, query) = rest.split_once('?').unwrap_or((rest, ""));
+        let config = duckdb_config(query)?;
 
         let conn = if path == "memory" {
-            Connection::open_in_memory().map_err(|e| {
+            Connection::open_in_memory_with_flags(config).map_err(|e| {
                 GgsqlError::ReaderError(format!("Failed to open in-memory DuckDB: {}", e))
             })?
         } else if path.is_empty() {
@@ -136,7 +170,7 @@ impl DuckDBReader {
                 "DuckDB file path cannot be empty".to_string(),
             ));
         } else {
-            Connection::open(path).map_err(|e| {
+            Connection::open_with_flags(path, config).map_err(|e| {
                 GgsqlError::ReaderError(format!("Failed to open DuckDB file '{}': {}", path, e))
             })?
         };
@@ -160,6 +194,24 @@ impl DuckDBReader {
             conn,
             registered_tables: crate::reader::RegisteredTables::new(),
         })
+    }
+
+    /// Append `df`'s rows to the temporary table `name` with DuckDB's Arrow
+    /// appender.
+    fn append_rows(&self, name: &str, df: &DataFrame) -> Result<()> {
+        let fail = |e: duckdb::Error| {
+            GgsqlError::ReaderError(format!("Failed to append to table '{}': {}", name, e))
+        };
+        // `register` creates temporary tables, which DuckDB keeps in its
+        // `temp` catalog.
+        let mut appender = self
+            .conn
+            .appender_to_catalog_and_db(name, "temp", "main")
+            .map_err(fail)?;
+        appender
+            .append_record_batch(df.inner().clone())
+            .map_err(fail)?;
+        appender.flush().map_err(fail)
     }
 
     /// Get a reference to the underlying DuckDB connection
@@ -249,9 +301,10 @@ impl Reader for DuckDBReader {
         // When a RecordBatch exceeds this, `FlatVector::copy` panics with
         // `assertion failed: data.len() <= self.capacity()`.
         //
-        // We chunk large DataFrames to stay within this limit. The first chunk
-        // creates the table (letting DuckDB infer the schema from Arrow), and
-        // subsequent chunks INSERT into it.
+        // So the first chunk of a large DataFrame creates the table (letting
+        // DuckDB infer the schema from Arrow), and the rest goes through
+        // DuckDB's Arrow appender, which is not subject to the limit. A frame
+        // the appender cannot take is inserted chunk by chunk instead.
         const MAX_ARROW_BATCH_ROWS: usize = 2048;
         let total_rows = df.height();
         let create_or_replace = if replace {
@@ -284,6 +337,34 @@ impl Reader for DuckDBReader {
                 GgsqlError::ReaderError(format!("Failed to register table '{}': {}", name, e))
             })?;
 
+            // The rest goes through DuckDB's Arrow appender, which is several
+            // times faster than one `INSERT` per chunk on large frames (it
+            // chunks to the vector size itself). A type the appender cannot
+            // convert falls back to the `INSERT` loop, starting over so a
+            // partial append never leaves a half-filled table.
+            let appended = self.append_rows(
+                name,
+                &df.slice(MAX_ARROW_BATCH_ROWS, total_rows - MAX_ARROW_BATCH_ROWS),
+            );
+            let Err(append_error) = appended else {
+                self.registered_tables.note_registered(name);
+                return Ok(());
+            };
+            // Should the fallback fail too, its error says why the appender
+            // was not used.
+            let fail = |e: duckdb::Error| {
+                GgsqlError::ReaderError(format!(
+                    "Failed to register table '{}': {} (after {})",
+                    name, e, append_error
+                ))
+            };
+            let params = dataframe_to_arrow_params(&first_chunk)?;
+            let recreate_sql = format!(
+                "CREATE OR REPLACE TEMP TABLE {} AS SELECT * FROM arrow(?, ?)",
+                naming::quote_ident(name)
+            );
+            self.conn.execute(&recreate_sql, params).map_err(fail)?;
+
             let mut offset = MAX_ARROW_BATCH_ROWS;
             while offset < total_rows {
                 let chunk_size = std::cmp::min(MAX_ARROW_BATCH_ROWS, total_rows - offset);
@@ -293,12 +374,7 @@ impl Reader for DuckDBReader {
                     "INSERT INTO {} SELECT * FROM arrow(?, ?)",
                     naming::quote_ident(name)
                 );
-                self.conn.execute(&insert_sql, params).map_err(|e| {
-                    GgsqlError::ReaderError(format!(
-                        "Failed to insert chunk into table '{}': {}",
-                        name, e
-                    ))
-                })?;
+                self.conn.execute(&insert_sql, params).map_err(fail)?;
                 offset += chunk_size;
             }
         }
@@ -348,6 +424,70 @@ mod tests {
     fn test_create_in_memory() {
         let reader = DuckDBReader::from_connection_string("duckdb://memory");
         assert!(reader.is_ok());
+    }
+
+    /// A DuckDB file holding one table, `t`, with one row.
+    fn create_test_db(dir: &std::path::Path) -> String {
+        let path = dir.join("test.duckdb").to_str().unwrap().to_string();
+        let conn = Connection::open(&path).unwrap();
+        conn.execute("CREATE TABLE t AS SELECT 42 AS x", params![])
+            .unwrap();
+        path
+    }
+
+    #[test]
+    fn test_access_mode_read_only_opens_file_read_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = create_test_db(dir.path());
+
+        let reader =
+            DuckDBReader::from_connection_string(&format!("duckdb://{path}?access_mode=read_only"))
+                .unwrap();
+
+        // Reads work, and the query string is not part of the file path.
+        let df = reader.execute_sql("SELECT x FROM t").unwrap();
+        assert_eq!(df.height(), 1);
+        assert!(!std::path::Path::new(&format!("{path}?access_mode=read_only")).exists());
+
+        // Writes are refused.
+        let err = reader
+            .connection()
+            .execute("CREATE TABLE u (y INTEGER)", params![])
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("read-only"), "got: {err}");
+    }
+
+    #[test]
+    fn test_read_only_readers_share_a_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = create_test_db(dir.path());
+        let uri = format!("duckdb://{path}?access_mode=read_only");
+
+        let first = DuckDBReader::from_connection_string(&uri).unwrap();
+        let second = DuckDBReader::from_connection_string(&uri).unwrap();
+
+        assert_eq!(first.execute_sql("SELECT x FROM t").unwrap().height(), 1);
+        assert_eq!(second.execute_sql("SELECT x FROM t").unwrap().height(), 1);
+    }
+
+    #[test]
+    fn test_unknown_duckdb_option_is_an_error() {
+        let err = DuckDBReader::from_connection_string("duckdb://memory?no_such_option=1")
+            .err()
+            .unwrap()
+            .to_string();
+        // DuckDB rejects unknown keys when the database opens.
+        assert!(err.contains("no_such_option"), "got: {err}");
+    }
+
+    #[test]
+    fn test_duckdb_option_without_value_is_an_error() {
+        let err = DuckDBReader::from_connection_string("duckdb://memory?access_mode")
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(err.contains("needs a value"), "got: {err}");
     }
 
     #[test]
@@ -450,6 +590,30 @@ mod tests {
             result.get_column_names(),
             vec!["x".to_string(), "y".to_string()]
         );
+    }
+
+    #[test]
+    fn test_register_large_frame_keeps_every_row_in_order() {
+        // Past one Arrow chunk, the rest goes through the appender.
+        let reader = DuckDBReader::from_connection_string("duckdb://memory").unwrap();
+        let n = 5000;
+        let df = df! {
+            "i" => (0..n as i64).collect::<Vec<_>>(),
+            "s" => (0..n).map(|i| format!("row {i}")).collect::<Vec<_>>(),
+            "f" => (0..n).map(|i| (i % 7 == 0).then_some(i as f64 / 2.0)).collect::<Vec<_>>(),
+        }
+        .unwrap();
+        reader.register("big", df, false).unwrap();
+
+        let out = reader
+            .execute_sql("SELECT i, s, f FROM big ORDER BY rowid")
+            .unwrap();
+        assert_eq!(out.height(), n);
+        let i = as_i64(out.column("i").unwrap()).unwrap();
+        let s = as_str(out.column("s").unwrap()).unwrap();
+        assert!((0..n).all(|r| i.value(r) == r as i64));
+        assert_eq!(s.value(4999), "row 4999");
+        assert_eq!(out.column("f").unwrap().null_count(), n - n.div_ceil(7));
     }
 
     #[test]

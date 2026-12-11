@@ -140,8 +140,17 @@ fn date_to_iso_string(days: i32) -> String {
 
 /// Convert microseconds-since-epoch to ISO datetime string
 fn datetime_to_iso_string(micros: i64) -> String {
+    const MICROS_PER_DAY: i64 = 86_400_000_000;
     DateTime::from_timestamp_micros(micros)
-        .map(|dt| dt.format("%Y-%m-%dT%H:%M:%S").to_string())
+        .map(|dt| {
+            // Exact midnights label as bare dates: a `T00:00:00` suffix
+            // carries no information and clutters date-flavoured axes.
+            if micros.rem_euclid(MICROS_PER_DAY) == 0 {
+                dt.format("%Y-%m-%d").to_string()
+            } else {
+                dt.format("%Y-%m-%dT%H:%M:%S").to_string()
+            }
+        })
         .unwrap_or_else(|| micros.to_string())
 }
 
@@ -152,6 +161,15 @@ fn time_to_iso_string(nanos: i64) -> String {
     NaiveTime::from_num_seconds_from_midnight_opt(secs, nano_part)
         .map(|t| t.format("%H:%M:%S").to_string())
         .unwrap_or_else(|| format!("{}ns", nanos))
+}
+
+/// Format number for display (remove trailing zeros for integers)
+pub fn format_number(n: f64) -> String {
+    if n.fract() == 0.0 {
+        format!("{:.0}", n)
+    } else {
+        n.to_string()
+    }
 }
 
 /// Get type name for error messages
@@ -290,7 +308,7 @@ impl ArrayElement {
             (Self::Number(n), ArrayElementType::Boolean) => Ok(Self::Boolean(*n != 0.0)),
 
             // Number → String
-            (Self::Number(n), ArrayElementType::String) => Ok(Self::String(n.to_string())),
+            (Self::Number(n), ArrayElementType::String) => Ok(Self::String(format_number(*n))),
 
             // Number → Date (days since epoch)
             (Self::Number(n), ArrayElementType::Date) => Ok(Self::Date(*n as i32)),
@@ -481,6 +499,7 @@ impl ArrayElement {
         for fmt in &[
             "%Y-%m-%dT%H:%M:%S%.f",
             "%Y-%m-%dT%H:%M:%S",
+            "%Y-%m-%d %H:%M:%S%.f", // MySQL/MariaDB DATETIME default format
             "%Y-%m-%d %H:%M:%S",
         ] {
             if let Ok(dt) = NaiveDateTime::parse_from_str(s, fmt) {
@@ -540,7 +559,7 @@ impl ArrayElement {
     pub fn to_key_string(&self) -> String {
         match self {
             Self::String(s) => s.clone(),
-            Self::Number(n) => n.to_string(),
+            Self::Number(n) => format_number(*n),
             Self::Boolean(b) => b.to_string(),
             Self::Null => "null".to_string(),
             Self::Date(d) => date_to_iso_string(*d),
@@ -1389,18 +1408,6 @@ impl ParamDefinition {
         }
     }
 
-    /// The effective value for this parameter: the user's value if present
-    /// (validated against the constraint), otherwise the default.
-    ///
-    /// Returns Ok(None) when the parameter is absent and the default is Null.
-    pub fn resolve(
-        &self,
-        value: Option<&ParameterValue>,
-    ) -> Result<Option<ParameterValue>, String> {
-        self.validate(value)?;
-        Ok(value.cloned().or_else(|| self.to_parameter_value()))
-    }
-
     /// Convert the default value to a ParameterValue, if not Null
     pub fn to_parameter_value(&self) -> Option<ParameterValue> {
         match &self.default {
@@ -1444,6 +1451,34 @@ pub fn reject_unknown_parameters(
     ))
 }
 
+/// Validate `properties` against `definitions`: no unknown keys, and every
+/// present value passes its definition's constraint. Absence is always
+/// valid — defaults are [`resolve_parameters`]' business.
+pub fn validate_parameters(
+    properties: &Parameters,
+    definitions: &[ParamDefinition],
+    context: &str,
+) -> Result<(), String> {
+    reject_unknown_parameters(properties, definitions, context)?;
+    for param in definitions {
+        param.validate(properties.get(param.name))?;
+    }
+    Ok(())
+}
+
+/// Each parameter's effective value: the user's value if present,
+/// otherwise the definition's default. Assumes `properties` passes
+/// [`validate_parameters`].
+pub fn with_defaults(properties: &Parameters, definitions: &[ParamDefinition]) -> Parameters {
+    let mut resolved = properties.clone();
+    for param in definitions {
+        if let Some(value) = param.to_parameter_value() {
+            resolved.entry(param.name.to_string()).or_insert(value);
+        }
+    }
+    resolved
+}
+
 /// Validate `properties` against `definitions` and resolve each parameter
 /// to its effective value: the user's value if present, otherwise the
 /// definition's default. Returns a new map with defaults filled.
@@ -1452,14 +1487,8 @@ pub fn resolve_parameters(
     definitions: &[ParamDefinition],
     context: &str,
 ) -> Result<Parameters, String> {
-    reject_unknown_parameters(properties, definitions, context)?;
-    let mut resolved = properties.clone();
-    for param in definitions {
-        if let Some(value) = param.resolve(properties.get(param.name))? {
-            resolved.entry(param.name.to_string()).or_insert(value);
-        }
-    }
-    Ok(resolved)
+    validate_parameters(properties, definitions, context)?;
+    Ok(with_defaults(properties, definitions))
 }
 
 #[cfg(test)]
@@ -1477,25 +1506,6 @@ mod tests {
             constraint: *constraint,
         }
         .validate(Some(value))
-    }
-
-    #[test]
-    fn param_definition_resolve_prefers_user_value_then_default() {
-        let def = ParamDefinition {
-            name: "bins",
-            default: DefaultParamValue::Number(30.0),
-            constraint: ParamConstraint::count(1.0),
-        };
-        let present = Some(10.0.into());
-        // User value wins over the default, absent falls back to the default,
-        // and a Null default means no value.
-        assert_eq!(def.resolve(present.as_ref()).unwrap(), Some(10.0.into()));
-        assert_eq!(def.resolve(None).unwrap(), Some(30.0.into()));
-        let no_default = ParamDefinition {
-            default: DefaultParamValue::Null,
-            ..def
-        };
-        assert_eq!(no_default.resolve(None).unwrap(), None);
     }
 
     #[test]

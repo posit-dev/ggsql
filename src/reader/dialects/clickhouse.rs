@@ -30,6 +30,21 @@ fn float_args(exprs: &[&str]) -> String {
 }
 
 impl SqlDialect for ClickHouseDialect {
+    // RE2, unanchored.
+    fn sql_regex_match(&self, expr: &str, pattern: &str, case_sensitive: bool) -> Option<String> {
+        let pattern = super::inline_regex_flag(self, pattern, case_sensitive);
+        Some(format!("match({expr}, {pattern})"))
+    }
+
+    fn sql_string_literal(&self, value: &str) -> String {
+        super::backslash_quote_literal(value)
+    }
+
+    // No `ESCAPE` clause; a backslash always escapes in `LIKE`.
+    fn sql_like(&self, expr: &str, pattern: &str, case_sensitive: bool) -> String {
+        super::like_without_escape_clause(self, expr, pattern, case_sensitive)
+    }
+
     fn type_names(&self) -> crate::reader::TypeNames {
         crate::reader::TypeNames {
             number: Some("Nullable(Float64)"),
@@ -103,6 +118,19 @@ impl SqlDialect for ClickHouseDialect {
             C::Date => format!("toInt32({expr})"),
             C::DateTime => format!("(toUnixTimestamp({expr}) * 1000000)"),
             _ => format!("toFloat64({expr})"),
+        }
+    }
+
+    fn sql_number_as_temporal(
+        &self,
+        expr: &str,
+        kind: crate::plot::types::CastTargetType,
+    ) -> String {
+        use crate::plot::types::CastTargetType as C;
+        match kind {
+            C::DateTime => format!("fromUnixTimestamp64Micro(CAST({expr} AS Int64))"),
+            C::Date => format!("toDate(CAST({expr} AS Int32))"),
+            _ => format!("toDateTime(CAST({expr} AS Int64))"),
         }
     }
 

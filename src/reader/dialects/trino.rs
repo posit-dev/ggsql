@@ -15,6 +15,12 @@ use crate::reader::SqlDialect;
 pub struct TrinoDialect;
 
 impl SqlDialect for TrinoDialect {
+    // Unanchored.
+    fn sql_regex_match(&self, expr: &str, pattern: &str, case_sensitive: bool) -> Option<String> {
+        let pattern = super::inline_regex_flag(self, pattern, case_sensitive);
+        Some(format!("regexp_like({expr}, {pattern})"))
+    }
+
     fn supports_spatial(&self) -> bool {
         true
     }
@@ -59,6 +65,25 @@ impl SqlDialect for TrinoDialect {
         // from_unixtime accepts fractional seconds.
         let secs = microseconds_since_epoch as f64 / 1_000_000.0;
         format!("FROM_UNIXTIME({secs})")
+    }
+
+    fn sql_number_as_temporal(
+        &self,
+        expr: &str,
+        kind: crate::plot::types::CastTargetType,
+    ) -> String {
+        use crate::plot::types::CastTargetType as C;
+        match kind {
+            // from_unixtime accepts fractional seconds.
+            C::DateTime => format!("FROM_UNIXTIME({expr} / 1000000.0)"),
+            C::Date => {
+                format!("DATE_ADD('day', CAST({expr} AS BIGINT), DATE '1970-01-01')")
+            }
+            _ => {
+                let ty = self.type_names().datetime.unwrap_or("TIMESTAMP");
+                self.sql_cast(expr, ty)
+            }
+        }
     }
 
     /// Most Trino connectors don't support `CREATE TEMP TABLE`; connections

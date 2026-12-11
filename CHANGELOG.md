@@ -1,7 +1,33 @@
-## [Unreleased]
+## Unreleased
+
+### Changed
+
+- The plot renderer dependency (the backend of the `png`, `jpeg`, `tiff`,
+  `webp`, `svg`, `pdf` and `hep` writers) has been updated to hephaestus
+  0.6.1. Rendered output is unchanged except that Cartesian axis titles now
+  stand ~2.75pt further off the axis chrome, an upstream fix.
+- `mariadb://` connection URIs now resolve to the dedicated MariaDB ADBC
+  driver (`dbc install mariadb`) instead of the MySQL driver. The Foundry
+  dropped MariaDB support from the MySQL driver in 0.9.0 (its server-side
+  query cancellation probes `@@server_uuid`, a MySQL-only variable), so
+  MariaDB connections through the MySQL driver now fail at connect time.
+- The VS Code / Positron extension has moved to its own repository,
+  [posit-dev/ggsql-vscode](https://github.com/posit-dev/ggsql-vscode), and now
+  releases on its own schedule. The kernel bundled into its VSIX builds comes
+  from the `ggsql-jupyter` PyPI release.
+
+## 0.6.0 - 2026-12-07
 
 ### Added
 
+- The smooth, density and violin layers now accept date, datetime and time
+  value axes (#250). The computation runs on epoch-microsecond numbers and
+  the result is converted back to timestamps, so a date axis stays a
+  temporal axis (rendered as datetimes, with labels falling back to plain
+  dates at midnight). Datetime labels at exact midnight now render as plain
+  dates everywhere.
+- Bar and histogram layers now support the `linewidth` and `linetype`
+  aesthetics.
 - New `TABULATE` clause renders a query result as a table instead of a
   plot. Tables are rendered via new `html` writer. `TABULATE` supports the
   following clauses:
@@ -10,6 +36,7 @@
   - `SPAN` groups columns under a shared header cell (spanner).
   - `FORMAT` configures how a column's cells are displayed.
   - `FACET` sets row groups.
+  - `SUMMARISE` computes aggregates over rows.
 - `Writer::write_table` renders a resolved table, taking the new public
   `TableLayout` — the table's cells bundled with their column and row
   metadata.
@@ -29,9 +56,47 @@ determines whether text boxes get drawn and additional settings `padding`,
   Data Explorer (#536).
 - The Positron extension now registers a bundled agent skill, so agents
   automatically discover how to write and run ggsql queries (#536).
+- In a Positron console, a query result can be opened in the Data Explorer
+  from an "Open in Data Explorer" link under its table, with sorting,
+  filtering, profiles, export and Convert to Code. The kernel serves this
+  through a frontend-neutral results API, reached with `call_method` on the
+  UI comm and turned on by the frontend (`--keep-results`), which keeps
+  results in an in-memory cache of its own within one byte budget
+  (`--results-max-bytes`, default 1 GB, or the `ggsql.resultsMemory`
+  setting) and never changes the session's reader or dialect (#595).
+- ODBC connections to Databricks now pick up Posit Workbench managed
+  credentials, as Snowflake ones already did: when a connection string names
+  the Workbench workspace in `Host=` and has no credentials of its own, the
+  Workbench OAuth token is added.
+  These tokens last about an hour; when a statement, a catalog lookup for the
+  Connections pane, or registering or unregistering a table fails because its
+  token has expired, ggsql reconnects with the current Workbench token and
+  tries once more. Tables registered before the reconnect are gone after it.
 
 ### Changed
 
+- Automatic break counts (`SCALE ... SETTING breaks => n`, and the default of
+  5) now name the desired number of *visible* ticks: the break algorithm's
+  grid brackets the data, and the terminal ticks that fall outside the domain
+  used to be dropped with no replacement — a continuous scale over
+  `[11000, 1.412e9]` kept only 2 of its 5 ticks. Resolution now re-asks with
+  a larger count until the clipped set reaches the target, so axes and
+  colorbars show the number of ticks asked for. Explicit break positions are
+  unaffected.
+- **Breaking**: The `SCALE ... RENAMING` sub clause is renamed to
+  `SCALE ... LABEL`.
+- **Breaking**: The `LABEL` clause is renamed to `TITLE`. The keyword `title`
+  is now `main` and the `subtitle` keyword is now `sub`.
+- On Posit Workbench, ODBC connections to Snowflake get the Workbench OAuth
+  token only when `Server=` names the Workbench account (its public or
+  PrivateLink hostname, or the host Workbench names) and the string sets no
+  `Token=`, `UID=` with `PWD=`, or `Authenticator=` other than `oauth`. A
+  string for another account no longer receives the token.
+- ODBC connection strings are read with braced values (`{...}`) kept whole
+  and keys matched exactly, so `ProxyUID=` is no longer read as `UID=`.
+- Registering a DataFrame of more than 2,048 rows with the DuckDB reader
+  appends it with DuckDB's Arrow appender rather than one `INSERT` per
+  2,048-row chunk, about twice as fast on large frames (#617).
 - **Breaking**: `TABULATE` is now a reserved word after `VISUALISE`/`TABULATE`,
   like `VISUALISE`. Reference a column named `tabulate` there quoted
   (`'tabulate'`); the SQL part of a query is unaffected.
@@ -114,10 +179,43 @@ determines whether text boxes get drawn and additional settings `padding`,
   variant is named `Srgb` rather than `LinearRgb`.
 - The CLI now always prints query warnings (e.g. extra `VISUALISE`/`TABULATE`
   statements being ignored) to stderr, not only with `-v`.
+- The Jupyter kernel's transport moved from the `zeromq` crate to `omq-tokio`
+  (#618). Replies to clients that disconnect while a request is in flight are
+  now discarded by the ROUTER sockets instead of erroring, and on shutdown the
+  control and IOPub sockets drain with a one-second linger so the shutdown
+  reply and the final idle status reach the client. The standalone kernel now
+  requires Rust 1.93; the library keeps its existing toolchain.
 - Replaced `CLAUDE.md` files with `AGENTS.md` files.
+- A Positron console now shows a long query result that can be opened in the
+  Data Explorer as its first 10 rows, followed by a count of the rest, rather
+  than up to 100; a result of up to 20 rows is still shown whole, and one that
+  could not be kept still shows up to 100. The number is set by the
+  `ggsql.consoleRows` setting (#595).
 
 ### Fixed
 
+- Map projections handle non-finite projected coordinates: positions behind
+  an orthographic horizon are culled rather than poisoning extents and break
+  generation, and a full-globe frame (e.g. `PROJECT TO robinson` over the
+  whole world) takes its graticule extent from the visible area rather than
+  the frame's inverse-projected corners.
+- A log scale whose domain spans less than a decade now gets tick marks and
+  labels again. The 1-2-5 break stops can all fall outside such a domain
+  (e.g. `Temp` in the airquality dataset spans 56–97, which holds none), which
+  previously left the axis bare; the breaks now fall back to the whole-number
+  multiples between powers (60, 70, 80, 90).
+- Density and violin layers now return their rows ordered along the value
+  axis. Grouped densities previously came back unordered, which renderers
+  that draw in row order turned into zigzagging fills.
+- A timestamp with a time zone is now written as a timestamp in UTC
+  (`2024-01-02T03:04:05Z`) wherever ggsql shows a value as text, rather than
+  as the name of its Arrow type (#595).
+- `duckdb://` URIs now apply their `key=value` query parameters as DuckDB
+  config options when opening the database, so
+  `duckdb://file.duckdb?access_mode=read_only` opens the file read-only and
+  can share it with other read-only processes. Previously the file always
+  opened read-write, and in 0.5.2 the query string became part of the file
+  path, creating an empty `file.duckdb?access_mode=read_only` database.
 - A scale whose transform has a restricted domain (e.g. `log`, `sqrt`) now
   infers its data range from in-domain values only, so non-positive data on a
   log scale no longer drags the lower limit to the transform's minimum bound

@@ -15,6 +15,11 @@ impl SqlDialect for PostgresDialect {
         true
     }
 
+    fn sql_regex_match(&self, expr: &str, pattern: &str, case_sensitive: bool) -> Option<String> {
+        let op = if case_sensitive { "~" } else { "~*" };
+        Some(format!("{expr} {op} {pattern}"))
+    }
+
     fn sql_generate_series(&self, n: usize) -> String {
         let __ggsql_seq__ = self.quote_ident("__ggsql_seq__");
         format!(
@@ -32,6 +37,23 @@ impl SqlDialect for PostgresDialect {
     ) -> String {
         // Postgres rejects temporal -> numeric casts.
         super::epoch_via_subtract_extract(self, expr, kind)
+    }
+
+    fn sql_number_as_temporal(
+        &self,
+        expr: &str,
+        kind: crate::plot::types::CastTargetType,
+    ) -> String {
+        use crate::plot::types::CastTargetType as C;
+        match kind {
+            // to_timestamp takes (fractional) seconds since epoch.
+            C::DateTime => format!("TO_TIMESTAMP({expr} / 1000000.0)"),
+            C::Date => format!("(DATE '1970-01-01' + CAST({expr} AS INTEGER))"),
+            _ => {
+                let ty = self.type_names().datetime.unwrap_or("TIMESTAMP");
+                self.sql_cast(expr, ty)
+            }
+        }
     }
 
     fn sql_quantile(

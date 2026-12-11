@@ -16,6 +16,21 @@ use crate::reader::SqlDialect;
 pub struct BigQueryDialect;
 
 impl SqlDialect for BigQueryDialect {
+    // RE2, unanchored.
+    fn sql_regex_match(&self, expr: &str, pattern: &str, case_sensitive: bool) -> Option<String> {
+        let pattern = super::inline_regex_flag(self, pattern, case_sensitive);
+        Some(format!("REGEXP_CONTAINS({expr}, {pattern})"))
+    }
+
+    fn sql_string_literal(&self, value: &str) -> String {
+        super::backslash_quote_literal(value)
+    }
+
+    // No `ESCAPE` clause; a backslash always escapes in `LIKE`.
+    fn sql_like(&self, expr: &str, pattern: &str, case_sensitive: bool) -> String {
+        super::like_without_escape_clause(self, expr, pattern, case_sensitive)
+    }
+
     fn type_names(&self) -> crate::reader::TypeNames {
         crate::reader::TypeNames {
             number: Some("FLOAT64"),
@@ -79,6 +94,24 @@ impl SqlDialect for BigQueryDialect {
         format!(
             "TIMESTAMP_ADD(TIMESTAMP '1970-01-01 00:00:00', INTERVAL {microseconds_since_epoch} MICROSECOND)"
         )
+    }
+
+    fn sql_number_as_temporal(
+        &self,
+        expr: &str,
+        kind: crate::plot::types::CastTargetType,
+    ) -> String {
+        use crate::plot::types::CastTargetType as C;
+        match kind {
+            C::DateTime => format!("TIMESTAMP_MICROS(CAST({expr} AS INT64))"),
+            C::Date => {
+                format!("DATE_ADD(DATE '1970-01-01', INTERVAL CAST({expr} AS INT64) DAY)")
+            }
+            _ => {
+                let ty = self.type_names().datetime.unwrap_or("TIMESTAMP");
+                self.sql_cast(expr, ty)
+            }
+        }
     }
 
     fn sql_time_literal(&self, nanoseconds_since_midnight: i64) -> String {
