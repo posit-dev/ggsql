@@ -50,12 +50,12 @@ impl SourceTree {
         // single_source_from is shared by visualise_statement and
         // tabulate_statement, so this covers both `FROM a VISUALISE FROM b`
         // and `FROM a TABULATE FROM b` in one check.
-        let has_stmt_from = self.find_node(&root, "(single_source_from) @t").is_some();
-        if has_sql_from && has_stmt_from {
-            return Err(GgsqlError::parse(
+        let stmt_from = self.find_node(&root, "(single_source_from) @t");
+        if let (true, Some(node)) = (has_sql_from, stmt_from) {
+            return Err(error_at(
                 "Query has two FROM clauses (one before VISUALISE/TABULATE and one after). \
-                 Use only one."
-                    .to_string(),
+                 Use only one.",
+                &node,
             ));
         }
         Ok(())
@@ -79,16 +79,16 @@ impl SourceTree {
     // real source lands in an error node.
     fn check_tabulate_from(&self) -> Result<()> {
         let root = self.root();
-        if self
+        if let Some(node) = self
             .find_node(
                 &root,
                 "(tabulate_statement (column_selection (mapping_list . (mapping_element (implicit_mapping (identifier (bare_identifier) @col))))))",
             )
-            .is_some_and(|n| self.get_text(&n).eq_ignore_ascii_case("from"))
+            .filter(|n| self.get_text(n).eq_ignore_ascii_case("from"))
         {
-            return Err(GgsqlError::parse(
-                "TABULATE needs a column selection before FROM — did you mean `TABULATE * FROM ...`?"
-                    .to_string(),
+            return Err(error_at(
+                "TABULATE needs a column selection before FROM — did you mean `TABULATE * FROM ...`?",
+                &node,
             ));
         }
         Ok(())
@@ -104,30 +104,31 @@ impl SourceTree {
         for node in self.find_nodes(&root, "(ERROR . (bare_identifier) @kw)") {
             let text = self.get_text(&node);
             if text.eq_ignore_ascii_case("label") {
-                return Err(GgsqlError::parse(
-                    "The LABEL clause is now TITLE — use `TITLE main => '...'`".to_string(),
+                return Err(error_at(
+                    "The LABEL clause is now TITLE — use `TITLE main => '...'`",
+                    &node,
                 ));
             }
             if text.eq_ignore_ascii_case("renaming") {
-                return Err(GgsqlError::parse(
-                    "The RENAMING subclause is now LABEL — use `LABEL 'value' => 'display'`"
-                        .to_string(),
+                return Err(error_at(
+                    "The RENAMING subclause is now LABEL — use `LABEL 'value' => 'display'`",
+                    &node,
                 ));
             }
         }
         // `TITLE title => ...`: `title` lexes as a second TITLE keyword, so
         // the assignment it heads has a missing name.
-        if self
+        if let Some(node) = self
             .find_nodes(
                 &root,
                 "(title_assignment name: (title_type (identifier (bare_identifier) @b)))",
             )
-            .iter()
-            .any(|n| n.is_missing())
+            .into_iter()
+            .find(|n| n.is_missing())
         {
-            return Err(GgsqlError::parse(
-                "TITLE assignment is missing a name — the old `title` key is now `main`"
-                    .to_string(),
+            return Err(error_at(
+                "TITLE assignment is missing a name — the old `title` key is now `main`",
+                &node,
             ));
         }
         Ok(())
@@ -353,6 +354,16 @@ impl SourceTree {
     }
 }
 
+// A parse error located at a node's span. A missing node has zero width, so
+// it produces a point location.
+fn error_at(message: impl Into<String>, node: &Node) -> GgsqlError {
+    GgsqlError::parse_location(
+        message,
+        node.start_position().row..node.end_position().row,
+        node.start_position().column..node.end_position().column,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -365,6 +376,23 @@ mod tests {
                 Err(GgsqlError::ParseError(msg, _)) => msg,
                 other => panic!("expected ParseError, got: {:?}", other.is_ok()),
             }
+        }
+
+        #[test]
+        fn test_errors_carry_node_locations() {
+            let query = "SELECT a FROM t VISUALISE a AS x DRAW point LABEL main => 'hi'";
+            let Err(GgsqlError::ParseError(_, ctx)) = SourceTree::new(query).unwrap().validate()
+            else {
+                panic!("expected ParseError");
+            };
+            let loc = ctx.location.expect("error should be located");
+            // The error spans the dead LABEL keyword.
+            assert_eq!(loc.line, 0..0);
+            assert_eq!(
+                loc.column.start,
+                query.find("LABEL").expect("LABEL in query")
+            );
+            assert_eq!(loc.column.end - loc.column.start, "LABEL".len());
         }
 
         #[test]
