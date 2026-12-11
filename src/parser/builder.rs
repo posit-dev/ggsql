@@ -1576,7 +1576,9 @@ mod tests {
     fn parse_test_query(query: &str) -> Result<Vec<Plot>> {
         // Create SourceTree which parses and validates in one step
         let source = SourceTree::new(query)?;
-        source.validate()?;
+        if let Some(e) = source.validate().into_iter().next() {
+            return Err(e);
+        }
 
         Ok(build_ast(&source)?
             .into_iter()
@@ -1588,7 +1590,9 @@ mod tests {
     /// them out — for tests that need to see the raw `Spec` variants.
     fn parse_test_specs(query: &str) -> Result<Vec<Spec>> {
         let source = SourceTree::new(query)?;
-        source.validate()?;
+        if let Some(e) = source.validate().into_iter().next() {
+            return Err(e);
+        }
         build_ast(&source)
     }
 

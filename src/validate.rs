@@ -130,7 +130,7 @@ pub fn resolve_query(query: &str) -> (Option<SourceTree>, Diagnostics) {
         }
     };
 
-    if let Err(e) = source_tree.validate() {
+    for e in source_tree.validate() {
         diagnostics.push_error(e);
     }
 
@@ -290,6 +290,30 @@ mod tests {
         assert!(validated.tree.as_ref().is_some_and(SourceTree::has_spec));
         assert!(validated.tree.is_some());
         assert!(validated.valid());
+    }
+
+    #[test]
+    fn test_validate_surfaces_independent_parse_errors() {
+        let validated = validate("SELECT a FROM t VISUALISE a + 1 AS x DRAW point SCALE");
+        assert_eq!(validated.errors().len(), 2, "got: {:?}", validated.errors());
+        assert!(validated.errors()[0]
+            .message()
+            .contains("VISUALISE mappings"));
+        assert!(validated.errors()[1]
+            .message()
+            .contains("an aesthetic name"));
+    }
+
+    #[test]
+    fn test_validate_caps_parse_errors_at_three() {
+        let validated = validate(
+            "SELECT a, b, c, d FROM t VISUALISE a AS x \
+             DRAW point MAPPING sum(a) AS y \
+             DRAW line MAPPING sum(b) AS y \
+             DRAW point MAPPING sum(c) AS y \
+             DRAW line MAPPING sum(d) AS y",
+        );
+        assert_eq!(validated.errors().len(), 3, "got: {:?}", validated.errors());
     }
 
     #[test]

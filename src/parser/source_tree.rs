@@ -61,26 +61,38 @@ impl SourceTree {
         Ok(())
     }
 
-    /// Validate that the parse tree has no errors
-    pub fn validate(&self) -> Result<()> {
-        self.check_no_double_from()?;
+    /// Validate the parse tree, returning its parse errors in source
+    /// order — empty when valid. Capped at three: enough to show
+    /// independent mistakes without recovery noise. The check_* special
+    /// cases short-circuit with their single error.
+    pub fn validate(&self) -> Vec<GgsqlError> {
+        if let Err(e) = self.check_no_double_from() {
+            return vec![e];
+        }
 
         let root = self.tree.root_node();
         if !root.has_error() {
-            return Ok(());
+            return Vec::new();
         }
-        self.check_tabulate_from()?;
-        self.check_dead_clauses()?;
+        if let Err(e) = self
+            .check_tabulate_from()
+            .and_then(|()| self.check_dead_clauses())
+        {
+            return vec![e];
+        }
         // SQL-side errors yield no diagnostics; the reader reports them at
         // execution.
-        let Some(diag) = crate::parser::diagnostics::collect(self).into_iter().next() else {
-            return Ok(());
-        };
-        Err(GgsqlError::parse_location(
-            diag.message,
-            diag.line..diag.line,
-            diag.column..diag.column,
-        ))
+        crate::parser::diagnostics::collect(self)
+            .into_iter()
+            .take(3)
+            .map(|diag| {
+                GgsqlError::parse_location(
+                    diag.message,
+                    diag.line..diag.line,
+                    diag.column..diag.column,
+                )
+            })
+            .collect()
     }
 
     // `TABULATE FROM t`: the grammar lexes FROM as a column name (the
@@ -381,16 +393,25 @@ mod tests {
         use super::*;
 
         fn validate_error(query: &str) -> String {
-            match SourceTree::new(query).unwrap().validate() {
-                Err(GgsqlError::ParseError(msg, _)) => msg,
-                other => panic!("expected ParseError, got: {:?}", other.is_ok()),
+            match SourceTree::new(query)
+                .unwrap()
+                .validate()
+                .into_iter()
+                .next()
+            {
+                Some(GgsqlError::ParseError(msg, _)) => msg,
+                other => panic!("expected ParseError, got: {:?}", other.is_none()),
             }
         }
 
         #[test]
         fn test_errors_carry_node_locations() {
             let query = "SELECT a FROM t VISUALISE a AS x DRAW point LABEL main => 'hi'";
-            let Err(GgsqlError::ParseError(_, ctx)) = SourceTree::new(query).unwrap().validate()
+            let Some(GgsqlError::ParseError(_, ctx)) = SourceTree::new(query)
+                .unwrap()
+                .validate()
+                .into_iter()
+                .next()
             else {
                 panic!("expected ParseError");
             };
@@ -452,9 +473,14 @@ mod tests {
     }
 
     fn validate_error_with_location(query: &str) -> (String, Option<crate::Location>) {
-        match SourceTree::new(query).unwrap().validate() {
-            Err(GgsqlError::ParseError(msg, ctx)) => (msg, ctx.location),
-            other => panic!("expected ParseError, got: {:?}", other.is_ok()),
+        match SourceTree::new(query)
+            .unwrap()
+            .validate()
+            .into_iter()
+            .next()
+        {
+            Some(GgsqlError::ParseError(msg, ctx)) => (msg, ctx.location),
+            other => panic!("expected ParseError, got: {:?}", other.is_none()),
         }
     }
 
@@ -483,6 +509,15 @@ mod tests {
     }
 
     #[test]
+    fn test_validate_reports_errors_in_source_order() {
+        let errors = SourceTree::new("SELECT a FROM t VISUALISE a + 1 AS x DRAW point SCALE")
+            .unwrap()
+            .validate();
+        assert_eq!(errors.len(), 2, "got: {errors:?}");
+        assert!(errors[0].message().contains("VISUALISE mappings"));
+    }
+
+    #[test]
     fn test_sql_side_error_passes_validation() {
         // Broken SQL with a recovered spec: the reader reports the error at
         // execution.
@@ -490,7 +525,7 @@ mod tests {
             SourceTree::new("SELECT @@@ FROM t VISUALISE a AS x, b AS y DRAW point")
                 .unwrap()
                 .validate()
-                .is_ok()
+                .is_empty()
         );
     }
 
@@ -755,7 +790,7 @@ mod tests {
         // validation (before any extract_sql call).
         let query = "FROM a VISUALISE FROM b DRAW point MAPPING x AS x, y AS y";
         let tree = SourceTree::new(query).unwrap();
-        let msg = format!("{}", tree.validate().unwrap_err());
+        let msg = format!("{}", tree.validate().into_iter().next().unwrap());
         assert!(
             msg.contains("two FROM clauses"),
             "expected double-FROM rejection, got: {}",
@@ -768,7 +803,7 @@ mod tests {
         // FROM is lexed as a column name, stranding the source in an error
         // node — validate() should point at the missing column selection.
         let tree = SourceTree::new("TABULATE FROM t").unwrap();
-        let msg = format!("{}", tree.validate().unwrap_err());
+        let msg = format!("{}", tree.validate().into_iter().next().unwrap());
         assert!(
             msg.contains("TABULATE * FROM"),
             "expected a TABULATE-specific hint, got: {msg}"
@@ -777,11 +812,11 @@ mod tests {
         // A bare column named `from` is unusual but parses without errors,
         // so it must not trip the hint.
         let tree = SourceTree::new("TABULATE from, x FROM t").unwrap();
-        assert!(tree.validate().is_ok());
+        assert!(tree.validate().is_empty());
 
         // Other malformed queries fall through to the parse diagnostics.
         let tree = SourceTree::new("TABULATE * DRAW").unwrap();
-        let msg = format!("{}", tree.validate().unwrap_err());
+        let msg = format!("{}", tree.validate().into_iter().next().unwrap());
         assert!(msg.contains("DRAW"), "got: {}", msg);
     }
 
@@ -797,11 +832,9 @@ mod tests {
             "VISUALISE FROM tbl t DRAW point",
         ] {
             let tree = SourceTree::new(query).expect("tree should build even when invalid");
-            let msg = format!(
-                "{}",
-                tree.validate()
-                    .expect_err(&format!("expected `{query}` to be rejected"))
-            );
+            let errors = tree.validate();
+            assert!(!errors.is_empty(), "expected `{query}` to be rejected");
+            let msg = format!("{}", errors[0]);
             assert!(
                 msg.contains("takes a single source name"),
                 "expected `{query}` to mention the single-source rule, got: {msg}"
@@ -816,7 +849,10 @@ mod tests {
             "VISUALISE FROM ggsql:penguins DRAW point",
         ] {
             let tree = SourceTree::new(query).expect("valid query should build a tree");
-            assert!(tree.validate().is_ok(), "expected `{query}` to be accepted");
+            assert!(
+                tree.validate().is_empty(),
+                "expected `{query}` to be accepted"
+            );
         }
     }
 

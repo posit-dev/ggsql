@@ -7,7 +7,8 @@ use tree_sitter::{Language, Node};
 
 /// A single parse diagnostic: a message, its 0-based position, and the
 /// offending source text (when the error spans actual text — a MISSING
-/// node has none).
+/// node has none). The position is where the parser detected the break,
+/// which for missing text is the gap's end, not necessarily the mistake.
 #[derive(Debug, Clone)]
 pub struct ParseDiagnostic {
     pub message: String,
@@ -831,7 +832,62 @@ mod tests {
         // the reader reports the SQL error at execution.
         let source = "SELECT @@@ FROM t VISUALISE a AS x, b AS y DRAW point";
         assert!(collect_diagnostics(source).is_empty());
-        assert!(SourceTree::new(source).unwrap().validate().is_ok());
+        assert!(SourceTree::new(source).unwrap().validate().is_empty());
+    }
+
+    #[test]
+    fn test_multiline_locations() {
+        // Positions are 0-based line/column of where the parse detected
+        // the break: the ERROR's start, or the end of the keyword a
+        // MISSING node follows.
+        let diags = collect_diagnostics(
+            "SELECT a FROM t\nVISUALISE a AS x\nDRAW point MAPPING b + 1 AS y\nSCALE",
+        );
+        assert_eq!(diags.len(), 2, "got: {diags:?}");
+        assert_eq!((diags[0].line, diags[0].column), (2, 19));
+        assert!(diags[0].message.contains("MAPPING entries"));
+        assert_eq!((diags[1].line, diags[1].column), (3, 5));
+        assert!(diags[1].message.contains("an aesthetic name"));
+
+        let diags = collect_diagnostics("SELECT a, b\nFROM t\nVISUALISE a AS x\nDRAW");
+        assert_eq!(diags.len(), 1, "got: {diags:?}");
+        assert_eq!((diags[0].line, diags[0].column), (3, 0));
+    }
+
+    #[test]
+    fn test_two_independent_mistakes_reported_in_source_order() {
+        // collect() surfaces every mistake; validate() reports the first,
+        // so fixing it reveals the next.
+        let diags = collect_diagnostics("SELECT a FROM t VISUALISE a + 1 AS x DRAW point SCALE");
+        assert_eq!(diags.len(), 2, "got: {diags:?}");
+        assert!(diags[0].message.contains("VISUALISE mappings"));
+        assert_eq!((diags[0].line, diags[0].column), (0, 26));
+        assert!(diags[1].message.contains("an aesthetic name"));
+        assert_eq!((diags[1].line, diags[1].column), (0, 53));
+    }
+
+    #[test]
+    fn test_independent_layer_errors_each_reported() {
+        let diags = collect_diagnostics(
+            "SELECT a, b FROM t VISUALISE a AS x DRAW point MAPPING sum(a) AS y DRAW line MAPPING sum(b) AS y",
+        );
+        assert_eq!(diags.len(), 2, "got: {diags:?}");
+        assert!(diags[0].message.contains("MAPPING entries"));
+        assert_eq!((diags[0].line, diags[0].column), (0, 58));
+        assert!(diags[1].message.contains("MAPPING entries"));
+        assert_eq!((diags[1].line, diags[1].column), (0, 88));
+    }
+
+    #[test]
+    fn test_single_mistake_does_not_cascade() {
+        // One mistake yields one diagnostic: recovery merges the
+        // downstream text into the same error rather than manufacturing
+        // further errors at it.
+        let diags = collect_diagnostics("SELECT a FROM t VISUALISE AS x DRAW point");
+        assert_eq!(diags.len(), 1, "got: {diags:?}");
+
+        let diags = collect_diagnostics("SELECT a FROM t VISUALISE AS x DRAW point SCALE");
+        assert_eq!(diags.len(), 1, "got: {diags:?}");
     }
 
     #[test]

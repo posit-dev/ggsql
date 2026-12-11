@@ -63,8 +63,10 @@ pub fn parse_query(query: &str) -> Result<Vec<Spec>> {
     // Parse the full query and create SourceTree
     let source_tree = SourceTree::new(query)?;
 
-    // Validate the parse tree has no errors
-    source_tree.validate()?;
+    // Validate the parse tree has no errors; report the first.
+    if let Some(e) = source_tree.validate().into_iter().next() {
+        return Err(e);
+    }
 
     // Build AST from the parse tree
     let specs = builder::build_ast(&source_tree)?;
