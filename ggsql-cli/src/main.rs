@@ -707,7 +707,7 @@ fn cmd_validate(query: String, _reader: Option<String>) {
     }
     println!("✗ Validation errors:");
     for err in resolved.errors() {
-        println!("  - {}", err.message);
+        println!("  - {}", err.message());
     }
     if !resolved.warnings().is_empty() {
         println!("\nWarnings:");

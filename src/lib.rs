@@ -116,6 +116,19 @@ pub enum GgsqlError {
     InternalError(String),
 }
 
+impl GgsqlError {
+    /// The error message, without the variant's display prefix.
+    pub fn message(&self) -> &str {
+        match self {
+            GgsqlError::ParseError(m)
+            | GgsqlError::ValidationError(m)
+            | GgsqlError::ReaderError(m)
+            | GgsqlError::WriterError(m)
+            | GgsqlError::InternalError(m) => m,
+        }
+    }
+}
+
 pub type Result<T> = std::result::Result<T, GgsqlError>;
 
 /// Version information
