@@ -71,7 +71,8 @@ let result = writer.render(&spec)?;
 
 **Error Conditions:**
 
-- Parse error in SQL or VISUALISE portion
+- Parse error in the VISUALISE/TABULATE portion (SQL syntax is the
+  reader's domain — a SQL error surfaces as a SQL execution failure)
 - SQL execution failure
 - Missing required aesthetics
 - Invalid geom type
@@ -89,7 +90,7 @@ Validate query syntax and semantics without executing SQL. Infallible: parse and
 
 **What is validated:**
 
-- Syntax (parsing)
+- Syntax of the VISUALISE/TABULATE portion (parsing)
 - Required aesthetics for each geom type
 - Valid scale types (linear, log10, date, etc.)
 - Valid project types and properties
@@ -115,7 +116,7 @@ let resolved = validate("SELECT x, y FROM data VISUALISE x, y DRAW point");
 // Check validity
 if !resolved.valid() {
     for error in resolved.errors() {
-        eprintln!("Error: {}", error.message);
+        eprintln!("Error: {}", error.message());
     }
 }
 
@@ -128,9 +129,11 @@ if let Some(specs) = &resolved.specs {
 **Notes:**
 
 - Does not execute SQL
+- Does not check SQL syntax — the grammar models only a subset of any
+  dialect, so SQL errors surface at execution, from the reader
 - Does not resolve wildcards or global mappings
 - Cannot validate column existence (requires data)
-- Returns all errors, not just the first one
+- Returns all errors, not just the first one (parse errors capped at three)
 
 **Composable steps:** `validate()` is the composition of four public steps, for callers that need only part of the pipeline:
 
@@ -164,7 +167,7 @@ pub struct ResolvedQuery {
 | Method     | Signature                                    | Description           |
 | ---------- | -------------------------------------------- | --------------------- |
 | `valid`    | `fn valid(&self) -> bool`                    | Whether query is valid (no errors) |
-| `errors`   | `fn errors(&self) -> &[ValidationError]`     | Validation errors     |
+| `errors`   | `fn errors(&self) -> &[GgsqlError]`          | Validation errors     |
 | `warnings` | `fn warnings(&self) -> &[ValidationWarning]` | Validation warnings   |
 
 **Example:**
@@ -195,7 +198,7 @@ pub struct Diagnostics {
 | ---------- | -------------------------------------------- | --------------------- |
 | `new`      | `fn new() -> Self`                           | Empty diagnostics     |
 | `valid`    | `fn valid(&self) -> bool`                    | Whether there are no errors |
-| `errors`   | `fn errors(&self) -> &[ValidationError]`     | Validation errors     |
+| `errors`   | `fn errors(&self) -> &[GgsqlError]`          | Validation errors     |
 | `warnings` | `fn warnings(&self) -> &[ValidationWarning]` | Validation warnings   |
 | `check`    | `fn check(&self) -> Result<(), GgsqlError>`  | `Err` with the joined messages when invalid |
 | `extend`   | `fn extend(&mut self, other: Diagnostics)`   | Merge another step's diagnostics into this one |
@@ -335,16 +338,29 @@ pub struct Metadata {
 
 ---
 
-### `ValidationError`
+### `GgsqlError`
 
-A validation error (fatal issue).
+The library's error type — the error in `Result<T>`, and the element type
+of `Diagnostics::errors()`.
 
 ```rust
-pub struct ValidationError {
-    pub message: String,
-    pub location: Option<Location>,
+pub enum GgsqlError {
+    ParseError(String, ErrorContext),
+    ValidationError(String),
+    ReaderError(String),
+    WriterError(String),
+    InternalError(String),
 }
 ```
+
+| Method | Signature | Description |
+| ------ | --------- | ----------- |
+| `message` | `fn message(&self) -> &str` | The message, without the variant's display prefix |
+
+`ErrorContext` is `#[non_exhaustive]` — growable without breaking changes
+— and carries one field: `location: Option<Location>`, where in the query
+string a parse error occurred, when known. `Display` renders the variant as
+a prefix plus the location 1-based: `Parse error: … (at line 2, column 5)`.
 
 ---
 
@@ -355,7 +371,6 @@ A validation warning (non-fatal issue).
 ```rust
 pub struct ValidationWarning {
     pub message: String,
-    pub location: Option<Location>,
 }
 ```
 
@@ -363,14 +378,19 @@ pub struct ValidationWarning {
 
 ### `Location`
 
-Location within a query string.
+A span within a query string (0-based, half-open ranges; a point location
+is a zero-width span).
 
 ```rust
 pub struct Location {
-    pub line: usize,    // 0-based line number
-    pub column: usize,  // 0-based column number
+    pub line: Range<usize>,
+    pub column: Range<usize>,
 }
 ```
+
+Constructed with `Location::point(line, column)` or
+`Location::span(lines, columns)`. `Display` renders 1-based
+(`line 2, column 5`; `lines 2-4`; `line 2, columns 5-9`).
 
 ---
 
