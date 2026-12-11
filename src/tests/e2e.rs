@@ -991,3 +991,26 @@ fn test_execute_without_a_spec_names_both_statement_kinds() {
         "unexpected error: {err}"
     );
 }
+
+#[test]
+fn test_facet_by_duckdb_time_column_renders() {
+    // This test verifies that DuckDB's Time64(Microsecond) is
+    // cast to the ggsql's Time64(Nanosecond) convention
+    // and rendered without error (#515).
+    use arrow::datatypes::{DataType, TimeUnit};
+
+    let reader = DuckDBReader::from_connection_string("duckdb://memory").unwrap();
+    let spec = reader
+        .execute(
+            "SELECT * FROM (VALUES (TIME '08:00:00', 1, 2), (TIME '12:30:00', 4, 3)) AS t(tm, v, w)
+             VISUALISE w AS x, v AS y DRAW point FACET tm",
+        )
+        .unwrap();
+
+    let layer = spec.as_plot().unwrap().layer_data(0).unwrap();
+    assert_eq!(
+        layer.column_dtype("__ggsql_aes_facet1__").unwrap(),
+        DataType::Time64(TimeUnit::Nanosecond)
+    );
+    VegaLiteWriter::new().render(&spec).unwrap();
+}
