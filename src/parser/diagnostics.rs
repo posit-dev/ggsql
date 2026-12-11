@@ -48,7 +48,7 @@ fn collect_recursive(
             return;
         }
         // diagnose_error produced nothing — recurse to find nested MISSING
-        // nodes (e.g. `TITLE main =>` has a MISSING string child).
+        // nodes if diagnose_error produced nothing.
     }
 
     if node.has_error() && cursor.goto_first_child() {
@@ -416,7 +416,7 @@ fn expression_as_column_message(subject: &str, found: &str) -> String {
 
 fn diagnose_missing(node: Node, language: &Language) -> Option<ParseDiagnostic> {
     let pos = node.start_position();
-    let kind_display = friendly_kind(node.kind());
+    let kind_display = friendly_kind(node);
 
     // On tree-sitter 0.26 a MISSING node's own parse_state() is 0 (the
     // initial state), so recover the state from its siblings instead; when
@@ -516,7 +516,7 @@ fn collect_expected_symbols(language: &Language, state: u16) -> Vec<String> {
     let mut seen = std::collections::HashSet::new();
 
     while lookahead.next().is_some() {
-        if let Some(friendly) = friendly_name(lookahead.current_symbol_name()) {
+        if let Some(friendly) = symbol_display(lookahead.current_symbol_name()) {
             if seen.insert(friendly.to_string()) {
                 names.push(friendly.to_string());
             }
@@ -542,54 +542,60 @@ fn symbol_rank(name: &str) -> u8 {
     }
 }
 
-/// Map a grammar symbol to user-facing vocabulary. `None` suppresses the
-/// symbol from expected lists.
-fn friendly_name(symbol_name: &str) -> Option<&'static str> {
-    match symbol_name {
-        "draw_clause" | "draw_clause_token1" => Some("DRAW"),
-        "place_clause" | "place_clause_token1" => Some("PLACE"),
-        "scale_clause" | "scale_clause_token1" => Some("SCALE"),
-        "facet_clause" | "facet_clause_token1" => Some("FACET"),
-        "project_clause" | "project_clause_token1" => Some("PROJECT"),
-        "title_clause" | "title_clause_token1" => Some("TITLE"),
-        "format_clause" | "format_clause_token1" => Some("FORMAT"),
-        "summarise_clause" | "summarise_clause_token1" => Some("SUMMARISE"),
-        "span_clause" | "span_clause_token1" => Some("SPAN"),
+/// The user-facing name of every grammar symbol the diagnostics mention,
+/// with article where the name is a noun phrase. All translators read this
+/// table; symbols absent from it are suppressed from expected lists.
+const SYMBOL_NAMES: [(&str, &str); 39] = [
+    ("draw_clause", "DRAW"),
+    ("place_clause", "PLACE"),
+    ("scale_clause", "SCALE"),
+    ("facet_clause", "FACET"),
+    ("project_clause", "PROJECT"),
+    ("title_clause", "TITLE"),
+    ("format_clause", "FORMAT"),
+    ("summarise_clause", "SUMMARISE"),
+    ("span_clause", "SPAN"),
+    ("mapping_clause", "MAPPING"),
+    ("remapping_clause", "REMAPPING"),
+    ("setting_clause", "SETTING"),
+    ("filter_clause", "FILTER"),
+    ("partition_clause", "PARTITION BY"),
+    ("order_clause", "ORDER BY"),
+    ("label_clause", "LABEL"),
+    ("scale_from_clause", "FROM"),
+    ("scale_to_clause", "TO"),
+    ("scale_via_clause", "VIA"),
+    ("geom_type", "a geom type (point, line, bar, ...)"),
+    ("mapping_element", "a column mapping"),
+    ("mapping_list", "a column mapping"),
+    ("global_mapping", "a column mapping"),
+    ("column_selection", "a column mapping"),
+    ("aesthetic_name", "an aesthetic name (x, y, color, ...)"),
+    ("identifier", "an identifier"),
+    ("bare_identifier", "an identifier"),
+    ("quoted_identifier", "an identifier"),
+    ("string", "a string"),
+    ("number", "a number"),
+    ("select_statement", "SELECT"),
+    ("from_clause", "FROM"),
+    ("from_statement", "FROM"),
+    ("facet_vars", "facet variables"),
+    ("facet_by", "BY"),
+    ("project_type", "a coordinate type (cartesian, polar, ...)"),
+    ("project_aesthetics", "aesthetic names"),
+    ("column_list", "a column name"),
+    ("scale_type_identifier", "a scale type"),
+];
 
-        "mapping_clause" | "mapping_clause_token1" => Some("MAPPING"),
-        "remapping_clause" | "remapping_clause_token1" => Some("REMAPPING"),
-        "setting_clause" | "setting_clause_token1" => Some("SETTING"),
-        "filter_clause" | "filter_clause_token1" => Some("FILTER"),
-        "partition_clause" | "partition_clause_token1" => Some("PARTITION BY"),
-        "order_clause" | "order_clause_token1" => Some("ORDER BY"),
-
-        "label_clause" | "label_clause_token1" => Some("LABEL"),
-        "scale_from_clause" | "scale_from_clause_token1" => Some("FROM"),
-        "scale_to_clause" | "scale_to_clause_token1" => Some("TO"),
-        "scale_via_clause" | "scale_via_clause_token1" => Some("VIA"),
-
-        "geom_type" => Some("a geom type (point, line, bar, ...)"),
-
-        "mapping_element" | "mapping_list" | "global_mapping" | "column_selection" => {
-            Some("a column mapping")
-        }
-        "aesthetic_name" => Some("an aesthetic name (x, y, color, ...)"),
-
-        "identifier" | "bare_identifier" | "quoted_identifier" => Some("an identifier"),
-        "string" => Some("a string"),
-        "number" => Some("a number"),
-
-        "select_statement" => Some("SELECT"),
-        "from_clause" | "from_clause_token1" | "from_statement" => Some("FROM"),
-
-        "facet_vars" => Some("facet variables"),
-        "facet_by" => Some("BY"),
-
-        "project_type" => Some("a coordinate type (cartesian, polar, ...)"),
-        "project_aesthetics" => Some("aesthetic names"),
-
-        _ => None,
-    }
+/// Map a grammar symbol to user-facing vocabulary, reading SYMBOL_NAMES.
+/// Anonymous token duplicates (`draw_clause_token1`, ...) share their
+/// named rule's entry.
+fn symbol_display(symbol_name: &str) -> Option<&'static str> {
+    let kind = symbol_name.strip_suffix("_token1").unwrap_or(symbol_name);
+    SYMBOL_NAMES
+        .iter()
+        .find(|(k, _)| *k == kind)
+        .map(|(_, name)| *name)
 }
 
 /// Special-case messages for a bare clause keyword at end of input, where
@@ -628,19 +634,27 @@ fn incomplete_clause_message(error_text: &str, node: Node, source: &str) -> Opti
     }
 }
 
-fn friendly_kind(kind: &str) -> String {
-    match kind {
-        "geom_type" => "geom type after DRAW (expected point, line, bar, ...)".into(),
-        "draw_clause" => "DRAW clause".into(),
-        "visualise_statement" => "VISUALISE clause".into(),
-        "visualise_keyword" => "VISUALISE keyword".into(),
-        "aesthetic_name" => "aesthetic name (x, y, color, ...)".into(),
-        "identifier" | "bare_identifier" | "quoted_identifier" => "identifier".into(),
-        "mapping_element" => "column mapping".into(),
-        "scale_type_identifier" => "scale type".into(),
-        "project_type" => "coordinate type".into(),
-        _ => kind.replace('_', " "),
+// User-facing wording for a MISSING node. Where the grandparent names the
+// site, use it — every spec-side MISSING identifier is a bare_identifier
+// under an identifier whose own parent gives the role (`SPAN G OVER` →
+// column_list, `SCALE` → aesthetic_name, `PROJECT TO` → project_type,
+// `SPAN a, b UNDER` → span_clause's id). Otherwise fall back to the node
+// kind.
+fn friendly_kind(node: Node) -> String {
+    if let Some(grandparent) = node.parent().and_then(|p| p.parent()) {
+        match grandparent.kind() {
+            "column_list" | "aesthetic_name" | "project_type" => {
+                if let Some(name) = symbol_display(grandparent.kind()) {
+                    return name.into();
+                }
+            }
+            "span_clause" => return "a spanner id".into(),
+            _ => {}
+        }
     }
+    symbol_display(node.kind())
+        .map(Into::into)
+        .unwrap_or_else(|| node.kind().replace('_', " "))
 }
 
 fn truncate_text(text: &str) -> String {
@@ -721,7 +735,51 @@ mod tests {
         assert!(!diags.is_empty());
         // SCALE without an aesthetic name produces a MISSING identifier node
         assert!(
-            diags[0].message.contains("Missing identifier"),
+            diags[0].message.contains("an aesthetic name"),
+            "got: {}",
+            diags[0].message
+        );
+    }
+
+    #[test]
+    fn test_missing_span_over_column() {
+        let diags = collect_diagnostics("TABULATE * FROM t SPAN G OVER");
+        assert!(!diags.is_empty());
+        assert!(
+            diags[0].message.contains("a column name"),
+            "got: {}",
+            diags[0].message
+        );
+    }
+
+    #[test]
+    fn test_missing_summarise_columns() {
+        let diags = collect_diagnostics("TABULATE * FROM t SUMMARISE mean OF");
+        assert!(!diags.is_empty());
+        assert!(
+            diags[0].message.contains("a column name"),
+            "got: {}",
+            diags[0].message
+        );
+    }
+
+    #[test]
+    fn test_missing_spanner_id() {
+        let diags = collect_diagnostics("TABULATE * FROM t SPAN a, b UNDER");
+        assert!(!diags.is_empty());
+        assert!(
+            diags[0].message.contains("a spanner id"),
+            "got: {}",
+            diags[0].message
+        );
+    }
+
+    #[test]
+    fn test_missing_project_type() {
+        let diags = collect_diagnostics("SELECT * FROM t VISUALISE a AS x DRAW point PROJECT TO");
+        assert!(!diags.is_empty());
+        assert!(
+            diags[0].message.contains("a coordinate type"),
             "got: {}",
             diags[0].message
         );
