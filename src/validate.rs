@@ -94,10 +94,7 @@ impl Diagnostics {
     }
 
     pub(crate) fn push_warning(&mut self, message: String) {
-        self.warnings.push(ValidationWarning {
-            message,
-            location: None,
-        });
+        self.warnings.push(ValidationWarning { message });
     }
 }
 
@@ -111,14 +108,6 @@ impl Default for Diagnostics {
 #[derive(Debug, Clone)]
 pub struct ValidationWarning {
     pub message: String,
-    pub location: Option<Location>,
-}
-
-/// Location within a query string (0-based).
-#[derive(Debug, Clone)]
-pub struct Location {
-    pub line: usize,
-    pub column: usize,
 }
 
 // ============================================================================
@@ -175,9 +164,9 @@ pub fn resolve_query(query: &str) -> (Option<SourceTree>, Diagnostics) {
         // A specific message from SourceTree::validate() (anything but the
         // generic fallback) is more useful than the VISUALISE-side guess.
         let visualise_side_failed = visualise_side_failed
-            && matches!(&e, GgsqlError::ParseError(m) if m == "Parse tree contains errors");
+            && matches!(&e, GgsqlError::ParseError(m, _) if m == "Parse tree contains errors");
         let error = if visualise_side_failed {
-            GgsqlError::ParseError(
+            GgsqlError::parse(
                 "VISUALISE clause was not recognized. Mappings accept column \
                  names only, and FROM accepts a single bare source — not SQL \
                  expressions. Move data transformations to the SELECT clause and \
@@ -671,7 +660,7 @@ mod tests {
         assert!(!validated.valid());
         let err = &validated.errors()[0];
         assert!(
-            matches!(err, GgsqlError::ParseError(_)),
+            matches!(err, GgsqlError::ParseError(..)),
             "viz-side parse error should be a ParseError, got: {err:?}"
         );
     }
@@ -681,7 +670,7 @@ mod tests {
         let validated = validate("SELECT @@@ FROM t VISUALISE a AS x, b AS y DRAW point");
         assert!(!validated.valid());
         assert!(
-            matches!(validated.errors()[0], GgsqlError::ParseError(_)),
+            matches!(validated.errors()[0], GgsqlError::ParseError(..)),
             "SQL-side parse error should be a ParseError, got: {:?}",
             validated.errors()[0]
         );

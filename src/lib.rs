@@ -66,7 +66,7 @@ pub mod writer;
 pub mod execute;
 
 mod error;
-pub use error::{GgsqlError, Result};
+pub use error::{ErrorContext, GgsqlError, Location, Result};
 
 pub mod validate;
 

@@ -28,7 +28,7 @@ impl SourceTree {
 
         let tree = parser
             .parse(&source, None)
-            .ok_or_else(|| GgsqlError::ParseError("Failed to parse query".to_string()))?;
+            .ok_or_else(|| GgsqlError::parse("Failed to parse query".to_string()))?;
 
         Ok(Self {
             tree,
@@ -52,7 +52,7 @@ impl SourceTree {
         // and `FROM a TABULATE FROM b` in one check.
         let has_stmt_from = self.find_node(&root, "(single_source_from) @t").is_some();
         if has_sql_from && has_stmt_from {
-            return Err(GgsqlError::ParseError(
+            return Err(GgsqlError::parse(
                 "Query has two FROM clauses (one before VISUALISE/TABULATE and one after). \
                  Use only one."
                     .to_string(),
@@ -71,9 +71,7 @@ impl SourceTree {
         }
         self.check_tabulate_from()?;
         self.check_dead_clauses()?;
-        Err(GgsqlError::ParseError(
-            "Parse tree contains errors".to_string(),
-        ))
+        Err(GgsqlError::parse("Parse tree contains errors".to_string()))
     }
 
     // `TABULATE FROM t`: the grammar lexes FROM as a column name (the
@@ -88,7 +86,7 @@ impl SourceTree {
             )
             .is_some_and(|n| self.get_text(&n).eq_ignore_ascii_case("from"))
         {
-            return Err(GgsqlError::ParseError(
+            return Err(GgsqlError::parse(
                 "TABULATE needs a column selection before FROM — did you mean `TABULATE * FROM ...`?"
                     .to_string(),
             ));
@@ -106,12 +104,12 @@ impl SourceTree {
         for node in self.find_nodes(&root, "(ERROR . (bare_identifier) @kw)") {
             let text = self.get_text(&node);
             if text.eq_ignore_ascii_case("label") {
-                return Err(GgsqlError::ParseError(
+                return Err(GgsqlError::parse(
                     "The LABEL clause is now TITLE — use `TITLE main => '...'`".to_string(),
                 ));
             }
             if text.eq_ignore_ascii_case("renaming") {
-                return Err(GgsqlError::ParseError(
+                return Err(GgsqlError::parse(
                     "The RENAMING subclause is now LABEL — use `LABEL 'value' => 'display'`"
                         .to_string(),
                 ));
@@ -127,7 +125,7 @@ impl SourceTree {
             .iter()
             .any(|n| n.is_missing())
         {
-            return Err(GgsqlError::ParseError(
+            return Err(GgsqlError::parse(
                 "TITLE assignment is missing a name — the old `title` key is now `main`"
                     .to_string(),
             ));
@@ -364,7 +362,7 @@ mod tests {
 
         fn validate_error(query: &str) -> String {
             match SourceTree::new(query).unwrap().validate() {
-                Err(GgsqlError::ParseError(msg)) => msg,
+                Err(GgsqlError::ParseError(msg, _)) => msg,
                 other => panic!("expected ParseError, got: {:?}", other.is_ok()),
             }
         }
