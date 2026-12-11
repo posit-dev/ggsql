@@ -67,6 +67,10 @@ fn diagnose_error(node: Node, source_tree: &SourceTree) -> Option<ParseDiagnosti
     let language = &source_tree.language;
     let error_text = truncate_text(&source_tree.get_text(&node));
 
+    if let Some(diag) = diagnose_expression_as_column_name(node, source_tree) {
+        return Some(diag);
+    }
+
     if let Some(msg) = incomplete_clause_message(&error_text, node, &source_tree.source) {
         return Some(ParseDiagnostic {
             message: msg,
@@ -92,6 +96,189 @@ fn diagnose_error(node: Node, source_tree: &SourceTree) -> Option<ParseDiagnosti
         column: pos.column,
         text: Some(error_text),
     })
+}
+
+// SQL expressions where the grammar expects a column name — in a mapping
+// list (VISUALISE, TABULATE's column selection, a layer's MAPPING or
+// REMAPPING) or a column list (FORMAT, SPAN, SUMMARISE, FACET,
+// PARTITION BY). The parse breaks in one of several shapes, described at
+// each block below; anything else falls through to the generic message.
+fn diagnose_expression_as_column_name(
+    node: Node,
+    source_tree: &SourceTree,
+) -> Option<ParseDiagnostic> {
+    const SPEC_STATEMENTS: [(&str, &str, &str); 2] = [
+        (
+            "visualise_statement",
+            "visualise_keyword",
+            "VISUALISE mappings",
+        ),
+        (
+            "tabulate_statement",
+            "tabulate_keyword",
+            "TABULATE column selections",
+        ),
+    ];
+
+    let error_text = truncate_text(&source_tree.get_text(&node));
+
+    // Postfix shape (`f(...)`, `t.x`): the parser consumes the leading
+    // identifier as the list item, chokes on what follows, and wraps
+    // everything up to that point — SQL side, keyword, partial lists — in
+    // one top-level ERROR. The rest reparses as bogus SQL.
+    for (stmt_kind, kw_kind, fallback_subject) in SPEC_STATEMENTS {
+        let mut cursor = node.walk();
+        let rolled_back = node
+            .named_children(&mut cursor)
+            .any(|c| c.kind() == stmt_kind || c.kind() == kw_kind);
+        if !rolled_back {
+            continue;
+        }
+        let anchor = last_list_name(node)?;
+        // Anchor at the list name that headed the expression: the parser
+        // choked right after consuming it, so the ERROR ends at it. A later
+        // end means the break happened elsewhere.
+        if anchor.end_byte() != node.end_byte() {
+            return None;
+        }
+        let subject = enclosing_subject(anchor, &LIST_SUBJECTS).unwrap_or(fallback_subject);
+        let pos = anchor.start_position();
+        let text = truncate_text(&source_tree.get_text(&anchor));
+        return Some(ParseDiagnostic {
+            message: expression_as_column_message(subject, &text),
+            line: pos.row,
+            column: pos.column,
+            text: Some(text),
+        });
+    }
+
+    let parent = node.parent()?;
+    let prev = node.prev_named_sibling();
+
+    // Inside a surviving statement the ERROR stays small and its own text
+    // holds the expression's symbols: infix tails (`FORMAT a + 1`,
+    // `VISUALISE a + 1`), postfix arguments in a layer MAPPING
+    // (`MAPPING sum(b) AS color`, where the DRAW clause anchors recovery),
+    // head infixes there (`MAPPING a + 1 AS color`, where `1 AS color`
+    // reparses as a literal mapping). The enclosing list supplies the
+    // subject.
+    if parent.kind() != "query" && looks_like_expression(&error_text) {
+        if let Some(subject) = enclosing_subject(node, &LIST_SUBJECTS) {
+            let pos = node.start_position();
+            return Some(ParseDiagnostic {
+                message: expression_as_column_message(subject, &error_text),
+                line: pos.row,
+                column: pos.column,
+                text: Some(error_text),
+            });
+        }
+    }
+
+    // Trailing shape (`SUMMARISE mean OF a + 1`): when nothing later in the
+    // clause keeps the parser inside it, the statement survives intact and
+    // the operator tail sits in a top-level ERROR right after it. Anchored
+    // in a column list only, so operator-led junk after a mapping-only
+    // statement (`DRAW point + 1`) keeps the generic message.
+    if parent.kind() == "query"
+        && matches!(
+            prev.map(|p| p.kind()),
+            Some("visualise_statement") | Some("tabulate_statement")
+        )
+        && looks_like_expression(&error_text)
+    {
+        let anchor = last_list_name(prev?)?;
+        let subject = enclosing_subject(anchor, &COLUMN_LIST_CLAUSES)?;
+        let pos = node.start_position();
+        return Some(ParseDiagnostic {
+            message: expression_as_column_message(subject, &error_text),
+            line: pos.row,
+            column: pos.column,
+            text: Some(error_text),
+        });
+    }
+
+    None
+}
+
+// The column_list clauses, with the subject phrase for each. The trailing
+// block uses this stricter set: only a column_list can dangle an operator
+// tail past an intact statement.
+const COLUMN_LIST_CLAUSES: [(&str, &str); 5] = [
+    ("format_clause", "FORMAT columns"),
+    ("span_clause", "SPAN columns"),
+    ("summarise_clause", "SUMMARISE columns"),
+    ("facet_clause", "FACET columns"),
+    ("partition_clause", "PARTITION BY columns"),
+];
+
+// The column-list clauses plus the mapping lists: the subjects for an ERROR
+// sitting inside a list.
+const LIST_SUBJECTS: [(&str, &str); 9] = [
+    ("mapping_clause", "MAPPING entries"),
+    ("remapping_clause", "REMAPPING entries"),
+    ("visualise_statement", "VISUALISE mappings"),
+    ("tabulate_statement", "TABULATE column selections"),
+    ("format_clause", "FORMAT columns"),
+    ("span_clause", "SPAN columns"),
+    ("summarise_clause", "SUMMARISE columns"),
+    ("facet_clause", "FACET columns"),
+    ("partition_clause", "PARTITION BY columns"),
+];
+
+// The subject phrase of the nearest enclosing list, walking up from a node.
+// Source references bound the walk: SQL junk after FROM sits inside the
+// statement but is no list's business.
+fn enclosing_subject(node: Node, lists: &[(&'static str, &'static str)]) -> Option<&'static str> {
+    let mut current = node.parent();
+    while let Some(p) = current {
+        if matches!(p.kind(), "single_source_from" | "source_ref") {
+            return None;
+        }
+        if let Some((_, subject)) = lists.iter().find(|(kind, _)| *kind == p.kind()) {
+            return Some(subject);
+        }
+        current = p.parent();
+    }
+    None
+}
+
+// The last column-name position in source order within a subtree: a mapping
+// element or a column_list's identifier. In a rolled-back spec side, the one
+// whose identifier headed the expression. Wildcards are complete mappings,
+// never expression heads.
+fn last_list_name(node: Node) -> Option<Node> {
+    let mut found = None;
+    let mut cursor = node.walk();
+    for child in node.named_children(&mut cursor) {
+        let is_name = match child.kind() {
+            "mapping_element" => child
+                .named_child(0)
+                .is_some_and(|c| c.kind() != "wildcard_mapping"),
+            "identifier" => node.kind() == "column_list",
+            _ => false,
+        };
+        if is_name {
+            found = Some(child);
+        }
+        if let Some(deeper) = last_list_name(child) {
+            found = Some(deeper);
+        }
+    }
+    found
+}
+
+// True when the error text holds more than names — the operators, parens or
+// quotes of an expression rather than stray words.
+fn looks_like_expression(text: &str) -> bool {
+    text.chars()
+        .any(|c| !(c.is_alphanumeric() || c == '_' || c == '.' || c.is_whitespace()))
+}
+
+fn expression_as_column_message(subject: &str, found: &str) -> String {
+    format!(
+        "{subject} must be column names, not SQL expressions (found `{found}`). \
+         Move the expression to the SELECT clause and reference the resulting column by name."
+    )
 }
 
 fn diagnose_missing(node: Node, language: &Language) -> Option<ParseDiagnostic> {
@@ -447,6 +634,237 @@ mod tests {
         assert!(
             diags[0].line == 0,
             "error should be on line 0 for single-line query"
+        );
+    }
+
+    #[test]
+    fn test_expression_heading_mapping_list() {
+        let diags = collect_diagnostics(
+            "SELECT t, v FROM data VISUALISE date_trunc('day', t) AS x, v AS y DRAW line",
+        );
+        assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
+        let d = &diags[0];
+        assert!(
+            d.message
+                .contains("VISUALISE mappings must be column names"),
+            "got: {}",
+            d.message
+        );
+        // Points at the identifier that headed the expression.
+        assert_eq!(d.text.as_deref(), Some("date_trunc"));
+    }
+
+    #[test]
+    fn test_expression_after_valid_mappings() {
+        let diags = collect_diagnostics(
+            "SELECT a, n FROM t VISUALISE a AS x, CAST(n AS VARCHAR) AS fill DRAW bar",
+        );
+        assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
+        let d = &diags[0];
+        assert!(
+            d.message
+                .contains("VISUALISE mappings must be column names"),
+            "got: {}",
+            d.message
+        );
+        assert_eq!(d.text.as_deref(), Some("CAST"));
+    }
+
+    #[test]
+    fn test_infix_expression_in_column_selection() {
+        let diags = collect_diagnostics("SELECT a, b FROM t TABULATE a + b");
+        assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
+        let d = &diags[0];
+        assert!(
+            d.message
+                .contains("TABULATE column selections must be column names"),
+            "got: {}",
+            d.message
+        );
+    }
+
+    #[test]
+    fn test_expression_in_format_columns() {
+        let diags = collect_diagnostics(
+            "SELECT * FROM s\nTABULATE * FROM t\nFORMAT date_trunc('day', t) SETTING digits => 2",
+        );
+        assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
+        let d = &diags[0];
+        assert!(
+            d.message.contains("FORMAT columns must be column names"),
+            "got: {}",
+            d.message
+        );
+        // Anchored at the expression head in the FORMAT list, not at the
+        // wildcard column selection.
+        assert_eq!(d.text.as_deref(), Some("date_trunc"));
+        assert_eq!(d.line, 2);
+    }
+
+    #[test]
+    fn test_expression_in_span_columns_mid_list() {
+        let diags = collect_diagnostics("SELECT * FROM s TABULATE * FROM t SPAN s OVER a, sum(b)");
+        assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
+        let d = &diags[0];
+        assert!(
+            d.message.contains("SPAN columns must be column names"),
+            "got: {}",
+            d.message
+        );
+        assert_eq!(d.text.as_deref(), Some("sum"));
+    }
+
+    #[test]
+    fn test_infix_expression_in_format_columns() {
+        let diags = collect_diagnostics(
+            "SELECT * FROM s TABULATE * FROM t FORMAT a + 1 SETTING digits => 2",
+        );
+        assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
+        let d = &diags[0];
+        assert!(
+            d.message.contains("FORMAT columns must be column names"),
+            "got: {}",
+            d.message
+        );
+        assert_eq!(d.text.as_deref(), Some("+ 1"));
+    }
+
+    #[test]
+    fn test_expression_in_facet_columns() {
+        let diags =
+            collect_diagnostics("SELECT * FROM s VISUALISE a AS x DRAW point FACET sum(g) BY h");
+        assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
+        let d = &diags[0];
+        assert!(
+            d.message.contains("FACET columns must be column names"),
+            "got: {}",
+            d.message
+        );
+        assert_eq!(d.text.as_deref(), Some("sum"));
+    }
+
+    #[test]
+    fn test_expression_in_partition_by() {
+        let diags =
+            collect_diagnostics("SELECT * FROM s VISUALISE a AS x DRAW point PARTITION BY sum(g)");
+        assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
+        let d = &diags[0];
+        assert!(
+            d.message
+                .contains("PARTITION BY columns must be column names"),
+            "got: {}",
+            d.message
+        );
+        assert_eq!(d.text.as_deref(), Some("sum"));
+    }
+
+    #[test]
+    fn test_expression_trailing_after_summarise() {
+        let diags =
+            collect_diagnostics("SELECT * FROM s TABULATE * FROM t SUMMARISE mean OF a + 1");
+        assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
+        let d = &diags[0];
+        assert!(
+            d.message.contains("SUMMARISE columns must be column names"),
+            "got: {}",
+            d.message
+        );
+        assert_eq!(d.text.as_deref(), Some("+ 1"));
+    }
+
+    #[test]
+    fn test_trailing_junk_is_not_a_mapping_expression() {
+        let diags = collect_diagnostics("SELECT * FROM t VISUALISE DRAW point BLARG");
+        assert!(!diags.is_empty());
+        assert!(
+            !diags[0].message.contains("not SQL expressions"),
+            "trailing junk should not get the expression message, got: {}",
+            diags[0].message
+        );
+    }
+
+    #[test]
+    fn test_expression_in_layer_mapping() {
+        let diags = collect_diagnostics(
+            "SELECT * FROM t VISUALISE a AS x DRAW point MAPPING sum(b) AS color",
+        );
+        assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
+        let d = &diags[0];
+        assert!(
+            d.message.contains("MAPPING entries must be column names"),
+            "got: {}",
+            d.message
+        );
+        assert_eq!(d.text.as_deref(), Some("(b)"));
+    }
+
+    #[test]
+    fn test_infix_expression_heading_layer_mapping() {
+        let diags = collect_diagnostics(
+            "SELECT * FROM t VISUALISE a AS x DRAW point MAPPING a + 1 AS color",
+        );
+        assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
+        let d = &diags[0];
+        assert!(
+            d.message.contains("MAPPING entries must be column names"),
+            "got: {}",
+            d.message
+        );
+        assert_eq!(d.text.as_deref(), Some("a +"));
+    }
+
+    #[test]
+    fn test_infix_expression_in_layer_mapping_mid_list() {
+        let diags = collect_diagnostics(
+            "SELECT * FROM t VISUALISE a AS x DRAW point MAPPING a, b + 1 AS color",
+        );
+        assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
+        let d = &diags[0];
+        // Names the layer clause, not the global VISUALISE mappings.
+        assert!(
+            d.message.contains("MAPPING entries must be column names"),
+            "got: {}",
+            d.message
+        );
+        assert_eq!(d.text.as_deref(), Some("b +"));
+    }
+
+    #[test]
+    fn test_expression_in_remapping() {
+        let diags = collect_diagnostics(
+            "SELECT * FROM t VISUALISE a AS x DRAW point REMAPPING sum(b) AS color",
+        );
+        assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
+        let d = &diags[0];
+        assert!(
+            d.message.contains("REMAPPING entries must be column names"),
+            "got: {}",
+            d.message
+        );
+        assert_eq!(d.text.as_deref(), Some("(b)"));
+    }
+
+    #[test]
+    fn test_sql_after_from_is_not_a_list_expression() {
+        let diags = collect_diagnostics("VISUALISE FROM a JOIN b ON a.k = b.k DRAW point");
+        assert!(!diags.is_empty());
+        assert!(
+            !diags[0].message.contains("not SQL expressions"),
+            "FROM-source SQL should not get the column-name message, got: {}",
+            diags[0].message
+        );
+    }
+
+    #[test]
+    fn test_bare_word_in_column_list_is_not_an_expression() {
+        let diags = collect_diagnostics(
+            "SELECT * FROM s TABULATE * FROM t FORMAT a BLARG SETTING digits => 2",
+        );
+        assert!(!diags.is_empty());
+        assert!(
+            !diags[0].message.contains("not SQL expressions"),
+            "a stray word should not get the expression message, got: {}",
+            diags[0].message
         );
     }
 }
