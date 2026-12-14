@@ -99,6 +99,12 @@ vegalite = []
 # Pure string formatting, no extra dependencies — like `vegalite`, gated only
 # so a minimal build can drop it, not because it needs anything to compile.
 html = []
+# Serialises a writer's input (resolved spec + data) as JSON rather than
+# rendering it. The only writer that reads Arrow values into JSON, hence the
+# one consumer of arrow's `json` feature. Not a default: its audience is
+# developers debugging the executor, and the CLI enables it in its own
+# defaults rather than every embedder paying for arrow-json.
+debug = ["arrow/json"]
 # Internal, enabled by the writer features below rather than named directly.
 # `graphics` is the shared plot-composition layer; `raster` adds the GPU
 # rasteriser on top of it. Splitting them is what lets a vector-only build skip
@@ -152,4 +158,4 @@ webfonts = ["graphics", "dep:wuff"]
 
 builtin-data = []
 all-readers = ["duckdb", "sqlite", "odbc"]
-all-writers = ["vegalite", "html", "png", "jpeg", "tiff", "webp", "svg", "pdf", "hep"]
+all-writers = ["vegalite", "html", "debug", "png", "jpeg", "tiff", "webp", "svg", "pdf", "hep"]

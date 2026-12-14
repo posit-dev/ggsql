@@ -112,6 +112,10 @@ cd ggsql-jupyter/tests && pip install -r requirements.txt && pytest
 
 Per-folder AGENTS.md files cover component-specific test guidance.
 
+### Debugging with the `debug` writer
+
+When a plot renders wrong and the question is *what did the executor actually send the writer*, reach for the `debug` writer before instrumenting code: `ggsql run query.ggsql --writer debug` dumps the resolved `Plot` AST plus the per-layer data (or the `TableLayout` for a `TABULATE` query) as JSON. `-D data=schema` drops the rows, `-D max_rows=N` caps them, `-D pretty=false` compacts the output. This is the fastest way to see resolved mappings, stats, and scale inputs — use it for agentic debugging instead of adding temporary `dbg!` prints. Implementation details: [`src/writer/debug.rs`](src/writer/debug.rs).
+
 ## Coding style
 
 - **Reuse existing infrastructure and architectural choices.** When adding new code, prefer extending or adapting what is already there over introducing a parallel implementation. If reuse requires changes elsewhere to accommodate the new caller, that is more palatable than implementing the same thing twice.

@@ -1,5 +1,15 @@
 ## Unreleased
 
+### Added
+
+- A new `debug` writer (#630) that serialises exactly what a writer receives
+  — the resolved `Plot` AST and the per-layer data, or the `TableLayout` for
+  a `TABULATE` query — as JSON, instead of rendering it. Intended for
+  debugging the executor and for reusing the resolved values elsewhere.
+  `ggsql run query.ggsql --writer debug` prints the dump; `-D data=schema`
+  (or `none`) drops the rows, `-D max_rows=N` caps them, and
+  `-D pretty=false` compacts the output.
+
 ### Changed
 
 - The plot renderer dependency (the backend of the `png`, `jpeg`, `tiff`,

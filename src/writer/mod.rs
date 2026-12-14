@@ -99,6 +99,14 @@ pub use hephaestus::{TiffCompression, TiffWriter};
 pub mod html;
 #[cfg(feature = "html")]
 pub use html::HtmlWriter;
+
+// Renders nothing — it serialises a writer's input (resolved spec + data) as
+// JSON, for debugging the executor and reusing the resolved values. Needs
+// arrow's `json` feature, which its own feature carries.
+#[cfg(feature = "debug")]
+pub mod debug;
+#[cfg(feature = "debug")]
+pub use debug::DebugWriter;
 /// Trait for visualization output writers
 ///
 /// Writers take a Plot and data sources and produce formatted output

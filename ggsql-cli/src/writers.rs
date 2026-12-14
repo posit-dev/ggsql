@@ -25,6 +25,9 @@ use ggsql::writer::Writer;
 #[cfg(feature = "html")]
 use ggsql::writer::HtmlWriter;
 
+#[cfg(feature = "debug")]
+use ggsql::writer::DebugWriter;
+
 #[cfg(feature = "vegalite")]
 use ggsql::writer::VegaLiteWriter;
 
@@ -54,7 +57,12 @@ use ggsql::writer::WebpWriter;
 // extend the gates when a writer of that shape is added.
 pub enum Output {
     #[cfg_attr(
-        not(any(feature = "vegalite", feature = "svg", feature = "html")),
+        not(any(
+            feature = "vegalite",
+            feature = "svg",
+            feature = "html",
+            feature = "debug"
+        )),
         allow(dead_code)
     )]
     Text(String),
@@ -155,6 +163,18 @@ pub const WRITERS: &[WriterInfo] = &[
         compiled: cfg!(feature = "html"),
         check: check_html,
         render: render_html,
+    },
+    WriterInfo {
+        name: "debug",
+        aliases: &[],
+        extensions: &["debug.json"],
+        feature: "debug",
+        label: "debug JSON",
+        blurb: "The writer's input as JSON — resolved spec and data, nothing rendered",
+        options: "data, max_rows, pretty",
+        compiled: cfg!(feature = "debug"),
+        check: check_debug,
+        render: render_debug,
     },
     WriterInfo {
         name: "png",
@@ -409,6 +429,30 @@ fn render_html(spec: &ResolvedSpec, options: &WriterOptions) -> Rendered {
     {
         let _ = (spec, options);
         Err(not_compiled("HTML table", "html"))
+    }
+}
+
+fn check_debug(options: &WriterOptions) -> Result<(), String> {
+    #[cfg(feature = "debug")]
+    return check_options::<DebugWriter>(options);
+    #[cfg(not(feature = "debug"))]
+    {
+        let _ = options;
+        Ok(())
+    }
+}
+
+fn render_debug(spec: &ResolvedSpec, options: &WriterOptions) -> Rendered {
+    #[cfg(feature = "debug")]
+    {
+        let writer = DebugWriter::from_options(options).map_err(|e| e.to_string())?;
+        let json = writer.render(spec).map_err(|e| e.to_string())?;
+        Ok((Output::Text(json), Vec::new()))
+    }
+    #[cfg(not(feature = "debug"))]
+    {
+        let _ = (spec, options);
+        Err(not_compiled("debug JSON", "debug"))
     }
 }
 

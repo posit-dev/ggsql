@@ -6,6 +6,8 @@
 use std::collections::BTreeMap;
 use std::collections::HashSet;
 
+use serde::Serialize;
+
 use super::ColumnSection;
 use crate::params::Parameters;
 use crate::plot::ParameterValue;
@@ -18,7 +20,7 @@ use crate::{GgsqlError, Result};
 /// Lets a writer tell cells apart (e.g. `<th>` vs `<td>`) without relying on
 /// position — a column label is a `ColumnLabel` cell, not "whatever's in row
 /// 0".
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum TableCellKind {
     /// A column label (gt's `column_labels`).
     ColumnLabel,
@@ -108,7 +110,7 @@ impl std::fmt::Display for TableCellKind {
 /// `gt_column_spanner_outer`, ...). The structural variants are recorded by
 /// `build_cells()`; the alignment variants are a cell's resolved `hjust`
 /// expressed as a class, appended by `TableCell::discretise_hjust`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum TableClass {
     // ------------------------- Table-scoped -------------------------
     // Applied by a writer to its own top-level elements (`<table>`,
@@ -275,7 +277,7 @@ impl std::fmt::Display for TableClass {
 /// Position is an inclusive grid rectangle: `top`/`bottom` are row indices,
 /// `left`/`right` are column indices, 0-based, inclusive on both ends. A
 /// non-spanning cell has `top == bottom` and `left == right`.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
 pub struct TableCell {
     /// What role this cell plays (column label, body, ...).
     pub kind: TableCellKind,
@@ -490,7 +492,7 @@ impl TableCell {
 /// One column's identity within a table layout: its source name and
 /// resolved display label/properties, as resolved by
 /// `create_table_columns`.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct TableColumn {
     /// The column's name in the resolved `DataFrame` — used to look its
     /// values up in `create_body`, independent of display order.
@@ -522,7 +524,7 @@ impl TableColumn {
 /// One row's resolved properties within a table layout. `classes` carries
 /// row-scoped classes (e.g. `Heading`, `ColHeadingRow`) that belong on the
 /// enclosing `<tr>` rather than on any cell.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct TableRow {
     /// Resolved properties for this row's cells.
     pub properties: Parameters,
@@ -701,6 +703,7 @@ pub(crate) enum Slot<'a> {
 ///
 /// The type is public because `Writer::write_table` takes one; construction
 /// and composition stay crate-internal.
+#[derive(Debug, Clone, Serialize)]
 pub struct TableLayout {
     pub(crate) columns: Vec<TableColumn>,
     pub(crate) rows: Vec<TableRow>,
