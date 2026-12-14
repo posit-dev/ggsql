@@ -199,9 +199,12 @@ impl Plot {
         }
 
         if let Some(project) = &self.project {
-            if let Err(e) = project.validate() {
-                errors.push(format!("PROJECT: {e}"));
-            }
+            errors.extend(
+                project
+                    .validate()
+                    .into_iter()
+                    .map(|e| format!("PROJECT: {e}")),
+            );
         }
 
         errors

@@ -68,8 +68,12 @@ impl Projection {
     }
 
     /// Validate the properties against the coord's definitions.
-    pub fn validate(&self) -> Result<(), String> {
-        self.coord.validate_properties(&self.properties)
+    pub fn validate(&self) -> Vec<String> {
+        if let Err(e) = self.coord.validate_properties(&self.properties) {
+            vec![e]
+        } else {
+            Vec::new()
+        }
     }
 
     /// Orchestrate projection transforms for all layers.
