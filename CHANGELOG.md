@@ -2,6 +2,12 @@
 
 ### Changed
 
+- The histogram's `density` computed variable now divides the bin fraction
+  by the binwidth, so the histogram's total area is 1 and it aligns with
+  the density layer when both are remapped to density (#289). The previous
+  behaviour — the plain per-group fraction of the total count — is still
+  available under the new `fraction` computed variable.
+
 - The plot renderer dependency (the backend of the `png`, `jpeg`, `tiff`,
   `webp`, `svg`, `pdf` and `hep` writers) has been updated to hephaestus
   0.6.1. Rendered output is unchanged except that Cartesian axis titles now

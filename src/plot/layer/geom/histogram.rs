@@ -51,7 +51,7 @@ impl GeomTrait for Histogram {
     }
 
     fn valid_stat_columns(&self) -> &'static [&'static str] {
-        &["bin", "bin_end", "count", "density"]
+        &["bin", "bin_end", "count", "fraction", "density"]
     }
 
     fn default_params(&self) -> &'static [ParamDefinition] {
@@ -230,25 +230,27 @@ fn stat_histogram(
     };
 
     // Stat output columns, prefixed to avoid clashing with user columns:
-    // bin (start), bin_end (end), count/sum, density.
+    // bin (start), bin_end (end), count/sum, fraction, density.
     let stat_bin = naming::stat_column("bin");
     let stat_bin_end = naming::stat_column("bin_end");
     let stat_count = naming::stat_column("count");
+    let stat_fraction = naming::stat_column("fraction");
     let stat_density = naming::stat_column("density");
 
     let q_bin = dialect.quote_ident(&stat_bin);
     let q_bin_end = dialect.quote_ident(&stat_bin_end);
     let q_count = dialect.quote_ident(&stat_count);
+    let q_fraction = dialect.quote_ident(&stat_fraction);
     let q_density = dialect.quote_ident(&stat_density);
 
     // Three-stage query. `__bin_src__` materializes the bin expression as a
     // plain column (see above); `__binned__` groups by it and counts; the
-    // outer SELECT then derives bin_end (bin + width) and density from the
-    // already-grouped `bin` and `count` columns. Computing the derived
-    // columns outside the GROUP BY query keeps every grouped SELECT
+    // outer SELECT then derives bin_end (bin + width), fraction and density
+    // from the already-grouped `bin` and `count` columns. Computing the
+    // derived columns outside the GROUP BY query keeps every grouped SELECT
     // expression equal to a grouping key, which strict dialects (e.g.
     // BigQuery) require.
-    let (binned_select, density_window) = if group_by.is_empty() {
+    let (binned_select, fraction_window) = if group_by.is_empty() {
         (
             format!("{} AS {}, {} AS {}", bin_key, q_bin, agg_expr, q_count),
             "OVER ()".to_string(),
@@ -276,7 +278,8 @@ fn stat_histogram(
          {__bin_src__} AS (SELECT *, {bin_expr} AS {bin_key} FROM {__stat_src__}), \
          {__binned__} AS (SELECT {binned} FROM {__bin_src__} GROUP BY {group}) \
          SELECT *, {bin} + {width} AS {bin_end}, \
-         {count} * 1.0 / SUM({count}) {density_window} AS {density} \
+         {count} * 1.0 / SUM({count}) {fraction_window} AS {fraction}, \
+         {count} * 1.0 / SUM({count}) {fraction_window} / {width} AS {density} \
          FROM {__binned__}",
         query = query,
         bin_expr = bin_expr,
@@ -287,11 +290,12 @@ fn stat_histogram(
         width = bin_width,
         bin_end = q_bin_end,
         count = q_count,
-        density_window = density_window,
+        fraction_window = fraction_window,
+        fraction = q_fraction,
         density = q_density,
     );
 
-    // Histogram always transforms - produces bin, bin_end, count, and density columns
+    // Histogram always transforms - produces bin, bin_end, count, fraction, and density columns
     // Consumed aesthetics: x (transformed into bin/bin_end) and weight (used for weighted counts)
     Ok(StatResult::Transformed {
         query: transformed_query,
@@ -299,6 +303,7 @@ fn stat_histogram(
             "bin".to_string(),
             "bin_end".to_string(),
             "count".to_string(),
+            "fraction".to_string(),
             "density".to_string(),
         ],
         dummy_columns: vec![],
