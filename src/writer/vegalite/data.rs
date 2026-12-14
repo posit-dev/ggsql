@@ -92,8 +92,8 @@ pub(super) fn series_value_at(array: &ArrayRef, idx: usize) -> Result<Value> {
                 let cast = cast_array(array, &DataType::Timestamp(TimeUnit::Microsecond, None))?;
                 Ok(as_timestamp_us(&cast)?.value(idx))
             })?;
-            let secs = micros / 1_000_000;
-            let nsecs = ((micros % 1_000_000) * 1000) as u32;
+            let secs = micros / MICROS_PER_SECOND as i64;
+            let nsecs = ((micros % MICROS_PER_SECOND as i64) * 1000) as u32;
             let dt = chrono::DateTime::<chrono::Utc>::from_timestamp(secs, nsecs)
                 .unwrap_or_else(|| chrono::DateTime::<chrono::Utc>::from_timestamp(0, 0).unwrap());
             Ok(json!(dt.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string()))
@@ -101,10 +101,10 @@ pub(super) fn series_value_at(array: &ArrayRef, idx: usize) -> Result<Value> {
         DataType::Time64(_) => {
             // Convert nanoseconds since midnight to ISO time: "HH:MM:SS.sss"
             let nanos = as_time64_ns(array)?.value(idx);
-            let hours = nanos / 3_600_000_000_000;
-            let minutes = (nanos % 3_600_000_000_000) / 60_000_000_000;
-            let seconds = (nanos % 60_000_000_000) / 1_000_000_000;
-            let millis = (nanos % 1_000_000_000) / 1_000_000;
+            let hours = nanos / NANOS_PER_HOUR as i64;
+            let minutes = (nanos % NANOS_PER_HOUR as i64) / NANOS_PER_MINUTE as i64;
+            let seconds = (nanos % NANOS_PER_MINUTE as i64) / NANOS_PER_SECOND as i64;
+            let millis = (nanos % NANOS_PER_SECOND as i64) / NANOS_PER_MILLISECOND as i64;
             Ok(json!(format!(
                 "{:02}:{:02}:{:02}.{:03}",
                 hours, minutes, seconds, millis

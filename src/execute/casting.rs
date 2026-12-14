@@ -3,6 +3,7 @@
 //! This module handles determining which columns need type casting based on
 //! scale requirements and updating type info accordingly.
 
+use crate::array_util::DataKind;
 use crate::naming;
 use crate::plot::scale::coerce_dtypes;
 use crate::plot::{CastTargetType, Plot};
@@ -180,7 +181,7 @@ pub fn update_type_info_for_casting(type_info: &mut [TypeInfo], requirements: &[
                 CastTargetType::Boolean => DataType::Boolean,
             };
             // Update is_discrete flag based on new type
-            entry.2 = matches!(entry.1, DataType::Utf8 | DataType::Boolean);
+            entry.2 = DataKind::of(&entry.1).is_discrete();
         }
     }
 }

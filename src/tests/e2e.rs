@@ -991,3 +991,32 @@ fn test_execute_without_a_spec_names_both_statement_kinds() {
         "unexpected error: {err}"
     );
 }
+
+#[test]
+fn test_registered_timestamp_coerces_to_date_scale() {
+    // Regression test for https://github.com/posit-dev/ggsql/issues/559:
+    // a Timestamp column from a table handed over via `Reader::register()`
+    // must coerce under `SCALE ... VIA date`, just like the identical
+    // column from the reader's own catalog.
+    use arrow::array::{Int64Array, TimestampMicrosecondArray};
+    use ggsql::DataFrame;
+    use std::sync::Arc;
+
+    let reader = DuckDBReader::from_connection_string("duckdb://memory").unwrap();
+
+    let month = TimestampMicrosecondArray::from(vec![
+        1_704_067_200_000_000i64, // 2024-01-01T00:00:00
+        1_706_745_600_000_000i64, // 2024-02-01T00:00:00
+    ]);
+    let v = Int64Array::from(vec![10i64, 20i64]);
+    let df = DataFrame::new(vec![
+        ("month", Arc::new(month) as _),
+        ("v", Arc::new(v) as _),
+    ])
+    .unwrap();
+    reader.register("t", df, false).unwrap();
+
+    reader
+        .execute("VISUALISE month AS x, v AS y FROM t DRAW bar SCALE x VIA date")
+        .expect("registered Timestamp column should coerce under SCALE ... VIA date");
+}

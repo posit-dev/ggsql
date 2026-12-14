@@ -8,6 +8,7 @@ use arrow::datatypes::DataType;
 
 use super::super::transform::{Transform, TransformKind};
 use super::{ScaleTypeKind, ScaleTypeTrait};
+use crate::array_util::DataKind;
 use crate::naming;
 use crate::plot::types::{DefaultParamValue, ParamConstraint, ParamDefinition};
 use crate::plot::ArrayElement;
@@ -26,36 +27,35 @@ impl ScaleTypeTrait for Ordinal {
     }
 
     fn validate_dtype(&self, dtype: &DataType) -> Result<(), String> {
-        match dtype {
-            // Accept discrete types
-            DataType::Utf8 | DataType::Boolean | DataType::Dictionary(_, _) => Ok(()),
-            // Accept integer types (useful for ordered categories like years, rankings)
-            DataType::Int8
-            | DataType::Int16
-            | DataType::Int32
-            | DataType::Int64
-            | DataType::UInt8
-            | DataType::UInt16
-            | DataType::UInt32
-            | DataType::UInt64 => Ok(()),
+        let kind = DataKind::of(dtype);
+        // Accept discrete types (strings, booleans) and dictionaries, which
+        // wrap discrete values; accept integer types too (useful for ordered
+        // categories like years, rankings)
+        if kind.is_discrete()
+            || kind == DataKind::Integer
+            || matches!(dtype, DataType::Dictionary(_, _))
+        {
+            return Ok(());
+        }
+        match kind {
             // Reject float types (use CONTINUOUS or BINNED instead)
-            DataType::Float32 | DataType::Float64 => Err(
+            DataKind::Float => Err(
                 "Ordinal scale cannot be used with floating-point data. \
                  Use CONTINUOUS or BINNED scale type instead."
                     .to_string(),
             ),
             // Reject temporal types
-            DataType::Date32 => Err("Ordinal scale cannot be used with Date data. \
+            DataKind::Date => Err("Ordinal scale cannot be used with Date data. \
                  Use CONTINUOUS scale type instead (dates are treated as continuous temporal data).".to_string()),
-            DataType::Timestamp(_, _) => Err("Ordinal scale cannot be used with DateTime data. \
+            DataKind::Timestamp => Err("Ordinal scale cannot be used with DateTime data. \
                  Use CONTINUOUS scale type instead (datetimes are treated as continuous temporal data).".to_string()),
-            DataType::Time64(_) => Err("Ordinal scale cannot be used with Time data. \
+            DataKind::Time => Err("Ordinal scale cannot be used with Time data. \
                  Use CONTINUOUS scale type instead (times are treated as continuous temporal data).".to_string()),
             // Other types - provide generic message
-            other => Err(format!(
+            _ => Err(format!(
                 "Ordinal scale cannot be used with {:?} data. \
                  Ordinal scales require categorical data (String, Boolean, Integer, or Categorical).",
-                other
+                dtype
             )),
         }
     }
@@ -94,7 +94,12 @@ impl ScaleTypeTrait for Ordinal {
         // Infer from column type
         match column_dtype {
             Some(DataType::Boolean) => TransformKind::Bool,
-            Some(DataType::Utf8) | Some(DataType::Dictionary(_, _)) => TransformKind::String,
+            Some(dtype)
+                if DataKind::of(dtype) == DataKind::String
+                    || matches!(dtype, DataType::Dictionary(_, _)) =>
+            {
+                TransformKind::String
+            }
             // Numeric types use Identity to preserve numeric sorting
             Some(
                 DataType::Int8
@@ -545,6 +550,27 @@ mod tests {
             ordinal.default_transform("color", Some(&DataType::Boolean)),
             TransformKind::Bool
         );
+
+        // LargeUtf8 and Utf8View use the String transform, like Utf8
+        assert_eq!(
+            ordinal.default_transform("color", Some(&DataType::LargeUtf8)),
+            TransformKind::String
+        );
+        assert_eq!(
+            ordinal.default_transform("color", Some(&DataType::Utf8View)),
+            TransformKind::String
+        );
+    }
+
+    #[test]
+    fn test_ordinal_validate_dtype_accepts_all_string_types() {
+        let ordinal = Ordinal;
+        for dtype in [DataType::Utf8, DataType::LargeUtf8, DataType::Utf8View] {
+            assert!(
+                ordinal.validate_dtype(&dtype).is_ok(),
+                "{dtype:?} should be accepted"
+            );
+        }
     }
 
     // =========================================================================

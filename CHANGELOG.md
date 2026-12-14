@@ -1,5 +1,19 @@
 ## Unreleased
 
+### Fixed
+
+- Columns of Arrow type `LargeUtf8` are now treated as discrete when a scale
+  type is inferred, matching `Utf8`; `Date64` and `Time32` columns now
+  classify as temporal consistently across scale inference and coercion
+  (#621).
+- `SCALE ... VIA date` now coerces `Timestamp` and `Date64` columns by
+  truncating to the day. Previously this only succeeded for tables in the
+  reader's own catalog and failed for tables handed over via
+  `Reader::register()` with "Cannot coerce column ... to date" (#559).
+- The internal `cast_array` temporal↔float bridge now also covers `Date64`
+  and `Time32`, which previously errored where `Date32` and `Time64`
+  succeeded (#621).
+
 ### Changed
 
 - The plot renderer dependency (the backend of the `png`, `jpeg`, `tiff`,

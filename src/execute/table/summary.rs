@@ -19,7 +19,10 @@ use arrow::array::{
 use arrow::datatypes::{DataType, TimeUnit};
 use zygos::Value;
 
-use crate::array_util::{as_f64, cast_array, column_to_strings, value_to_string};
+use crate::array_util::{
+    as_f64, cast_array, column_to_strings, value_to_string, DataKind, MICROS_PER_MILLISECOND,
+    MICROS_PER_NANOSECOND, MICROS_PER_SECOND, MILLIS_PER_DAY,
+};
 use crate::naming;
 use crate::params::ParameterValue;
 use crate::table::{
@@ -417,7 +420,7 @@ fn leaf_f64(value: &Value) -> Option<f64> {
     match value {
         Value::Number(n) => Some(*n),
         Value::Date(days) => Some(*days as f64),
-        Value::DateTime(us) => Some(*us as f64 / 1e6),
+        Value::DateTime(us) => Some(*us as f64 / MICROS_PER_SECOND),
         _ => None,
     }
 }
@@ -566,10 +569,18 @@ enum ValueKind {
 
 impl ValueKind {
     fn of(dtype: &DataType) -> Option<Self> {
-        match dtype {
-            _ if dtype.is_numeric() => Some(Self::Numeric),
-            DataType::Date32 | DataType::Date64 => Some(Self::Date),
-            DataType::Timestamp(_, _) => Some(Self::DateTime),
+        match DataKind::of(dtype) {
+            DataKind::Integer | DataKind::Float => Some(Self::Numeric),
+            DataKind::Date => Some(Self::Date),
+            DataKind::Timestamp => Some(Self::DateTime),
+            // Decimals summarise like other numbers; DataKind leaves them
+            // Other so stricter consumers (coercion, scale inference) keep
+            // their existing catch-all verdicts.
+            DataKind::Other
+                if matches!(dtype, DataType::Decimal128(..) | DataType::Decimal256(..)) =>
+            {
+                Some(Self::Numeric)
+            }
             _ => None,
         }
     }
@@ -623,12 +634,12 @@ impl ValueKind {
     fn values(&self, array: &ArrayRef, drop_nulls: bool) -> Result<Option<Vec<f64>>> {
         let scale = match array.data_type() {
             DataType::Date32 => 1.0,
-            DataType::Date64 => 1.0 / 86_400_000.0,
+            DataType::Date64 => 1.0 / MILLIS_PER_DAY,
             DataType::Timestamp(unit, _) => match unit {
-                TimeUnit::Second => 1e6,
-                TimeUnit::Millisecond => 1e3,
+                TimeUnit::Second => MICROS_PER_SECOND,
+                TimeUnit::Millisecond => MICROS_PER_MILLISECOND,
                 TimeUnit::Microsecond => 1.0,
-                TimeUnit::Nanosecond => 1e-3,
+                TimeUnit::Nanosecond => MICROS_PER_NANOSECOND,
             },
             _ => 1.0,
         };
@@ -665,7 +676,7 @@ impl ValueKind {
         match self {
             Self::Numeric => unreachable!("the numeric arm wraps directly"),
             Self::Date => value,
-            Self::DateTime => value / 1e6,
+            Self::DateTime => value / MICROS_PER_SECOND,
         }
     }
 }
@@ -683,18 +694,18 @@ fn value_array(value: &Option<Value>, dtype: &DataType) -> ArrayRef {
     };
     match (value, dtype) {
         (Value::Date(days), DataType::Date32) => Arc::new(Date32Array::from(vec![Some(*days)])),
-        (Value::Date(days), DataType::Date64) => {
-            Arc::new(Date64Array::from(vec![Some(*days as i64 * 86_400_000)]))
-        }
+        (Value::Date(days), DataType::Date64) => Arc::new(Date64Array::from(vec![Some(
+            *days as i64 * MILLIS_PER_DAY as i64,
+        )])),
         (Value::DateTime(us), DataType::Timestamp(unit, tz)) => {
             let us = *us;
             match unit {
                 TimeUnit::Second => Arc::new(
-                    TimestampSecondArray::from(vec![Some(us / 1_000_000)])
+                    TimestampSecondArray::from(vec![Some(us / MICROS_PER_SECOND as i64)])
                         .with_timezone_opt(tz.clone()),
                 ),
                 TimeUnit::Millisecond => Arc::new(
-                    TimestampMillisecondArray::from(vec![Some(us / 1_000)])
+                    TimestampMillisecondArray::from(vec![Some(us / MICROS_PER_MILLISECOND as i64)])
                         .with_timezone_opt(tz.clone()),
                 ),
                 TimeUnit::Microsecond => Arc::new(

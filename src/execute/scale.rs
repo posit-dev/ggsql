@@ -768,8 +768,34 @@ pub fn coerce_column_to_type(
             ))
         })?,
 
-        ArrayElementType::Date => match dtype {
-            DataType::Utf8 => {
+        ArrayElementType::Date => match DataKind::of(dtype) {
+            // Temporal → date: truncate to the day. Tables handed over via
+            // `Reader::register()` reach here without whatever normalization
+            // the reader applies to its own catalog, so a Timestamp column
+            // must coerce directly rather than only by upstream luck.
+            DataKind::Date | DataKind::Timestamp => {
+                cast_array(column, &DataType::Date32).map_err(|e| {
+                    GgsqlError::ValidationError(format!(
+                        "Cannot coerce column '{}' from {:?} to date: {}",
+                        column_name, dtype, e
+                    ))
+                })?
+            }
+            DataKind::String => {
+                // The parser below works on Utf8; widen other string
+                // representations to it first.
+                let utf8_col;
+                let column = if matches!(dtype, DataType::Utf8) {
+                    column
+                } else {
+                    utf8_col = cast_array(column, &DataType::Utf8).map_err(|e| {
+                        GgsqlError::ValidationError(format!(
+                            "Cannot coerce column '{}' from {:?} to date: {}",
+                            column_name, dtype, e
+                        ))
+                    })?;
+                    &utf8_col
+                };
                 let str_arr = as_str(column)?;
                 let date_vec: Vec<Option<i32>> = (0..str_arr.len())
                         .enumerate()
@@ -791,7 +817,8 @@ pub fn coerce_column_to_type(
                                         ArrayElement::from_datetime_string(s).and_then(|e| match e
                                         {
                                             ArrayElement::DateTime(dt) => {
-                                                Some((dt.div_euclid(86_400_000_000)) as i32)
+                                                Some((dt.div_euclid(MICROS_PER_DAY as i64))
+                                                    as i32)
                                             }
                                             _ => None,
                                         })
@@ -2207,6 +2234,46 @@ mod tests {
             .unwrap();
         assert_eq!(micros.value(0), 1_000_000_000_000_000);
         assert_eq!(micros.value(1), 1_100_000_000_000_000);
+    }
+
+    #[test]
+    fn test_coerce_timestamp_to_date_truncates() {
+        // Tables registered via `Reader::register()` reach coercion without
+        // reader-side normalization, so a Timestamp column must coerce to
+        // date directly (https://github.com/posit-dev/ggsql/issues/559).
+        use arrow::array::{ArrayRef, TimestampMicrosecondArray};
+        use std::sync::Arc;
+
+        let micros: ArrayRef = Arc::new(TimestampMicrosecondArray::from(vec![
+            1_704_067_200_000_000, // 2024-01-01T00:00:00
+            1_706_745_600_000_000, // 2024-02-01T00:00:00
+        ]));
+        let df = DataFrame::new(vec![("month", micros)]).unwrap();
+
+        let result = coerce_column_to_type(&df, "month", ArrayElementType::Date)
+            .expect("timestamp should coerce to date");
+        let col = result.column("month").unwrap();
+        assert_eq!(col.data_type(), &DataType::Date32);
+        let days = col
+            .as_any()
+            .downcast_ref::<arrow::array::Date32Array>()
+            .unwrap();
+        assert_eq!(days.value(0), 19723); // 2024-01-01
+        assert_eq!(days.value(1), 19754); // 2024-02-01
+    }
+
+    #[test]
+    fn test_coerce_date64_to_date_normalizes() {
+        use arrow::array::{ArrayRef, Date64Array};
+        use std::sync::Arc;
+
+        let millis: ArrayRef = Arc::new(Date64Array::from(vec![1_704_067_200_000]));
+        let df = DataFrame::new(vec![("d", millis)]).unwrap();
+
+        let result = coerce_column_to_type(&df, "d", ArrayElementType::Date)
+            .expect("Date64 should coerce to date");
+        let col = result.column("d").unwrap();
+        assert_eq!(col.data_type(), &DataType::Date32);
     }
 
     #[test]
