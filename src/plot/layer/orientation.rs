@@ -26,7 +26,6 @@
 use super::geom::{Geom, GeomType};
 use super::Layer;
 use crate::plot::aesthetic::{is_position_aesthetic, parse_position, AestheticContext};
-use crate::plot::scale::ScaleTypeKind;
 use crate::plot::{AestheticValue, DefaultAestheticValue, Mappings, Scale};
 use crate::{naming, DataFrame};
 
@@ -222,7 +221,7 @@ fn detect_from_scales(
                 Geom::from_type(*geom).aesthetics().get("pos1"),
                 Some(DefaultAestheticValue::Dummy)
             );
-            if !pos1_is_dummy || has_pos1_mapping || pos2_scale.is_some_and(is_discrete_scale) {
+            if !pos1_is_dummy || has_pos1_mapping || pos2_scale.is_some_and(Scale::is_discrete) {
                 return TRANSPOSED;
             }
         } else if has_pos1 && !has_pos2 {
@@ -251,8 +250,8 @@ fn detect_from_scales(
     }
 
     // Rule 3: Mixed types - discrete axis is primary
-    let pos1_discrete = pos1_scale.is_some_and(is_discrete_scale);
-    let pos2_discrete = pos2_scale.is_some_and(is_discrete_scale);
+    let pos1_discrete = pos1_scale.is_some_and(Scale::is_discrete);
+    let pos2_discrete = pos2_scale.is_some_and(Scale::is_discrete);
 
     if pos1_continuous && pos2_discrete {
         return TRANSPOSED;
@@ -263,19 +262,6 @@ fn detect_from_scales(
 
     // Default
     ALIGNED
-}
-
-/// Check if a scale is discrete for orientation purposes.
-///
-/// Includes categorical, ordinal, and binned scales - all represent
-/// discrete categories rather than continuous values.
-fn is_discrete_scale(scale: &Scale) -> bool {
-    scale.scale_type.as_ref().is_some_and(|st| {
-        matches!(
-            st.scale_type_kind(),
-            ScaleTypeKind::Discrete | ScaleTypeKind::Ordinal | ScaleTypeKind::Binned
-        )
-    })
 }
 
 /// Swap position aesthetic pairs in an aesthetics map.

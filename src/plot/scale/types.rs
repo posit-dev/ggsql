@@ -125,6 +125,14 @@ impl Scale {
             .is_some_and(|t| t.scale_type_kind() == super::scale_type::ScaleTypeKind::Continuous)
     }
 
+    /// Whether the scale has an explicit Discrete, Ordinal, or Binned type.
+    pub fn is_discrete(&self) -> bool {
+        use super::scale_type::ScaleTypeKind::{Binned, Discrete, Ordinal};
+        self.scale_type
+            .as_ref()
+            .is_some_and(|t| matches!(t.scale_type_kind(), Discrete | Ordinal | Binned))
+    }
+
     /// Validate everything checkable without the query result's schema.
     /// Returns one message per problem found, prefixed with the user-facing
     /// aesthetic name (scale aesthetics are internal by validation time).
