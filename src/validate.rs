@@ -525,7 +525,7 @@ mod tests {
         assert!(validated
             .errors()
             .iter()
-            .any(|e| e.message.contains("requires the aesthetic")));
+            .any(|e| e.message.contains("requires exactly one of")));
     }
 
     #[test]
@@ -540,7 +540,7 @@ mod tests {
         assert!(validated
             .errors()
             .iter()
-            .any(|e| e.message.contains("requires the aesthetic")));
+            .any(|e| e.message.contains("requires exactly one of")));
     }
 
     #[test]

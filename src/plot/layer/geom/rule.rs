@@ -23,7 +23,9 @@ impl GeomTrait for Rule {
     fn aesthetics(&self) -> DefaultAesthetics {
         DefaultAesthetics {
             defaults: &[
-                ("pos1", DefaultAestheticValue::Required),
+                // Not `Required`: rule needs exactly one of pos1/pos2, which
+                // `validate_aesthetics` enforces as an XOR.
+                ("pos1", DefaultAestheticValue::Null),
                 ("slope", DefaultAestheticValue::Number(0.0)),
                 ("stroke", DefaultAestheticValue::String("black")),
                 ("linewidth", DefaultAestheticValue::Number(1.0)),
@@ -139,10 +141,17 @@ impl GeomTrait for Rule {
         let has_pos1 = mappings.contains_key("pos1");
         let has_pos2 = mappings.contains_key("pos2");
 
+        let translate = |aes: &str| aesthetic_ctx.map_internal_to_user(aes);
         if has_pos1 && has_pos2 {
-            let translate = |aes: &str| aesthetic_ctx.map_internal_to_user(aes);
             return Err(format!(
                 "Layer 'rule' requires exactly one of `{}` or `{}`, not both.",
+                translate("pos1"),
+                translate("pos2")
+            ));
+        }
+        if !has_pos1 && !has_pos2 {
+            return Err(format!(
+                "Layer 'rule' requires exactly one of `{}` or `{}`.",
                 translate("pos1"),
                 translate("pos2")
             ));

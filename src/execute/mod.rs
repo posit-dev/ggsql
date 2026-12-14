@@ -50,12 +50,15 @@ use crate::reader::DuckDBReader;
 /// Validate all layers against their schemas
 ///
 /// Validates:
-/// - Required aesthetics exist for each geom
 /// - SETTING parameters are valid for each geom
 /// - Aesthetic columns exist in schema
 /// - Partition_by columns exist in schema
 /// - Remapping target aesthetics are supported by geom
 /// - Remapping source columns are valid stat columns for geom
+///
+/// Mapping validity (required/supported aesthetics) is re-checked here on the
+/// wildcard-expanded mappings; `resolve_orientations` later makes the required
+/// position check exact once the orientation is known.
 fn validate_layers(
     layers: &[Layer],
     layer_schemas: &[Schema],
@@ -65,7 +68,7 @@ fn validate_layers(
         let schema_columns: HashSet<&str> = schema.iter().map(|c| c.name.as_str()).collect();
         let supported = layer.geom.aesthetics().supported();
 
-        // Validate required aesthetics for this geom
+        // Re-validate mappings now that wildcards are expanded
         layer
             .validate_mapping(aesthetic_context, false)
             .map_err(|e| GgsqlError::ValidationError(format!("Layer {}: {}", idx + 1, e)))?;
@@ -1178,7 +1181,7 @@ pub(crate) fn prepare_plot_data(
         &scales,
         &mut layer_type_info,
         &aesthetic_ctx,
-    );
+    )?;
 
     // Build layer base queries using build_layer_base_query()
     // These include: SELECT with aesthetic renames, casts from type_requirements, filters
@@ -3578,6 +3581,45 @@ mod tests {
             assert_eq!(
                 err,
                 "Validation error: Layer 1: aesthetic 'color' references non-existent column 'missing'"
+            );
+        }
+
+        #[cfg(feature = "duckdb")]
+        #[test]
+        fn boxplot_with_only_x_mapped_errors_after_orientation_resolution() {
+            // Required position aesthetics are accepted in either orientation
+            // up front; once detection settles on aligned, the value axis is
+            // missing and must surface as an error, not a panic.
+            let reader = DuckDBReader::from_connection_string("duckdb://memory").unwrap();
+            let err = prepare_data_with_reader(
+                "SELECT * FROM (VALUES (1)) t(v) VISUALISE v AS x DRAW boxplot",
+                &reader,
+            )
+            .err()
+            .unwrap()
+            .to_string();
+            assert_eq!(
+                err,
+                "Validation error: Layer 1: Layer 'boxplot' mapping requires the `y` aesthetic."
+            );
+        }
+
+        #[cfg(feature = "duckdb")]
+        #[test]
+        fn boxplot_with_only_discrete_y_mapped_errors_after_orientation_resolution() {
+            // A lone categorical y resolves to transposed, leaving the value
+            // axis (user-facing x) unmapped.
+            let reader = DuckDBReader::from_connection_string("duckdb://memory").unwrap();
+            let err = prepare_data_with_reader(
+                "SELECT * FROM (VALUES ('a')) t(s) VISUALISE s AS y DRAW boxplot",
+                &reader,
+            )
+            .err()
+            .unwrap()
+            .to_string();
+            assert_eq!(
+                err,
+                "Validation error: Layer 1: Layer 'boxplot' mapping requires the `x` aesthetic."
             );
         }
 

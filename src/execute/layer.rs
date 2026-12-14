@@ -5,7 +5,9 @@
 
 use crate::plot::aesthetic::{self, AestheticContext};
 use crate::plot::layer::is_transposed;
-use crate::plot::layer::orientation::{flip_position_aesthetics, resolve_orientation};
+use crate::plot::layer::orientation::{
+    flip_position_aesthetics, resolve_orientation, validate_required_positions,
+};
 use crate::plot::{
     AestheticValue, DefaultAestheticValue, Layer, ParameterValue, Scale, Schema, StatResult,
 };
@@ -905,8 +907,11 @@ fn normalize_mapping_column_names(layer: &mut Layer) {
 /// This function:
 /// 1. Resolves orientation via auto-detection or explicit setting
 /// 2. Stores resolved orientation in layer parameters
-/// 3. Flips mappings for transposed layers
-/// 4. Flips type_info column names to match flipped mappings
+/// 3. Checks required position aesthetics against the resolved orientation
+///    (`Layer::validate_mapping` accepts either slot, since detection has
+///    not run yet)
+/// 4. Flips mappings for transposed layers
+/// 5. Flips type_info column names to match flipped mappings
 ///
 /// Must be called BEFORE building base queries, since build_layer_base_query
 /// uses layer.mappings to create SQL like `column AS __ggsql_aes_pos1__`.
@@ -918,7 +923,7 @@ pub fn resolve_orientations(
     scales: &[Scale],
     layer_type_info: &mut [Vec<super::schema::TypeInfo>],
     aesthetic_ctx: &AestheticContext,
-) {
+) -> Result<()> {
     for (layer_idx, layer) in layers.iter_mut().enumerate() {
         let orientation = resolve_orientation(layer, scales);
         // Store resolved orientation in parameters for downstream use (writers need it)
@@ -926,6 +931,11 @@ pub fn resolve_orientations(
             "orientation".to_string(),
             ParameterValue::String(orientation.to_string()),
         );
+        // With the orientation resolved, check required position aesthetics
+        // exactly (validate_mapping accepts either slot, since detection has
+        // not run yet). Mappings are still in user orientation here.
+        validate_required_positions(layer, aesthetic_ctx, is_transposed(layer))
+            .map_err(|e| GgsqlError::ValidationError(format!("Layer {}: {}", layer_idx + 1, e)))?;
         if is_transposed(layer) {
             flip_position_aesthetics(&mut layer.mappings.aesthetics);
             // Also flip column names in type_info to match the flipped mappings
@@ -941,6 +951,7 @@ pub fn resolve_orientations(
             }
         }
     }
+    Ok(())
 }
 
 #[cfg(test)]
