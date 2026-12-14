@@ -1,5 +1,14 @@
 ## Unreleased
 
+### Added
+
+- The line, path, area, ribbon and polygon layers accept an
+  `interpolate` setting selecting how their vertices are connected:
+  `'linear'` (the default, straight segments), `'bspline'` (an approximating
+  B-spline), `'s9'`, or `'catmull-rom'` (splines passing through every
+  point). The plot renderer fits each family with its own spline geom; the
+  Vega-Lite writer maps them onto its closest mark interpolations.
+
 ### Changed
 
 - The plot renderer dependency (the backend of the `png`, `jpeg`, `tiff`,

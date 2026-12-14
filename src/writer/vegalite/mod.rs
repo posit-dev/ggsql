@@ -230,6 +230,9 @@ fn build_layers(
         // Apply geom-specific spec modifications via renderer
         renderer.modify_spec(&mut layer_spec, layer, &context)?;
 
+        // The `interpolate` setting becomes the mark's interpolation method.
+        layer::apply_interpolate(&mut layer_spec, layer);
+
         // Finalize the layer (may expand into multiple layers for composite geoms)
         let final_layers = renderer.finalize(layer_spec, layer, data_key, prepared, &context)?;
         layers.extend(final_layers);
@@ -1565,6 +1568,67 @@ mod tests {
         assert_eq!(vl_spec["title"], "My Chart");
         assert_eq!(vl_spec["layer"][0]["mark"]["type"], "line");
         assert_eq!(vl_spec["layer"][0]["mark"]["clip"], true);
+    }
+
+    #[cfg(feature = "duckdb")]
+    #[test]
+    fn test_interpolate_setting_reaches_mark() {
+        use crate::execute;
+        use crate::reader::DuckDBReader;
+
+        let reader = DuckDBReader::from_connection_string("duckdb://memory").unwrap();
+        let mark_interpolate = |query: &str| -> Option<String> {
+            let prepared = execute::prepare_data_with_reader(query, &reader).unwrap();
+            let writer = VegaLiteWriter::new();
+            let json_str = writer
+                .write_plot(&prepared.specs[0], &prepared.data)
+                .unwrap();
+            let vl_spec: Value = serde_json::from_str(&json_str).unwrap();
+            vl_spec["layer"][0]["mark"]["interpolate"]
+                .as_str()
+                .map(str::to_string)
+        };
+
+        // Open marks: the spline families map to their Vega-Lite counterparts.
+        let line = |setting: &str| {
+            format!(
+                "SELECT x, y FROM (VALUES (0,0),(1,2),(2,1),(3,3)) t(x, y) \
+                 VISUALISE x AS x, y AS y DRAW line SETTING interpolate => '{setting}'"
+            )
+        };
+        assert_eq!(mark_interpolate(&line("bspline")).as_deref(), Some("basis"));
+        assert_eq!(mark_interpolate(&line("s9")).as_deref(), Some("natural"));
+        assert_eq!(
+            mark_interpolate(&line("catmull-rom")).as_deref(),
+            Some("catmull-rom")
+        );
+        // The default sets nothing (Vega-Lite's default is already linear).
+        assert_eq!(
+            mark_interpolate(
+                "SELECT x, y FROM (VALUES (0,0),(1,2),(2,1)) t(x, y) \
+                 VISUALISE x AS x, y AS y DRAW line"
+            ),
+            None
+        );
+        // A band takes the open variants too.
+        assert_eq!(
+            mark_interpolate(
+                "SELECT x, ymin, ymax FROM (VALUES (0,0,1),(1,1,3),(2,0,2)) t(x, ymin, ymax) \
+                 VISUALISE x AS x, ymin AS ymin, ymax AS ymax \
+                 DRAW ribbon SETTING interpolate => 'catmull-rom'"
+            )
+            .as_deref(),
+            Some("catmull-rom")
+        );
+        // A polygon is a closed mark: Catmull-Rom is a zero-tension cardinal.
+        assert_eq!(
+            mark_interpolate(
+                "SELECT x, y FROM (VALUES (0,0),(2,0),(1,2)) t(x, y) \
+                 VISUALISE x AS x, y AS y DRAW polygon SETTING interpolate => 'catmull-rom'"
+            )
+            .as_deref(),
+            Some("cardinal-closed")
+        );
     }
 
     #[cfg(feature = "duckdb")]

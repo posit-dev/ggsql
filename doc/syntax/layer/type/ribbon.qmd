@@ -24,6 +24,7 @@ The following aesthetics are recognised by the ribbon layer.
 ## Settings
 * `linecap`: The style of line endings, including the ends of dashes in dashed lines. One of `'butt'` (default), `'round'`, or `'square'`.
 * `linejoin`: The style of corners where line segments meet. One of `'miter'`/`'mitre'` (default), `'round'`, or `'bevel'`.
+* `interpolate`: How the points of the band's edge curves are connected. One of `'linear'` (default, straight segments), `'bspline'` (an approximating B-spline), `'s9'`, or `'catmull-rom'` (splines passing through every point).
 * `position`: Position adjustment. One of `'identity'` (default), `'stack'`, `'dodge'`, or `'jitter'`
 * `aggregate` Aggregation functions to apply per group: 
     * `null` apply no group aggregation (default).
@@ -71,4 +72,13 @@ Use aggregation to calculate bounds on the fly. The two untargeted aggregation f
 VISUALISE Day AS x, Temp AS ymin, Temp AS ymax FROM ggsql:airquality
 DRAW ribbon
   SETTING aggregate => ('min', 'max')
+```
+
+Set `interpolate` to smooth the ribbon's edge curves with a spline.
+
+```{ggsql}
+VISUALISE FROM ggsql:airquality
+DRAW ribbon
+  MAPPING Date AS x, Wind AS ymin, Temp AS ymax
+  SETTING interpolate => 's9'
 ```

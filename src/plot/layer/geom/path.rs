@@ -41,6 +41,7 @@ impl GeomTrait for Path {
             },
             super::types::LINECAP_PARAM,
             super::types::LINEJOIN_PARAM,
+            super::types::INTERPOLATE_PARAM,
         ];
         PARAMS
     }

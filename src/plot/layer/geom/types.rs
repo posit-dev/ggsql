@@ -68,6 +68,21 @@ pub const LINEJOIN_PARAM: ParamDefinition = ParamDefinition {
     constraint: ParamConstraint::string_option(LINEJOIN_VALUES),
 };
 
+/// Interpolation method values for the `interpolate` parameter: how the
+/// vertices of a line, band, or polygon layer are connected. `linear` joins
+/// them with straight segments; `bspline` fits an approximating B-spline;
+/// `s9` and `catmull-rom` fit splines passing through every point.
+pub const INTERPOLATE_VALUES: &[&str] = &["linear", "bspline", "s9", "catmull-rom"];
+
+/// Shared `interpolate` parameter definition for geoms drawn as a polyline,
+/// a band between two polylines, or a polygon outline. A `linear` default
+/// keeps the straight-segment behaviour.
+pub const INTERPOLATE_PARAM: ParamDefinition = ParamDefinition {
+    name: "interpolate",
+    default: DefaultParamValue::String("linear"),
+    constraint: ParamConstraint::string_option(INTERPOLATE_VALUES),
+};
+
 /// Default aesthetic values for a geom type
 ///
 /// This struct describes which aesthetics a geom supports, requires, and their default values.

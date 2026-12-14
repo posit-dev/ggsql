@@ -5,15 +5,32 @@
 
 use std::collections::HashMap;
 
+use hephaestus::plot::{
+    Plot as HPlot, RibbonBSplineGeom, RibbonCatmullRomGeom, RibbonGeom, RibbonS9Geom,
+};
 use zygos::color::rgb8;
 
 use super::super::channels::{aesthetic_column_name, build_group_keys, column_to_f64};
 use super::super::scales::RangeKind;
 use super::super::wiring::{
-    stroke_style_constants, Ctx, GeomSpec, LegendKind, MatDefault, MaterialSpec, PanelAxis,
-    PositionSpec,
+    build_and_add, stroke_style_constants, Ctx, GeomSpec, LegendKind, MatDefault, MaterialSpec,
+    PanelAxis, PositionSpec,
 };
+use super::{interpolation, Interpolation};
 use crate::plot::layer::geom::GeomType;
+use crate::Result;
+
+/// Draw the layer: a filled band between two polylines, or between two spline
+/// boundary curves when `interpolate` selects one of the spline families.
+pub fn build(plot: &mut HPlot, ctx: &Ctx) -> Result<()> {
+    let spec = spec(ctx);
+    match interpolation(ctx.layer) {
+        Interpolation::Linear => build_and_add::<RibbonGeom>(plot, spec, ctx),
+        Interpolation::BSpline => build_and_add::<RibbonBSplineGeom>(plot, spec, ctx),
+        Interpolation::S9 => build_and_add::<RibbonS9Geom>(plot, spec, ctx),
+        Interpolation::CatmullRom => build_and_add::<RibbonCatmullRomGeom>(plot, spec, ctx),
+    }
+}
 
 pub fn spec(ctx: &Ctx) -> GeomSpec {
     let ribbon = ctx.layer.geom.geom_type() == GeomType::Ribbon;

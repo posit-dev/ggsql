@@ -42,6 +42,7 @@ impl GeomTrait for Polygon {
             },
             super::types::LINECAP_PARAM,
             super::types::LINEJOIN_PARAM,
+            super::types::INTERPOLATE_PARAM,
         ];
         PARAMS
     }

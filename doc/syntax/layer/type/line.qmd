@@ -22,6 +22,7 @@ The following aesthetics are recognised by the line layer.
 ## Settings
 * `linecap`: The style of line endings, including the ends of dashes in dashed lines. One of `'butt'` (default), `'round'`, or `'square'`.
 * `linejoin`: The style of corners where line segments meet. One of `'miter'`/`'mitre'` (default), `'round'`, or `'bevel'`.
+* `interpolate`: How the points of each line are connected. One of `'linear'` (default, straight segments), `'bspline'` (an approximating B-spline), `'s9'`, or `'catmull-rom'` (splines passing through every point).
 * `position`: Position adjustment. One of `'identity'` (default), `'stack'`, `'dodge'`, or `'jitter'`
 * `orientation`: The orientation of the layer, see the [Orientation section](#orientation). One of the following:
     * `'aligned'` to align the layer's primary axis with the coordinate system's first axis.
@@ -107,4 +108,13 @@ DRAW line
   REMAPPING aggregate AS stroke
   SETTING aggregate => ('y:min', 'y:max')
 DRAW point
+```
+
+Set `interpolate` to connect the points with a spline instead of straight segments.
+
+```{ggsql}
+VISUALISE FROM ggsql:airquality
+DRAW line
+  MAPPING Date AS x, Temp AS y
+  SETTING interpolate => 'catmull-rom'
 ```
