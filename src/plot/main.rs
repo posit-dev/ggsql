@@ -171,13 +171,12 @@ impl Plot {
         }));
 
         if let Some(facet) = &self.facet {
-            // `free` is validated against the coord's position names; without
-            // a PROJECT clause those are the cartesian x/y.
-            let names = self
-                .project
-                .as_ref()
-                .map(Projection::position_names)
-                .unwrap_or_else(|| vec!["x", "y"]);
+            // `free` is validated against the coord's position names.
+            let names: Vec<&str> = aesthetic_ctx
+                .user_position()
+                .iter()
+                .map(String::as_str)
+                .collect();
             errors.extend(
                 facet
                     .validate(&names)
