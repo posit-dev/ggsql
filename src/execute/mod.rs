@@ -943,7 +943,7 @@ pub struct PreparedData {
 }
 
 /// Execute setup statements (INSTALL, LOAD, SET, etc.) ahead of the main
-/// query. Shared by the Plot and Table pipelines (`prepare_data_with_reader`
+/// query. Shared by the Plot and Table pipelines (`prepare_plot_data`
 /// and `table::resolve_table_with_reader`). Structured DML (CREATE, INSERT,
 /// UPDATE, DELETE) is out of scope here — both pipelines run it separately
 /// via `cte::extract_side_effects`.
@@ -1668,7 +1668,7 @@ mod tests {
         assert!(scale.panels.is_none(), "fixed facet keeps a shared scale");
     }
 
-    // Covers `execute_setup_statements`, shared by `prepare_data_with_reader`
+    // Covers `execute_setup_statements`, shared by `prepare_plot_data`
     // and `table::resolve_table_with_reader` — exercised once here rather
     // than duplicated at each call site.
     #[cfg(feature = "duckdb")]

@@ -91,15 +91,17 @@ Validate query syntax and semantics without executing SQL. Infallible: parse and
 
 - Syntax (parsing)
 - Required aesthetics for each geom type
-- Valid scale types (linear, log10, date, etc.)
+- Valid scale types (continuous, discrete, binned, ordinal, identity) and transforms (log10, sqrt, date, …)
 - Valid project types and properties
 - Valid geom types
 - Valid aesthetic names
 - Valid SETTING parameters
+- Facet layout compatibility between layers and the FACET clause
+- A data source for the first statement (SQL, or FROM)
 
 **Arguments:**
 
-- `query` - The full ggsql query string (SQL + VISUALISE)
+- `query` - The full ggsql query string (SQL + VISUALISE/TABULATE)
 
 **Returns:**
 
@@ -108,7 +110,7 @@ Validate query syntax and semantics without executing SQL. Infallible: parse and
 **Example:**
 
 ```rust
-use ggsql::validate;
+use ggsql::validate::{validate, QueryOutcome};
 
 let resolved = validate("SELECT x, y FROM data VISUALISE x, y DRAW point");
 
@@ -141,7 +143,7 @@ if let QueryOutcome::Resolved { specs, .. } = &resolved.outcome {
 | `validate_plot` | `fn validate_plot(tree: &SourceTree, plot: &Plot) -> Diagnostics` | Plot semantics (step 3) |
 | `validate_table` | `fn validate_table(tree: &SourceTree, table: &Table) -> Diagnostics` | Table semantics (step 3) |
 
-The semantic checks also exist as struct methods — `Plot::validate()`, `Layer::validate()`, `Facet::validate()`, `Table::validate()` — which return raw per-problem messages; the step functions add locations and aggregation.
+The semantic checks also exist as struct methods — `Plot::validate()`, `Layer::validate()`, `Facet::validate()`, `Projection::validate()`, `Table::validate()` — which return raw per-problem messages; the step functions add locations and aggregation.
 
 ---
 
@@ -174,7 +176,9 @@ pub enum QueryOutcome {
 **Example:**
 
 ```rust
-let resolved = ggsql::validate("SELECT 1 as x VISUALISE DRAW point MAPPING x AS x, y AS y");
+use ggsql::validate::{validate, QueryOutcome};
+
+let resolved = validate("SELECT 1 as x VISUALISE DRAW point MAPPING x AS x, y AS y");
 
 assert!(resolved.valid());
 match &resolved.outcome {

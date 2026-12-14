@@ -148,13 +148,13 @@ impl Plot {
 
     /// Validate everything checkable without the query result's schema:
     /// the plot has at least one layer, each layer's mappings, SETTING
-    /// parameters, and `aggregate` setting, plus the facet's properties.
+    /// parameters, and `aggregate` setting, plus the facet's and the
+    /// projection's properties.
     /// Column existence is execution's job.
     /// Returns one message per problem found, prefixed with the layer index
     /// or clause name.
     ///
-    /// Coords need no validation here: their properties are resolved at parse
-    /// time. A scale with an explicit type is fully validated; an inferred
+    /// A scale with an explicit type is fully validated; an inferred
     /// type's checks stay at execution.
     pub fn validate(&self) -> Vec<String> {
         let mut errors: Vec<String> = Vec::new();
