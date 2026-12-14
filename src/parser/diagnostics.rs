@@ -650,25 +650,17 @@ fn diagnose_missing(node: Node, language: &Language) -> Option<ParseDiagnostic> 
 // further back and replay the intermediate nodes through
 // Language::next_state to compute the state the parser would have been in.
 fn find_state_before(node: Node, language: &Language) -> Option<u16> {
-    let mut siblings = Vec::new();
-    let mut prev = node.prev_sibling();
-    while let Some(p) = prev {
-        siblings.push(p);
-        prev = p.prev_sibling();
-    }
+    let siblings = preceding_siblings(node);
 
-    for (idx, sib) in siblings.iter().enumerate() {
+    for (idx, sib) in siblings.iter().enumerate().rev() {
         if sib.is_error() || sib.is_missing() {
             continue;
         }
 
         let state = sib.next_parse_state();
         if is_useful_state(state) {
-            if idx == 0 {
-                return Some(state);
-            }
             let mut current_state = state;
-            for intermediate in siblings[..idx].iter().rev() {
+            for intermediate in &siblings[idx + 1..] {
                 current_state = replay_node_state(language, current_state, *intermediate);
             }
             return Some(current_state);
@@ -680,7 +672,109 @@ fn find_state_before(node: Node, language: &Language) -> Option<u16> {
     // state and would list query-start tokens.
     let parent = node.parent()?;
     parent.parent()?;
+    if let Some(state) = replay_from_clause_entry(parent, node, language) {
+        return Some(state);
+    }
     Some(parent.parse_state())
+}
+
+// Clause keywords are anonymous tokens: they leave no visible child, so an
+// ERROR inside a clause built by error recovery (parse_state 65535) has no
+// state to recover from siblings. Replay the ERROR's preceding siblings
+// from the clause's post-keyword state instead, harvested from a clean
+// parse of a minimal snippet.
+fn replay_from_clause_entry(parent: Node, node: Node, language: &Language) -> Option<u16> {
+    let mut state = clause_entry_state(parent.kind(), language)?;
+
+    for sib in preceding_siblings(node) {
+        if sib.is_error() || sib.is_missing() {
+            return None;
+        }
+        state = replay_node_state(language, state, sib);
+        if !is_useful_state(state) {
+            return None;
+        }
+    }
+    Some(state)
+}
+
+// The node's preceding siblings, in source order.
+fn preceding_siblings(node: Node) -> Vec<Node> {
+    let mut siblings = Vec::new();
+    let mut prev = node.prev_sibling();
+    while let Some(p) = prev {
+        siblings.push(p);
+        prev = p.prev_sibling();
+    }
+    siblings.reverse();
+    siblings
+}
+
+fn clause_entry_state(kind: &str, language: &Language) -> Option<u16> {
+    use std::sync::OnceLock;
+    static ENTRY_STATES: OnceLock<std::collections::HashMap<&'static str, u16>> = OnceLock::new();
+    ENTRY_STATES
+        .get_or_init(|| harvest_clause_entry_states(language))
+        .get(kind)
+        .copied()
+}
+
+// Parse states are grammar-global constants, so the post-keyword state of
+// each clause kind can be read off a clean parse: parse one snippet
+// containing every clause and record the parse_state of each clause's
+// first named child.
+fn harvest_clause_entry_states(
+    language: &Language,
+) -> std::collections::HashMap<&'static str, u16> {
+    const KINDS: [&str; 9] = [
+        "draw_clause",
+        "place_clause",
+        "scale_clause",
+        "scale_from_clause",
+        "scale_to_clause",
+        "scale_via_clause",
+        "facet_clause",
+        "project_clause",
+        "title_clause",
+    ];
+    const SNIPPET: &str = "SELECT a FROM t\nVISUALISE a AS x\nDRAW point\nPLACE point\nSCALE x FROM [0, 1] TO [0, 1] VIA a\nFACET a\nPROJECT TO cartesian\nTITLE main => 't'";
+
+    let mut map = std::collections::HashMap::new();
+    let mut parser = tree_sitter::Parser::new();
+    if parser.set_language(language).is_err() {
+        return map;
+    }
+    if let Some(tree) = parser.parse(SNIPPET, None) {
+        for kind in KINDS {
+            if let Some(state) = entry_state_of(tree.root_node(), kind) {
+                map.insert(kind, state);
+            }
+        }
+    }
+    map
+}
+
+// The parse state of the clause's first named child — the state the parser
+// is in right after the clause keyword.
+fn entry_state_of(node: Node, kind: &str) -> Option<u16> {
+    if node.kind() == kind {
+        let child = node.named_child(0)?;
+        let state = child.parse_state();
+        return is_useful_state(state).then_some(state);
+    }
+    let mut cursor = node.walk();
+    let mut result = None;
+    if cursor.goto_first_child() {
+        loop {
+            if result.is_none() {
+                result = entry_state_of(cursor.node(), kind);
+            }
+            if !cursor.goto_next_sibling() {
+                break;
+            }
+        }
+    }
+    result
 }
 
 fn replay_node_state(language: &Language, mut state: u16, node: Node) -> u16 {
@@ -974,6 +1068,47 @@ mod tests {
         assert!(
             msg.contains("Expected"),
             "should list expected tokens, got: {msg}"
+        );
+    }
+
+    // An ERROR opening a recovery-tainted clause has no parse state to
+    // recover from siblings; the expected list comes from the clause's
+    // post-keyword state instead.
+    #[test]
+    fn test_tainted_scale_clause_lists_scale_expectations() {
+        let diags = collect_diagnostics(
+            "SELECT * FROM t VISUALISE a AS x DRAW point SCALE TYPE continuous x",
+        );
+        assert_eq!(diags.len(), 1, "got: {diags:?}");
+        assert!(
+            diags[0].message.contains("a scale type")
+                && diags[0].message.contains("an aesthetic name"),
+            "got: {}",
+            diags[0].message
+        );
+    }
+
+    #[test]
+    fn test_tainted_draw_clause_lists_geom_type() {
+        let diags = collect_diagnostics("SELECT * FROM t VISUALISE a AS x DRAW foo point");
+        assert_eq!(diags.len(), 1, "got: {diags:?}");
+        assert!(
+            diags[0].message.contains("a geom type"),
+            "got: {}",
+            diags[0].message
+        );
+    }
+
+    #[test]
+    fn test_tainted_scale_to_clause_lists_value_expectations() {
+        let diags = collect_diagnostics(
+            "SELECT * FROM t VISUALISE a AS x DRAW point SCALE x TO foo FROM [0, 1]",
+        );
+        assert!(!diags.is_empty());
+        assert!(
+            diags[0].message.contains("Expected"),
+            "got: {}",
+            diags[0].message
         );
     }
 
