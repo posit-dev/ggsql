@@ -165,10 +165,13 @@ downcast_fn!(as_time64_ns, Time64NanosecondArray, "Time64(Nanosecond)");
 
 /// Cast an array to a different data type.
 ///
-/// Arrow's `compute::cast` can't cast directly between temporal types (Date32,
-/// Timestamp, Time64) and floating-point types — it only allows going via the
+/// Arrow's `compute::cast` can't cast directly between temporal types (dates,
+/// timestamps, times) and floating-point types — it only allows going via the
 /// integer backing representation. This wrapper bridges the gap so callers can
-/// treat temporal columns as numeric without special-casing every site.
+/// treat temporal columns as numeric without special-casing every site. The
+/// bridged value is the raw backing integer (days for `Date32`, milliseconds
+/// for `Date64`, and so on), so callers mixing temporal types on one axis must
+/// still reconcile units themselves.
 pub fn cast_array(array: &ArrayRef, to: &DataType) -> Result<ArrayRef> {
     let from = array.data_type();
     let do_cast = |arr: &ArrayRef, dt: &DataType| -> Result<ArrayRef> {
@@ -178,16 +181,20 @@ pub fn cast_array(array: &ArrayRef, to: &DataType) -> Result<ArrayRef> {
 
     let bridge = match (from, to) {
         // Temporal → floating: go via the integer backing type.
-        (DataType::Date32, DataType::Float32 | DataType::Float64) => Some(DataType::Int32),
+        (DataType::Date32 | DataType::Time32(_), DataType::Float32 | DataType::Float64) => {
+            Some(DataType::Int32)
+        }
         (
-            DataType::Timestamp(_, _) | DataType::Time64(_),
+            DataType::Date64 | DataType::Timestamp(_, _) | DataType::Time64(_),
             DataType::Float32 | DataType::Float64,
         ) => Some(DataType::Int64),
         // Floating → temporal: same bridge in reverse.
-        (DataType::Float32 | DataType::Float64, DataType::Date32) => Some(DataType::Int32),
+        (DataType::Float32 | DataType::Float64, DataType::Date32 | DataType::Time32(_)) => {
+            Some(DataType::Int32)
+        }
         (
             DataType::Float32 | DataType::Float64,
-            DataType::Timestamp(_, _) | DataType::Time64(_),
+            DataType::Date64 | DataType::Timestamp(_, _) | DataType::Time64(_),
         ) => Some(DataType::Int64),
         _ => None,
     };
@@ -429,6 +436,30 @@ mod tests {
         // Make sure the reverse also works with a concrete unit/tz.
         let back = cast_array(&casted, &DataType::Timestamp(TimeUnit::Microsecond, None)).unwrap();
         assert!(matches!(back.data_type(), DataType::Timestamp(_, _)));
+    }
+
+    #[test]
+    fn test_cast_date64_to_float64() {
+        // Date64 bridges via its Int64 backing (milliseconds since epoch).
+        let arr: ArrayRef = Arc::new(Date64Array::from(vec![1_704_067_200_000]));
+        let casted = cast_array(&arr, &DataType::Float64).unwrap();
+        let f64_arr = as_f64(&casted).unwrap();
+        assert_eq!(f64_arr.value(0), 1_704_067_200_000.0);
+        let back = cast_array(&casted, &DataType::Date64).unwrap();
+        assert_eq!(back.data_type(), &DataType::Date64);
+    }
+
+    #[test]
+    fn test_cast_time32_to_float64() {
+        // Time32 bridges via its Int32 backing.
+        use arrow::array::Time32SecondArray;
+        use arrow::datatypes::TimeUnit;
+        let arr: ArrayRef = Arc::new(Time32SecondArray::from(vec![3600, 86399]));
+        let casted = cast_array(&arr, &DataType::Float64).unwrap();
+        let f64_arr = as_f64(&casted).unwrap();
+        assert_eq!(f64_arr.value(0), 3600.0);
+        let back = cast_array(&casted, &DataType::Time32(TimeUnit::Second)).unwrap();
+        assert_eq!(back.data_type(), &DataType::Time32(TimeUnit::Second));
     }
 
     #[test]
