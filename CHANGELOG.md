@@ -1,5 +1,11 @@
 ## Unreleased
 
+### Added
+
+- `SCALE` settings `breaks` and `minor_breaks` now reject invalid temporal
+  interval strings (e.g. `'2 moths'`) with a validation error, instead of
+  silently falling back to default breaks (#596).
+
 ### Changed
 
 - The plot renderer dependency (the backend of the `png`, `jpeg`, `tiff`,

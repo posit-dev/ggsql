@@ -247,6 +247,18 @@ pub fn validate(query: &str) -> Result<Validated> {
 
     // Validate the plot, when the resolved spec is one.
     if let Some(plot) = first_plot {
+        // Validate explicit SCALE clauses (e.g. temporal interval strings for
+        // breaks).
+        let aesthetic_ctx = plot.get_aesthetic_context();
+        for scale in &plot.scales {
+            errors.extend(scale.validate(&aesthetic_ctx).into_iter().map(|message| {
+                ValidationError {
+                    message,
+                    location: None,
+                }
+            }));
+        }
+
         // Validate each layer
         for (layer_idx, layer) in plot.layers.iter().enumerate() {
             let context = format!("Layer {}", layer_idx + 1);
@@ -376,6 +388,28 @@ mod tests {
         assert!(validated.visual().is_empty());
         assert!(validated.tree().is_none());
         assert!(validated.valid());
+    }
+
+    #[test]
+    fn test_validate_rejects_invalid_temporal_interval_breaks() {
+        let validated = validate(
+            "SELECT Date, Temp FROM airquality VISUALISE Date AS x, Temp AS y DRAW line SCALE x SETTING breaks => '2 moths'",
+        )
+        .unwrap();
+        assert!(!validated.valid());
+        assert!(validated
+            .errors()
+            .iter()
+            .any(|e| e.message.contains("2 moths")));
+    }
+
+    #[test]
+    fn test_validate_accepts_valid_temporal_interval_breaks() {
+        let validated = validate(
+            "SELECT Date, Temp FROM airquality VISUALISE Date AS x, Temp AS y DRAW line SCALE x SETTING breaks => '2 months'",
+        )
+        .unwrap();
+        assert!(validated.valid(), "{:?}", validated.errors());
     }
 
     #[test]

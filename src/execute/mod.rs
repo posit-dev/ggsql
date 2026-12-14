@@ -1315,6 +1315,15 @@ pub fn prepare_data_with_reader(query: &str, reader: &dyn Reader) -> Result<Prep
         &specs[0].aesthetic_context,
     )?;
 
+    // Validate explicit SCALE clauses (e.g. temporal interval strings for
+    // breaks) — a typo here would otherwise silently fall back to defaults.
+    let scale_ctx = specs[0].get_aesthetic_context();
+    for scale in &specs[0].scales {
+        if let Some(e) = scale.validate(&scale_ctx).into_iter().next() {
+            return Err(GgsqlError::ValidationError(e));
+        }
+    }
+
     // Allow geoms to adjust mappings based on their specific logic
     // (e.g., rule geom converts pos1/pos2 to AnnotationColumn when slope is present)
     for spec in &mut specs {

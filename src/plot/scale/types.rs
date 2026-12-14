@@ -130,6 +130,33 @@ impl Scale {
         )
     }
 
+    /// Validate everything checkable without the query result's schema.
+    /// Returns one message per problem found, prefixed with the user-facing
+    /// aesthetic name (scale aesthetics are internal by validation time).
+    pub fn validate(&self, aesthetic_context: &crate::plot::AestheticContext) -> Vec<String> {
+        let mut errors = Vec::new();
+        let display = aesthetic_context.map_internal_to_user(&self.aesthetic);
+
+        // A string value for `breaks` or `minor_breaks` is only meaningful as
+        // a temporal interval (`'month'`, `'2 months'`), so an unparseable
+        // string is a typo — report it rather than silently falling back to
+        // default breaks.
+        for setting in ["breaks", "minor_breaks"] {
+            if let Some(ParameterValue::String(value)) = self.properties.get(setting) {
+                if super::breaks::parse_temporal_interval(value).is_none() {
+                    errors.push(format!(
+                        "SCALE {display}: invalid temporal interval '{value}' for setting \
+                         '{setting}': expected a calendar unit (second, minute, hour, day, \
+                         week, month, year), optionally preceded by a whole number, \
+                         e.g. '2 months'"
+                    ));
+                }
+            }
+        }
+
+        errors
+    }
+
     /// Numeric break positions (after resolution).
     ///
     /// Delegates to the scale type for type-specific logic (e.g. discrete
@@ -528,6 +555,60 @@ mod tests {
         );
         assert_eq!(s.numeric_breaks(), vec![20.0, 40.0]);
         assert_eq!(s.numeric_domain(), Some((10.0, 50.0)));
+    }
+
+    // =========================================================================
+    // validate()
+    // =========================================================================
+
+    fn ctx() -> crate::plot::AestheticContext {
+        crate::plot::AestheticContext::from_static(&["x", "y"], &["panel"])
+    }
+
+    #[test]
+    fn validate_accepts_a_temporal_interval() {
+        let mut s = continuous_scale((0.0, 100.0), vec![]);
+        s.properties.insert(
+            "breaks".to_string(),
+            ParameterValue::String("2 months".to_string()),
+        );
+        s.properties.insert(
+            "minor_breaks".to_string(),
+            ParameterValue::String("week".to_string()),
+        );
+        assert!(s.validate(&ctx()).is_empty());
+    }
+
+    #[test]
+    fn validate_accepts_non_string_breaks() {
+        let mut s = continuous_scale((0.0, 100.0), vec![25.0, 50.0, 75.0]);
+        s.properties
+            .insert("minor_breaks".to_string(), ParameterValue::Number(4.0));
+        assert!(s.validate(&ctx()).is_empty());
+    }
+
+    #[test]
+    fn validate_rejects_a_misspelled_interval() {
+        let mut s = continuous_scale((0.0, 100.0), vec![]);
+        s.properties.insert(
+            "breaks".to_string(),
+            ParameterValue::String("2 moths".to_string()),
+        );
+        let errors = s.validate(&ctx());
+        assert!(errors
+            .iter()
+            .any(|e| e.contains("SCALE x: invalid temporal interval '2 moths'")));
+    }
+
+    #[test]
+    fn validate_rejects_an_invalid_minor_breaks_interval() {
+        let mut s = continuous_scale((0.0, 100.0), vec![]);
+        s.properties.insert(
+            "minor_breaks".to_string(),
+            ParameterValue::String("fortnight".to_string()),
+        );
+        let errors = s.validate(&ctx());
+        assert!(errors.iter().any(|e| e.contains("minor_breaks")));
     }
 
     // =========================================================================
