@@ -85,7 +85,7 @@ let result = writer.render(&spec)?;
 pub fn validate(query: &str) -> ResolvedQuery
 ```
 
-Validate query syntax and semantics without executing SQL. Infallible: parse and build failures are reported through the returned diagnostics, alongside the tree/specs that did get built.
+Validate query syntax and semantics without executing SQL. Infallible: parse and build failures land in `QueryOutcome::Failed` with the reason in the diagnostics; on success the tree and specs are in `QueryOutcome::Resolved`.
 
 **What is validated:**
 
@@ -103,7 +103,7 @@ Validate query syntax and semantics without executing SQL. Infallible: parse and
 
 **Returns:**
 
-- `ResolvedQuery` - the parse tree, built specs, and diagnostics
+- `ResolvedQuery` - the resolution outcome (tree + specs, or failure) and diagnostics
 
 **Example:**
 
@@ -120,7 +120,7 @@ if !resolved.valid() {
 }
 
 // Inspect query structure
-if let Some(specs) = &resolved.specs {
+if let QueryOutcome::Resolved { specs, .. } = &resolved.outcome {
     println!("Statements: {}", specs.len());
 }
 ```
@@ -153,9 +153,13 @@ Result of `validate()` — query inspection and validation without SQL execution
 
 ```rust
 pub struct ResolvedQuery {
-    pub tree: Option<SourceTree>,      // None only when parsing failed entirely
-    pub specs: Option<Vec<Spec>>,      // None when the AST could not be built
+    pub outcome: QueryOutcome,
     pub diagnostics: Diagnostics,
+}
+
+pub enum QueryOutcome {
+    Failed,                                          // parse or AST build failed; see diagnostics
+    Resolved { tree: SourceTree, specs: Vec<Spec> }, // specs empty for a SQL-only query
 }
 ```
 
@@ -173,8 +177,10 @@ pub struct ResolvedQuery {
 let resolved = ggsql::validate("SELECT 1 as x VISUALISE DRAW point MAPPING x AS x, y AS y");
 
 assert!(resolved.valid());
-assert!(resolved.tree.is_some());
-assert_eq!(resolved.specs.as_ref().map(Vec::len), Some(1));
+match &resolved.outcome {
+    QueryOutcome::Resolved { specs, .. } => assert_eq!(specs.len(), 1),
+    QueryOutcome::Failed => unreachable!(),
+}
 ```
 
 ---

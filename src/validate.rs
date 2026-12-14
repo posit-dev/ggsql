@@ -4,22 +4,31 @@
 //! any SQL. Use this for IDE integration, syntax checking, and query inspection.
 
 use crate::parser::{self, SourceTree};
-use crate::{GgsqlError, Plot, Spec, Table};
+use crate::{GgsqlError, Plot, Result, Spec, Table};
 
 // ============================================================================
 // Core Types
 // ============================================================================
 
 /// Result of `validate()` — query inspection and validation without SQL execution.
+#[derive(Debug)]
 pub struct ResolvedQuery {
-    /// The parsed source tree; `None` only when the query could not be
-    /// parsed at all.
-    pub tree: Option<SourceTree>,
-    /// The built specs; `None` when the AST could not be built (a SQL-only
-    /// query yields `Some(vec![])`).
-    pub specs: Option<Vec<Spec>>,
+    /// How far resolution got.
+    pub outcome: QueryOutcome,
     /// The diagnostics gathered during resolution.
     pub diagnostics: Diagnostics,
+}
+
+/// The resolution artifacts. Only the two reachable states are represented:
+/// nothing but diagnostics on failure, tree and specs on success. To inspect
+/// partial progress (a tree whose specs failed to build), compose the step
+/// functions (`resolve_query`, `resolve_specs`) instead.
+#[derive(Debug)]
+pub enum QueryOutcome {
+    /// Parsing or AST construction failed; the diagnostics carry the reason.
+    Failed,
+    /// Tree and specs both built. `specs` is empty for a SQL-only query.
+    Resolved { tree: SourceTree, specs: Vec<Spec> },
 }
 
 impl ResolvedQuery {
@@ -37,9 +46,22 @@ impl ResolvedQuery {
     pub fn warnings(&self) -> &[ValidationWarning] {
         self.diagnostics.warnings()
     }
+
+    /// Error out on the diagnostics, then hand over the specs — with the
+    /// tree alongside, which execution still needs for the SQL text.
+    pub(crate) fn into_specs(self) -> Result<(SourceTree, Vec<Spec>)> {
+        self.diagnostics.check()?;
+        match self.outcome {
+            QueryOutcome::Resolved { tree, specs } => Ok((tree, specs)),
+            // `Failed` only accompanies a diagnostics error, which check()
+            // returned.
+            QueryOutcome::Failed => unreachable!("diagnostics checked"),
+        }
+    }
 }
 
 /// Errors and warnings produced by a resolution or validation step.
+#[derive(Debug)]
 pub struct Diagnostics {
     errors: Vec<ValidationError>,
     warnings: Vec<ValidationWarning>,
@@ -70,7 +92,7 @@ impl Diagnostics {
     }
 
     /// `Err` with the joined error messages when invalid, `Ok` when valid.
-    pub fn check(&self) -> Result<(), GgsqlError> {
+    pub fn check(&self) -> Result<()> {
         if self.valid() {
             return Ok(());
         }
@@ -145,9 +167,9 @@ fn has_error_ancestor(node: &tree_sitter::Node) -> bool {
 
 /// Resolution step 1: build the source tree from a query string.
 ///
-/// The tree is returned even when it contains errors, so callers can inspect
-/// how far parsing got; diagnostics describe what went wrong. `None` is
-/// returned only when the tree cannot be built at all.
+/// The tree is returned even when it contains errors, for callers inspecting
+/// how far parsing got (`validate()` discards it into `QueryOutcome::Failed`).
+/// `None` is returned only when the tree cannot be built at all.
 pub fn resolve_query(query: &str) -> (Option<SourceTree>, Diagnostics) {
     let mut diagnostics = Diagnostics::new();
 
@@ -295,19 +317,11 @@ pub fn validate_table(source_tree: &SourceTree, table: &Table) -> Diagnostics {
 pub fn validate(query: &str) -> ResolvedQuery {
     let (tree, mut diagnostics) = resolve_query(query);
 
-    // Parse diagnostics are fatal for the remaining steps.
-    if !diagnostics.valid() {
+    // Parse diagnostics are fatal for the remaining steps, and resolve_query
+    // with no errors always yields a tree.
+    let Some(source_tree) = tree.filter(|_| diagnostics.valid()) else {
         return ResolvedQuery {
-            tree,
-            specs: None,
-            diagnostics,
-        };
-    }
-    // resolve_query with no errors always yields a tree.
-    let Some(source_tree) = tree else {
-        return ResolvedQuery {
-            tree: None,
-            specs: None,
+            outcome: QueryOutcome::Failed,
             diagnostics,
         };
     };
@@ -318,8 +332,7 @@ pub fn validate(query: &str) -> ResolvedQuery {
     diagnostics.extend(spec_diagnostics);
     let Some(specs) = specs else {
         return ResolvedQuery {
-            tree: Some(source_tree),
-            specs: None,
+            outcome: QueryOutcome::Failed,
             diagnostics,
         };
     };
@@ -345,8 +358,10 @@ pub fn validate(query: &str) -> ResolvedQuery {
     diagnostics.extend(semantic_diagnostics);
 
     ResolvedQuery {
-        tree: Some(source_tree),
-        specs: Some(specs),
+        outcome: QueryOutcome::Resolved {
+            tree: source_tree,
+            specs,
+        },
         diagnostics,
     }
 }
@@ -355,20 +370,26 @@ pub fn validate(query: &str) -> ResolvedQuery {
 mod tests {
     use super::*;
 
+    /// The tree of a successfully resolved query.
+    fn tree(validated: &ResolvedQuery) -> &SourceTree {
+        match &validated.outcome {
+            QueryOutcome::Resolved { tree, .. } => tree,
+            QueryOutcome::Failed => panic!("expected Resolved, got Failed"),
+        }
+    }
+
     #[test]
     fn test_validate_with_visual() {
         let validated =
             validate("SELECT 1 as x, 2 as y VISUALISE DRAW point MAPPING x AS x, y AS y");
-        assert!(validated.tree.as_ref().is_some_and(SourceTree::has_spec));
-        assert!(validated.tree.is_some());
+        assert!(tree(&validated).has_spec());
         assert!(validated.valid());
     }
 
     #[test]
     fn test_validate_without_visual() {
         let validated = validate("SELECT 1 as x, 2 as y");
-        assert!(!validated.tree.as_ref().is_some_and(SourceTree::has_spec));
-        assert!(validated.tree.is_some());
+        assert!(!tree(&validated).has_spec());
         assert!(validated.valid());
     }
 
@@ -414,7 +435,7 @@ mod tests {
         // "SELECT * FROM <source>" the same way it does for VISUALISE FROM),
         // so it's recognized as having a Spec and reported valid.
         let validated = validate("TABULATE * FROM sales");
-        assert!(validated.tree.as_ref().is_some_and(SourceTree::has_spec));
+        assert!(tree(&validated).has_spec());
         assert!(validated.valid());
         assert!(validated.errors().is_empty());
     }
@@ -558,7 +579,7 @@ mod tests {
         // `resolve_table_with_reader`'s execution-time rejection of the same
         // query.
         let validated = validate("TABULATE *");
-        assert!(validated.tree.as_ref().is_some_and(SourceTree::has_spec));
+        assert!(tree(&validated).has_spec());
         assert!(!validated.valid());
         assert!(validated.errors()[0].message.contains("no data source"));
     }
@@ -664,7 +685,7 @@ mod tests {
             "string literal containing VISUALISE should be valid: {:?}",
             validated.errors()
         );
-        assert!(!validated.tree.as_ref().is_some_and(SourceTree::has_spec));
+        assert!(!tree(&validated).has_spec());
     }
 
     #[test]
@@ -676,6 +697,6 @@ mod tests {
             "comment containing VISUALISE should be valid: {:?}",
             validated.errors()
         );
-        assert!(!validated.tree.as_ref().is_some_and(SourceTree::has_spec));
+        assert!(!tree(&validated).has_spec());
     }
 }

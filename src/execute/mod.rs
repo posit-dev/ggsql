@@ -966,11 +966,7 @@ pub(crate) fn prepare_plot_data(
     resolved: ResolvedQuery,
     reader: &dyn Reader,
 ) -> Result<PreparedData> {
-    resolved.diagnostics.check()?;
-
-    // `None` only accompanies a diagnostics error, which check() returned.
-    let source_tree = resolved.tree.expect("diagnostics checked");
-    let specs = resolved.specs.expect("diagnostics checked");
+    let (source_tree, specs) = resolved.into_specs()?;
     // `execute_with_reader` dispatches on the first spec's kind, so a Plot
     // is guaranteed here.
     let mut specs: Vec<Plot> = vec![specs

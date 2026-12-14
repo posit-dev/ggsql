@@ -36,7 +36,7 @@ use std::collections::HashMap;
 use crate::execute::{prepare_plot_data, resolve_table_with_reader};
 use crate::plot::{CastTargetType, Plot};
 use crate::table::TableLayout;
-use crate::validate::{validate, ResolvedQuery, ValidationWarning};
+use crate::validate::{validate, QueryOutcome, ResolvedQuery, ValidationWarning};
 use crate::{naming, DataFrame, GgsqlError, Result, Spec};
 
 // =============================================================================
@@ -1930,27 +1930,28 @@ pub(crate) fn resolve_plot_with_reader(
 /// which kind of `Spec` the query's first statement is.
 pub fn execute_with_reader(reader: &dyn Reader, query: &str) -> Result<ResolvedSpec> {
     let resolved = validate(query);
+    resolved.diagnostics.check()?;
 
-    // `None` specs means the parse or AST build failed; the diagnostics
-    // carry the reason.
-    if resolved.specs.is_none() {
-        resolved.diagnostics.check()?;
-        return Err(GgsqlError::ValidationError(
-            "Query could not be parsed".to_string(),
-        ));
-    }
+    // `Failed` only accompanies a diagnostics error, which check() returned.
+    let QueryOutcome::Resolved { specs, .. } = &resolved.outcome else {
+        unreachable!("diagnostics checked")
+    };
 
-    match resolved.specs.as_ref().and_then(|specs| specs.first()) {
-        Some(Spec::Table(_)) => {
-            let resolved = resolve_table_with_reader(resolved, reader)?;
-            Ok(ResolvedSpec::Table(Box::new(resolved)))
+    let first_is_table = match specs.first() {
+        Some(Spec::Table(_)) => true,
+        Some(Spec::Plot(_)) => false,
+        None => {
+            return Err(GgsqlError::ValidationError(
+                "No VISUALISE or TABULATE statement found in query".to_string(),
+            ))
         }
-        Some(Spec::Plot(_)) => {
-            let resolved = resolve_plot_with_reader(reader, resolved)?;
-            Ok(ResolvedSpec::Plot(Box::new(resolved)))
-        }
-        None => Err(GgsqlError::ValidationError(
-            "No VISUALISE or TABULATE statement found in query".to_string(),
-        )),
+    };
+
+    if first_is_table {
+        let resolved = resolve_table_with_reader(resolved, reader)?;
+        Ok(ResolvedSpec::Table(Box::new(resolved)))
+    } else {
+        let resolved = resolve_plot_with_reader(reader, resolved)?;
+        Ok(ResolvedSpec::Plot(Box::new(resolved)))
     }
 }
