@@ -484,15 +484,16 @@ where
 
     // Capture the original row sequence for geoms that connect vertices in
     // row order (path, polygon), so a clause-level ORDER BY can restore
-    // within-group order via a tiebreaker below. ROW_NUMBER() OVER () pins
-    // down the base query's physical row order — the order these geoms
-    // already rely on when there is no ORDER BY.
+    // within-group order via a tiebreaker below. The window's ORDER BY
+    // (SELECT NULL) pins down the base query's physical row order — the
+    // order these geoms already rely on when there is no ORDER BY — while
+    // staying valid on backends that reject a bare OVER () (T-SQL).
     let order_capture;
     let base_query = if layer.geom.preserves_row_order() {
         order_capture = crate::sql::Select::new(dialect)
             .select_star_plus(
                 &[format!(
-                    "ROW_NUMBER() OVER () AS {}",
+                    "ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS {}",
                     dialect.quote_ident(naming::ORDER_COLUMN)
                 )],
                 "__ggsql_ordered__",
