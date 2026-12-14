@@ -75,7 +75,7 @@ There are two transforms relevant to discrete scales and they are only used for 
 The following settings are recognised by discrete scales:
 
 * `reverse`: Reverses the order of the scale. Defaults to `false`
-* `missing` (not available for `x`/`y`): The output value the missing (`null`) level should be mapped to, in the same terms as the scale's output range — e.g. `missing => 'gray'` on a colour scale. Unset by default, in which case the null level takes a range value like any other level.
+* `missing` (not available for `x`/`y`): The output value the missing (`null`) level should be mapped to, in the same terms as the scale's output range — e.g. `missing => 'gray'` on a colour scale. Unset by default, in which case the null level takes a range value like any other level. A `null` listed explicitly in FROM keeps its range slot and wins over this setting.
 
 ### Examples
 

@@ -57,12 +57,13 @@ pub fn build_scale(scale: &GScale, kind: RangeKind) -> Option<HScale> {
     let transform = scale.transform.as_ref().map(|t| t.transform_kind());
 
     // With `SETTING missing => ...` a null category must miss the domain so it
-    // falls through to the scale's `na_value` instead of taking a range slot.
-    let missing = scale.missing_value().is_some();
+    // falls through to the scale's `na_value` instead of taking a range slot —
+    // unless the user listed null in an explicit FROM, which claims the slot.
+    let drop_null = scale.missing_value().is_some() && !explicit_null_level(scale);
 
     let mut hs = match type_kind {
-        ScaleTypeKind::Discrete => scale::discrete(domain_values(Some(scale), missing)),
-        ScaleTypeKind::Ordinal => scale::ordinal(domain_values(Some(scale), missing)),
+        ScaleTypeKind::Discrete => scale::discrete(domain_values(Some(scale), drop_null)),
+        ScaleTypeKind::Ordinal => scale::ordinal(domain_values(Some(scale), drop_null)),
         ScaleTypeKind::Identity => scale::identity(),
         ScaleTypeKind::Binned => {
             let h_transform = transform.and_then(map_transform);
@@ -324,6 +325,17 @@ fn domain_values(scale: Option<&GScale>, drop_null: bool) -> Vec<HValue> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// Whether the scale's domain holds a null the user placed there with an
+/// explicit FROM clause, as opposed to one training appended. An explicit
+/// null claims its range slot, so `SETTING missing => ...` must not take it.
+fn explicit_null_level(scale: &GScale) -> bool {
+    scale.explicit_input_range
+        && scale
+            .input_range
+            .as_ref()
+            .is_some_and(|range| range.iter().any(|e| matches!(e, ArrayElement::Null)))
 }
 
 /// Convert a `missing` setting to the output-space hephaestus value the scale's
@@ -774,6 +786,22 @@ mod tests {
         }
         assert!(temporal_scale(Some(GTransform::Log10), 1.0, 10.0).is_none());
         assert!(temporal_scale(None, 1.0, 10.0).is_none());
+    }
+
+    #[test]
+    fn explicit_null_in_from_keeps_its_range_slot() {
+        // A trained null is implicit, so `missing` may take it from the domain.
+        let mut scale = GScale::new("fill");
+        scale.input_range = Some(vec![ArrayElement::String("a".into()), ArrayElement::Null]);
+        assert!(!explicit_null_level(&scale));
+
+        // The same domain from an explicit FROM keeps its null slot.
+        scale.explicit_input_range = true;
+        assert!(explicit_null_level(&scale));
+
+        // An explicit FROM without null leaves nothing to keep.
+        scale.input_range = Some(vec![ArrayElement::String("a".into())]);
+        assert!(!explicit_null_level(&scale));
     }
 
     #[test]

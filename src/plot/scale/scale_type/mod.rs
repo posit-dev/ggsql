@@ -723,6 +723,14 @@ pub trait ScaleTypeTrait: std::fmt::Debug + std::fmt::Display + Send + Sync {
                 aesthetic
             ));
         }
+        // Facets have their own `missing` setting ('drop'/'repeat'/null) on the
+        // FACET clause; a scale `missing` here would silently do nothing.
+        if is_facet_aesthetic(aesthetic) && properties.contains_key("missing") {
+            return Err(format!(
+                "missing is not valid for facet aesthetics ('{}') — use the FACET clause's missing setting",
+                aesthetic
+            ));
+        }
 
         let resolved = crate::params::resolve_parameters(
             properties,
@@ -3007,6 +3015,16 @@ mod tests {
             .unwrap_err();
         assert!(
             err.contains("missing is only valid for non-position aesthetics"),
+            "unexpected error: {err}"
+        );
+
+        // Rejected on facet aesthetics: facets have their own missing setting.
+        let props = crate::params! { "missing" => "gray" };
+        let err = ScaleType::discrete()
+            .resolve_properties("facet1", &props)
+            .unwrap_err();
+        assert!(
+            err.contains("missing is not valid for facet aesthetics"),
             "unexpected error: {err}"
         );
 

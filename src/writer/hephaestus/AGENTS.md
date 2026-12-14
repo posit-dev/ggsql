@@ -368,7 +368,8 @@ registers nothing rather than fabricating a scale.
   returns it for `Null` / NaN input and for a value outside a categorical
   domain. For a categorical scale `build_scale` also drops the null level from
   the domain it registers, or the sentinel below would match it and take a
-  range slot instead of falling through to `na_value`.
+  range slot instead of falling through to `na_value` — unless the null came
+  from an explicit FROM, which claims its slot and wins over `missing`.
 - **Linetypes go through core's `linetype_to_stroke_dash`**, not hephaestus's
   builtins by name: ggsql resolves an ordinal linetype range to ggplot2-style hex
   patterns, and core's parser is what VL uses, so routing through it is what keeps
