@@ -791,7 +791,8 @@ pub fn coerce_column_to_type(
                                         ArrayElement::from_datetime_string(s).and_then(|e| match e
                                         {
                                             ArrayElement::DateTime(dt) => {
-                                                Some((dt.div_euclid(86_400_000_000)) as i32)
+                                                Some((dt.div_euclid(MICROS_PER_DAY as i64))
+                                                    as i32)
                                             }
                                             _ => None,
                                         })

@@ -126,7 +126,7 @@ pub fn extract_series_value(
             // Millisecond-precision days: convert to days since epoch
             as_date64(col)
                 .ok()
-                .map(|a| ArrayElement::Number(a.value(row) as f64 / 86_400_000.0))
+                .map(|a| ArrayElement::Number(a.value(row) as f64 / MILLIS_PER_DAY))
         }
         DataType::Timestamp(_, _) => {
             // Return numeric microseconds since epoch (for range computation)
@@ -173,8 +173,8 @@ where
         .iter()
         .map(|field| {
             let dtype = field.data_type().clone();
-            let is_discrete = matches!(dtype, DataType::Utf8 | DataType::Boolean)
-                || matches!(dtype, DataType::Dictionary(_, _));
+            let is_discrete =
+                DataKind::of(&dtype).is_discrete() || matches!(dtype, DataType::Dictionary(_, _));
             (field.name().clone(), dtype, is_discrete)
         })
         .collect();
@@ -468,6 +468,21 @@ mod tests {
         assert_eq!(schema[0].max, Some(ArrayElement::Number(8.0)));
         assert_eq!(schema[1].min, Some(ArrayElement::Number(1.5)));
         assert_eq!(schema[1].max, Some(ArrayElement::Number(8.5)));
+    }
+
+    /// LargeUtf8 columns are discrete, like Utf8.
+    #[test]
+    fn schema_marks_large_utf8_discrete() {
+        let df = crate::DataFrame::new(vec![(
+            "s",
+            std::sync::Arc::new(arrow::array::LargeStringArray::from(vec!["a"]))
+                as arrow::array::ArrayRef,
+        )])
+        .unwrap();
+        let execute = |_sql: &str| Ok(df.clone());
+        let types = fetch_schema_types("SELECT s FROM t", &execute, &AnsiDialect).unwrap();
+        assert_eq!(types.len(), 1);
+        assert!(types[0].2, "LargeUtf8 should be discrete");
     }
 
     /// A NULL MAX (all-NULL column) mirrors the MIN, matching the degenerate

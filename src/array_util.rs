@@ -16,6 +16,111 @@ use std::sync::Arc;
 use crate::{GgsqlError, Result};
 
 // ============================================================================
+// Type classification
+// ============================================================================
+
+/// The kind of data an Arrow [`DataType`] holds: a factual classification,
+/// free of any consumer's policy.
+///
+/// Every consumer maps [`DataKind`] to its own verdict rather than matching
+/// on [`DataType`] directly, so the dtype lists can't drift between sites.
+/// The policy enums built on top of this, one per layer:
+///
+/// | Enum | Layer | Location |
+/// | --- | --- | --- |
+/// | `TypeFamily` | coercion lattice | `plot/scale/scale_type/mod.rs` |
+/// | `ScaleTypeKind` | rendering behaviour | `plot/scale/scale_type/mod.rs` |
+/// | `CastTargetType` | SQL cast targets | `plot/types.rs` |
+/// | `ArrayElementType` | typed literals | `params.rs` |
+/// | `ValueKind` | SUMMARISE compute units | `execute/table/summary.rs` |
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DataKind {
+    /// `Boolean`
+    Boolean,
+    /// `Int8`–`Int64`, `UInt8`–`UInt64`
+    Integer,
+    /// `Float16`, `Float32`, `Float64`
+    Float,
+    /// `Date32`, `Date64`
+    Date,
+    /// `Timestamp` (any unit or timezone)
+    Timestamp,
+    /// `Time32`, `Time64`
+    Time,
+    /// `Utf8`, `LargeUtf8`, `Utf8View`
+    String,
+    /// Anything else (`Dictionary`, `Decimal`, nested types, …)
+    Other,
+}
+
+impl DataKind {
+    /// Classify an Arrow data type.
+    pub fn of(dtype: &DataType) -> Self {
+        match dtype {
+            DataType::Boolean => Self::Boolean,
+            DataType::Int8
+            | DataType::Int16
+            | DataType::Int32
+            | DataType::Int64
+            | DataType::UInt8
+            | DataType::UInt16
+            | DataType::UInt32
+            | DataType::UInt64 => Self::Integer,
+            DataType::Float16 | DataType::Float32 | DataType::Float64 => Self::Float,
+            DataType::Date32 | DataType::Date64 => Self::Date,
+            DataType::Timestamp(_, _) => Self::Timestamp,
+            DataType::Time32(_) | DataType::Time64(_) => Self::Time,
+            DataType::Utf8 | DataType::LargeUtf8 | DataType::Utf8View => Self::String,
+            _ => Self::Other,
+        }
+    }
+
+    /// Integers and floats. Excludes [`Boolean`](Self::Boolean): consumers
+    /// disagree on whether booleans are numeric (the coercion lattice says
+    /// yes, SUMMARISE says no), so each opts in explicitly.
+    pub fn is_numeric(self) -> bool {
+        matches!(self, Self::Integer | Self::Float)
+    }
+
+    /// Dates, timestamps and times.
+    pub fn is_temporal(self) -> bool {
+        matches!(self, Self::Date | Self::Timestamp | Self::Time)
+    }
+
+    /// The schema-extraction definition of discrete: strings and booleans.
+    /// Scale inference's broader discrete catch-all stays policy and lives
+    /// with the scales. `Dictionary` is [`Other`](Self::Other) here;
+    /// `execute/schema.rs` keeps its explicit dictionary check on top.
+    pub fn is_discrete(self) -> bool {
+        matches!(self, Self::String | Self::Boolean)
+    }
+}
+
+// ============================================================================
+// Temporal unit constants
+// ============================================================================
+
+/// Milliseconds in one day (the `Date64` epoch unit).
+pub const MILLIS_PER_DAY: f64 = 86_400_000.0;
+/// Microseconds in one day (the `Date32` epoch unit, in µs).
+pub const MICROS_PER_DAY: f64 = 86_400_000_000.0;
+/// Microseconds in one second.
+pub const MICROS_PER_SECOND: f64 = 1e6;
+/// Microseconds in one millisecond.
+pub const MICROS_PER_MILLISECOND: f64 = 1e3;
+/// Microseconds in one nanosecond.
+pub const MICROS_PER_NANOSECOND: f64 = 1e-3;
+/// Nanoseconds in one millisecond.
+pub const NANOS_PER_MILLISECOND: f64 = 1e6;
+/// Nanoseconds in one second.
+pub const NANOS_PER_SECOND: f64 = 1e9;
+/// Nanoseconds in one minute.
+pub const NANOS_PER_MINUTE: f64 = 6e10;
+/// Nanoseconds in one hour (the `Time64` epoch unit is nanoseconds since
+/// midnight).
+pub const NANOS_PER_HOUR: f64 = 3.6e12;
+
+// ============================================================================
 // Downcast helpers
 // ============================================================================
 
@@ -343,6 +448,65 @@ mod tests {
         assert_eq!(f64_arr.len(), 3);
         assert_eq!(f64_arr.value(0), 42.0);
         assert_eq!(f64_arr.value(2), 42.0);
+    }
+
+    #[test]
+    fn test_data_kind_classification() {
+        use arrow::datatypes::TimeUnit;
+        let cases: &[(DataType, DataKind)] = &[
+            (DataType::Boolean, DataKind::Boolean),
+            (DataType::Int8, DataKind::Integer),
+            (DataType::Int16, DataKind::Integer),
+            (DataType::Int32, DataKind::Integer),
+            (DataType::Int64, DataKind::Integer),
+            (DataType::UInt8, DataKind::Integer),
+            (DataType::UInt16, DataKind::Integer),
+            (DataType::UInt32, DataKind::Integer),
+            (DataType::UInt64, DataKind::Integer),
+            (DataType::Float32, DataKind::Float),
+            (DataType::Float64, DataKind::Float),
+            (DataType::Date32, DataKind::Date),
+            (DataType::Date64, DataKind::Date),
+            (
+                DataType::Timestamp(TimeUnit::Microsecond, None),
+                DataKind::Timestamp,
+            ),
+            (
+                DataType::Timestamp(TimeUnit::Nanosecond, Some("UTC".into())),
+                DataKind::Timestamp,
+            ),
+            (DataType::Time32(TimeUnit::Second), DataKind::Time),
+            (DataType::Time64(TimeUnit::Nanosecond), DataKind::Time),
+            (DataType::Utf8, DataKind::String),
+            (DataType::LargeUtf8, DataKind::String),
+            (
+                DataType::Dictionary(Box::new(DataType::Int32), Box::new(DataType::Utf8)),
+                DataKind::Other,
+            ),
+        ];
+        for (dtype, kind) in cases {
+            assert_eq!(&DataKind::of(dtype), kind, "{dtype:?}");
+        }
+    }
+
+    #[test]
+    fn test_data_kind_predicates() {
+        use arrow::datatypes::TimeUnit;
+        // Booleans are not numeric; consumers opt in explicitly.
+        assert!(!DataKind::Boolean.is_numeric());
+        assert!(DataKind::Integer.is_numeric());
+        assert!(DataKind::Float.is_numeric());
+        // Date64, Time32 and Time64 classify as temporal everywhere.
+        assert!(DataKind::Date.is_temporal());
+        assert!(DataKind::Timestamp.is_temporal());
+        assert!(DataKind::Time.is_temporal());
+        assert!(!DataKind::of(&DataType::Utf8).is_temporal());
+        // Discrete = strings and booleans.
+        assert!(DataKind::String.is_discrete());
+        assert!(DataKind::Boolean.is_discrete());
+        assert!(DataKind::of(&DataType::LargeUtf8).is_discrete());
+        assert!(!DataKind::of(&DataType::Float64).is_discrete());
+        assert!(!DataKind::of(&DataType::Time32(TimeUnit::Second)).is_discrete());
     }
 
     #[test]

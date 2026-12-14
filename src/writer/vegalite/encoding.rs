@@ -4,13 +4,12 @@
 //! including type inference, scale properties, and title handling.
 
 use super::shape::shape_to_svg_path;
-use crate::array_util::as_str;
+use crate::array_util::{as_str, DataKind};
 use crate::plot::aesthetic::{is_position_aesthetic, AestheticContext};
 use crate::plot::scale::{linetype_to_stroke_dash, ScaleTypeKind};
 use crate::plot::{ParameterValue, Scale};
 use crate::{AestheticValue, DataFrame, GgsqlError, Plot, Result};
 use arrow::array::Array;
-use arrow::datatypes::DataType;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 
@@ -178,25 +177,12 @@ pub(super) fn is_numeric_string_column(array: &arrow::array::ArrayRef) -> bool {
 /// Infer Vega-Lite field type from DataFrame column
 pub(super) fn infer_field_type(df: &DataFrame, field: &str) -> String {
     if let Ok(column) = df.column(field) {
-        match column.data_type() {
-            DataType::Int8
-            | DataType::Int16
-            | DataType::Int32
-            | DataType::Int64
-            | DataType::UInt8
-            | DataType::UInt16
-            | DataType::UInt32
-            | DataType::UInt64
-            | DataType::Float32
-            | DataType::Float64 => "quantitative",
-            DataType::Boolean => "nominal",
-            DataType::Utf8
-                // Check if string column contains numeric values
-                if is_numeric_string_column(column) =>
-            {
-                "quantitative"
-            }
-            DataType::Date32 | DataType::Timestamp(_, _) | DataType::Time64(_) => "temporal",
+        match DataKind::of(column.data_type()) {
+            DataKind::Integer | DataKind::Float => "quantitative",
+            DataKind::Boolean => "nominal",
+            // Check if string column contains numeric values
+            DataKind::String if is_numeric_string_column(column) => "quantitative",
+            DataKind::Date | DataKind::Timestamp | DataKind::Time => "temporal",
             _ => "nominal",
         }
         .to_string()

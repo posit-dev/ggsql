@@ -26,6 +26,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 use super::transform::{Transform, TransformKind};
+use crate::array_util::{DataKind, MICROS_PER_DAY, MICROS_PER_NANOSECOND};
 use crate::plot::aesthetic::{is_facet_aesthetic, is_position_aesthetic};
 use crate::plot::types::{DefaultParamValue, ParamDefinition, Parameters};
 use crate::plot::{ArrayElement, ColumnInfo, ParameterValue};
@@ -1964,10 +1965,14 @@ pub(crate) struct ResolveCommonResult {
 /// Date32 value counts days, a Timestamp value counts microseconds, a
 /// Time64 value counts nanoseconds.
 fn temporal_unit_micros(dtype: &DataType) -> Option<f64> {
-    match dtype {
-        DataType::Date32 | DataType::Date64 => Some(86_400_000_000.0),
-        DataType::Timestamp(_, _) => Some(1.0),
-        DataType::Time64(_) => Some(0.001),
+    match DataKind::of(dtype) {
+        DataKind::Date => Some(MICROS_PER_DAY),
+        DataKind::Timestamp => Some(1.0),
+        // Only Time64: its epoch unit is nanoseconds. Time32 counts seconds
+        // or milliseconds since midnight, so the nanosecond factor would be
+        // wrong; readers never produce Time32, so it stays unhandled rather
+        // than misconverted.
+        DataKind::Time if matches!(dtype, DataType::Time64(_)) => Some(MICROS_PER_NANOSECOND),
         _ => None,
     }
 }
@@ -2254,23 +2259,18 @@ pub enum TypeFamily {
     String,
 }
 
-/// Determine the type family for a Polars DataType.
+/// Determine the type family for an Arrow DataType.
+///
+/// The coercion lattice counts booleans as numeric and coerces unknown types
+/// to String — both are policy; the dtype facts come from [`DataKind`].
 fn type_family(dtype: &DataType) -> TypeFamily {
-    match dtype {
-        DataType::Boolean
-        | DataType::Int8
-        | DataType::Int16
-        | DataType::Int32
-        | DataType::Int64
-        | DataType::UInt8
-        | DataType::UInt16
-        | DataType::UInt32
-        | DataType::UInt64
-        | DataType::Float32
-        | DataType::Float64 => TypeFamily::Numeric,
-        DataType::Date32 | DataType::Timestamp(_, _) | DataType::Time64(_) => TypeFamily::Temporal,
-        DataType::Utf8 => TypeFamily::String,
-        _ => TypeFamily::String, // Unknown types treated as String
+    let kind = DataKind::of(dtype);
+    if kind == DataKind::Boolean || kind.is_numeric() {
+        TypeFamily::Numeric
+    } else if kind.is_temporal() {
+        TypeFamily::Temporal
+    } else {
+        TypeFamily::String
     }
 }
 
@@ -2480,6 +2480,29 @@ pub fn needs_cast(column_dtype: &DataType, target_dtype: &DataType) -> Option<Ca
 mod tests {
     use super::*;
     use arrow::datatypes::TimeUnit;
+
+    #[test]
+    fn temporal_unit_micros_covers_known_units_only() {
+        assert_eq!(
+            temporal_unit_micros(&DataType::Date32),
+            Some(MICROS_PER_DAY)
+        );
+        assert_eq!(
+            temporal_unit_micros(&DataType::Timestamp(TimeUnit::Microsecond, None)),
+            Some(1.0)
+        );
+        assert_eq!(
+            temporal_unit_micros(&DataType::Time64(TimeUnit::Nanosecond)),
+            Some(MICROS_PER_NANOSECOND)
+        );
+        // Time32 counts seconds or milliseconds, not nanoseconds: unhandled
+        // rather than misconverted.
+        assert_eq!(
+            temporal_unit_micros(&DataType::Time32(TimeUnit::Second)),
+            None
+        );
+        assert_eq!(temporal_unit_micros(&DataType::Utf8), None);
+    }
 
     #[test]
     fn check_temporal_domain_rejects_millis_as_days() {

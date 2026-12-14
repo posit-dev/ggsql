@@ -1,5 +1,12 @@
 ## Unreleased
 
+### Fixed
+
+- Columns of Arrow type `LargeUtf8` are now treated as discrete when a scale
+  type is inferred, matching `Utf8`; `Date64` and `Time32` columns now
+  classify as temporal consistently across scale inference and coercion
+  (#621).
+
 ### Changed
 
 - The plot renderer dependency (the backend of the `png`, `jpeg`, `tiff`,
