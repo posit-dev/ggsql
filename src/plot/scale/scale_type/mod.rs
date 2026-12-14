@@ -27,7 +27,7 @@ use std::sync::Arc;
 
 use super::transform::{Transform, TransformKind};
 use crate::plot::aesthetic::{is_facet_aesthetic, is_position_aesthetic};
-use crate::plot::types::{DefaultParamValue, ParamDefinition, Parameters};
+use crate::plot::types::{DefaultParamValue, ParamConstraint, ParamDefinition, Parameters};
 use crate::plot::{ArrayElement, ColumnInfo, ParameterValue};
 
 // Scale type implementations
@@ -712,6 +712,14 @@ pub trait ScaleTypeTrait: std::fmt::Debug + std::fmt::Display + Send + Sync {
         if !is_position && properties.contains_key("expand") {
             return Err(format!(
                 "expand is only valid for position aesthetics, not '{}'",
+                aesthetic
+            ));
+        }
+        // Missing positions are dropped rows, not a mappable output — a
+        // position scale has no output value to offer them.
+        if is_position && properties.contains_key("missing") {
+            return Err(format!(
+                "missing is only valid for non-position aesthetics, not '{}'",
                 aesthetic
             ));
         }
@@ -1580,6 +1588,16 @@ pub const OOB_VALUES_CONTINUOUS: &[&str] = &[OOB_CENSOR, OOB_SQUISH, OOB_KEEP];
 pub const OOB_VALUES_BINNED: &[&str] = &[OOB_CENSOR, OOB_SQUISH];
 /// Valid closed side values for binned data
 pub const CLOSED_VALUES: &[&str] = &["left", "right"];
+
+/// The `missing` property shared by the non-identity scale types: the output
+/// value missing data maps to (ggplot2's `na.value`). Its default is `Null`,
+/// which `resolve_parameters` leaves unset, so "no override" and "explicitly
+/// set to null" read the same way downstream ([`Scale::missing_value`]).
+pub(crate) const MISSING_PROPERTY: ParamDefinition = ParamDefinition {
+    name: "missing",
+    default: DefaultParamValue::Null,
+    constraint: ParamConstraint::string_or_number(),
+};
 
 /// Default oob mode for an aesthetic.
 /// Position aesthetics default to "keep", others default to "censor".
@@ -2949,6 +2967,62 @@ mod tests {
                 aesthetic
             );
         }
+    }
+
+    #[test]
+    fn test_missing_property() {
+        // Unset by default.
+        let resolved = ScaleType::continuous()
+            .resolve_properties("fill", &Parameters::new())
+            .unwrap();
+        assert!(!resolved.contains_key("missing"));
+
+        // String and Number accepted on material aesthetics, for every
+        // non-identity scale type.
+        for st in [
+            ScaleType::continuous(),
+            ScaleType::binned(),
+            ScaleType::discrete(),
+            ScaleType::ordinal(),
+        ] {
+            for value in [
+                ParameterValue::String("gray".into()),
+                ParameterValue::Number(3.0),
+            ] {
+                let mut props = Parameters::new();
+                props.insert("missing".to_string(), value);
+                assert!(
+                    st.resolve_properties("fill", &props).is_ok(),
+                    "{} scale should accept missing",
+                    st.name()
+                );
+            }
+        }
+
+        // Rejected on position aesthetics: a missing position is a dropped
+        // row, not a mappable output.
+        let props = crate::params! { "missing" => "gray" };
+        let err = ScaleType::continuous()
+            .resolve_properties("pos1", &props)
+            .unwrap_err();
+        assert!(
+            err.contains("missing is only valid for non-position aesthetics"),
+            "unexpected error: {err}"
+        );
+
+        // Arrays and booleans rejected.
+        let props = crate::params! { "missing" => true };
+        assert!(ScaleType::continuous()
+            .resolve_properties("fill", &props)
+            .is_err());
+        let mut props = Parameters::new();
+        props.insert(
+            "missing".to_string(),
+            ParameterValue::Array(vec![ArrayElement::Number(1.0)]),
+        );
+        assert!(ScaleType::continuous()
+            .resolve_properties("fill", &props)
+            .is_err());
     }
 
     #[test]

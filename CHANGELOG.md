@@ -1,5 +1,14 @@
 ## Unreleased
 
+### Added
+
+- Scales gained a `missing` setting, the equivalent of ggplot2's `na.value`:
+  `SCALE color SETTING missing => 'gray'` maps missing (`null`) data to a
+  fixed output value instead of leaving it unmapped (continuous/binned) or
+  giving the null level a range slot (discrete/ordinal). Available on
+  continuous, binned, discrete and ordinal scales for non-position
+  aesthetics (#605).
+
 ### Changed
 
 - The plot renderer dependency (the backend of the `png`, `jpeg`, `tiff`,

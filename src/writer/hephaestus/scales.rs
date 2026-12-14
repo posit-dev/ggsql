@@ -56,9 +56,13 @@ pub fn build_scale(scale: &GScale, kind: RangeKind) -> Option<HScale> {
     let type_kind = scale.scale_type.as_ref().map(|st| st.scale_type_kind())?;
     let transform = scale.transform.as_ref().map(|t| t.transform_kind());
 
+    // With `SETTING missing => ...` a null category must miss the domain so it
+    // falls through to the scale's `na_value` instead of taking a range slot.
+    let missing = scale.missing_value().is_some();
+
     let mut hs = match type_kind {
-        ScaleTypeKind::Discrete => scale::discrete(domain_values(Some(scale))),
-        ScaleTypeKind::Ordinal => scale::ordinal(domain_values(Some(scale))),
+        ScaleTypeKind::Discrete => scale::discrete(domain_values(Some(scale), missing)),
+        ScaleTypeKind::Ordinal => scale::ordinal(domain_values(Some(scale), missing)),
         ScaleTypeKind::Identity => scale::identity(),
         ScaleTypeKind::Binned => {
             let h_transform = transform.and_then(map_transform);
@@ -105,6 +109,10 @@ pub fn build_scale(scale: &GScale, kind: RangeKind) -> Option<HScale> {
     // domain — so the two writers order a reversed legend the same way.
     if is_reversed(Some(scale)) {
         hs = hs.with_direction(Direction::Reversed);
+    }
+
+    if let Some(na) = scale.missing_value().and_then(|v| missing_output(v, kind)) {
+        hs = hs.with_na_value(na);
     }
 
     if kind != RangeKind::Position {
@@ -302,12 +310,43 @@ pub fn is_reversed(scale: Option<&GScale>) -> bool {
 
 /// Category domain for a discrete/ordinal scale, as hephaestus values, in the
 /// order ggsql resolved. `reverse` is a direction on the scale rather than a
-/// reordering here — see [`build_scale`].
-fn domain_values(scale: Option<&GScale>) -> Vec<HValue> {
+/// reordering here — see [`build_scale`]. `drop_null` removes the null level
+/// (always trained last) so `SETTING missing => ...` can map it through the
+/// scale's `na_value` rather than through the range.
+fn domain_values(scale: Option<&GScale>, drop_null: bool) -> Vec<HValue> {
     scale
         .and_then(|s| s.input_range.as_ref())
-        .map(|range| range.iter().map(category_value).collect())
+        .map(|range| {
+            range
+                .iter()
+                .filter(|e| !drop_null || !matches!(e, ArrayElement::Null))
+                .map(category_value)
+                .collect()
+        })
         .unwrap_or_default()
+}
+
+/// Convert a `missing` setting to the output-space hephaestus value the scale's
+/// `na_value` wants, exactly as the same value in the scale's output range
+/// would convert. `None` for a value the channel cannot express.
+fn missing_output(value: &ParameterValue, kind: RangeKind) -> Option<HValue> {
+    let element = value.to_array_element();
+    match kind {
+        RangeKind::Color => array_element_to_color(&element).map(HValue::Color),
+        RangeKind::Number => element.to_f64().map(HValue::Number),
+        RangeKind::Shape | RangeKind::Text => {
+            Some(HValue::String(Arc::from(element.to_key_string().as_str())))
+        }
+        RangeKind::Linetype => Some(HValue::Linetype(map_linetype(&element.to_key_string()))),
+        RangeKind::Bool => match value {
+            ParameterValue::Boolean(b) => Some(HValue::Bool(*b)),
+            _ => None,
+        },
+        RangeKind::FontWeight => Some(HValue::Number(parse_font_weight(&element.to_key_string()))),
+        RangeKind::Angle => element.to_f64().map(|d| HValue::Number(d.to_radians())),
+        // Validation rejects `missing` on position aesthetics.
+        RangeKind::Position => None,
+    }
 }
 
 /// A categorical domain entry as a hephaestus value. Identical to
@@ -748,7 +787,7 @@ mod tests {
             ArrayElement::Boolean(false),
             ArrayElement::Boolean(true),
         ]);
-        let domain = domain_values(Some(&scale));
+        let domain = domain_values(Some(&scale), false);
         let expected = [
             HValue::String(Arc::from("false")),
             HValue::String(Arc::from("true")),

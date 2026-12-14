@@ -686,7 +686,7 @@ impl ParameterValue {
     /// Convert a scalar ParameterValue to an ArrayElement.
     ///
     /// Panics if called on an Array variant.
-    fn to_array_element(&self) -> ArrayElement {
+    pub(crate) fn to_array_element(&self) -> ArrayElement {
         match self {
             ParameterValue::Number(num) => ArrayElement::Number(*num),
             ParameterValue::String(s) => ArrayElement::String(s.clone()),
@@ -1039,6 +1039,18 @@ impl ParamConstraint {
     pub const fn string() -> Self {
         Self {
             number: TypeConstraint::Forbidden,
+            string: TypeConstraint::Any,
+            boolean: TypeConstraint::Forbidden,
+            array: TypeConstraint::Forbidden,
+            allow_null: true,
+        }
+    }
+
+    /// String or Number (any value) - for aesthetic-typed values like `missing`,
+    /// where a color aesthetic wants a string and a numeric one a number.
+    pub const fn string_or_number() -> Self {
+        Self {
+            number: TypeConstraint::Any,
             string: TypeConstraint::Any,
             boolean: TypeConstraint::Forbidden,
             array: TypeConstraint::Forbidden,
