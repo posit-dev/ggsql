@@ -35,7 +35,7 @@ use crate::plot::layer::is_transposed;
 use crate::plot::projection::resolve_projection_properties;
 use crate::plot::{AestheticValue, Layer, Scale, ScaleTypeKind, Schema};
 use crate::validate::ResolvedQuery;
-use crate::{DataFrame, DataSource, GgsqlError, Plot, Result, Spec};
+use crate::{DataFrame, GgsqlError, Plot, Result, Spec};
 use std::collections::{HashMap, HashSet};
 
 use crate::reader::Reader;
@@ -158,7 +158,7 @@ fn normalize_column_ref(name: &mut String, schema_names: &[&str]) {
 fn normalize_column_references(specs: &mut [Plot], layer_schemas: &[Schema]) {
     for spec in specs {
         for (layer, schema) in spec.layers.iter_mut().zip(layer_schemas.iter()) {
-            if matches!(layer.source, Some(DataSource::Annotation)) {
+            if layer.is_annotation() {
                 continue;
             }
             let names: Vec<&str> = schema.iter().map(|c| c.name.as_str()).collect();
@@ -218,7 +218,7 @@ fn merge_global_mappings_into_layers(specs: &mut [Plot], layer_schemas: &[Schema
         let aesthetic_ctx = spec.get_aesthetic_context();
         for (layer, schema) in spec.layers.iter_mut().zip(layer_schemas.iter()) {
             // Skip annotation layers - they don't inherit global mappings
-            if matches!(layer.source, Some(DataSource::Annotation)) {
+            if layer.is_annotation() {
                 continue;
             }
 
@@ -2765,7 +2765,7 @@ mod tests {
         let annotation_layer = &result.specs[0].layers[1];
         assert_eq!(annotation_layer.geom, crate::Geom::text());
         assert!(
-            matches!(annotation_layer.source, Some(DataSource::Annotation)),
+            annotation_layer.is_annotation(),
             "PLACE layer should have Annotation source"
         );
 
@@ -2839,7 +2839,7 @@ mod tests {
         let histogram_layer = &result.specs[0].layers[0];
         assert_eq!(histogram_layer.geom, crate::Geom::histogram());
         assert!(
-            matches!(histogram_layer.source, Some(DataSource::Annotation)),
+            histogram_layer.is_annotation(),
             "PLACE layer should have Annotation source"
         );
 
@@ -3016,7 +3016,7 @@ mod tests {
         let text_layer = &result.specs[0].layers[0];
         assert_eq!(text_layer.geom, crate::Geom::text());
         assert!(
-            matches!(text_layer.source, Some(DataSource::Annotation)),
+            text_layer.is_annotation(),
             "PLACE layer should have Annotation source"
         );
 

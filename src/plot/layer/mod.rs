@@ -418,6 +418,11 @@ impl Layer {
         }
     }
 
+    /// Whether this is an annotation layer (a `PLACE` clause).
+    pub fn is_annotation(&self) -> bool {
+        matches!(self.source, Some(DataSource::Annotation))
+    }
+
     /// Parameters that execution promotes to mappings for an annotation
     /// layer (see `execute::layer::process_annotation_layer`): position or
     /// required aesthetics, and arrays of supported aesthetics. Nulls and
@@ -537,7 +542,7 @@ impl Layer {
     ) -> Vec<String> {
         let mut errors = Vec::new();
 
-        let is_annotation = matches!(self.source, Some(DataSource::Annotation));
+        let is_annotation = self.is_annotation();
 
         // Work on a copy that mirrors how execution sees the layer:
         // annotation layers get their position/required/array SETTING

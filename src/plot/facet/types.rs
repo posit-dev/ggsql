@@ -23,6 +23,12 @@ pub(crate) fn validate_layout(
     let mut has_facet1 = false;
     let mut has_facet2 = false;
     for layer in layers.iter() {
+        // Annotation layers carry no facet aesthetics: execution skips them
+        // when merging global mappings, and their promoted SETTINGs are
+        // position/required/array only.
+        if layer.is_annotation() {
+            continue;
+        }
         let merged = layer.with_global_mappings(global_mappings, aesthetic_ctx);
         has_facet1 = has_facet1 || merged.mappings.aesthetics.contains_key("facet1");
         has_facet2 = has_facet2 || merged.mappings.aesthetics.contains_key("facet2");
@@ -420,6 +426,24 @@ mod tests {
 
         let errors = validate_layout(&[layer], &Mappings::new(), &ctx, Some(&facet));
         assert!(errors.iter().any(|e| e.contains("Wrap layout")));
+    }
+
+    #[test]
+    fn validate_layout_ignores_annotation_layers() {
+        // Execution never merges global mappings into annotation layers, so a
+        // global facet mapping with only annotation layers to carry it infers
+        // no grid.
+        let ctx = crate::plot::AestheticContext::from_static(&["x", "y"], &["row", "column"]);
+        let mut layer = point_layer_with(&[]);
+        layer.source = Some(crate::plot::DataSource::Annotation);
+        let mut globals = Mappings::new();
+        globals.insert(
+            "facet2",
+            crate::plot::AestheticValue::standard_column("c".to_string()),
+        );
+
+        let errors = validate_layout(&[layer], &globals, &ctx, None);
+        assert!(errors.is_empty(), "{errors:?}");
     }
 
     #[test]
