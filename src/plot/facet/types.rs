@@ -120,19 +120,21 @@ impl Facet {
     pub fn validate(&self, position_names: &[&str]) -> Vec<String> {
         let mut errors = Vec::new();
 
-        // ncol/nrow are wrap-only: on grid facets they get a targeted error.
+        // ncol/nrow are wrap-only: on grid facets they get a targeted error
+        // and are hidden from validate_parameters, which would also report
+        // them as unknown.
         let defaults = self.layout.default_properties();
+        let mut known = self.properties.clone();
         for key in ["ncol", "nrow"] {
             if self.properties.contains_key(key) && !defaults.iter().any(|p| p.name == key) {
                 errors.push(format!(
                     "Setting '{key}' is only allowed for 1 dimensional facets, not 2 dimensional facets"
                 ));
+                known.remove(key);
             }
         }
 
-        if let Err(e) =
-            crate::params::validate_parameters(&self.properties, defaults, "FACET setting")
-        {
+        if let Err(e) = crate::params::validate_parameters(&known, defaults, "FACET setting") {
             errors.push(e);
         }
 
@@ -342,6 +344,21 @@ mod tests {
             ParameterValue::Array(free.into_iter().map(ArrayElement::Boolean).collect()),
         );
         f
+    }
+
+    #[test]
+    fn validate_reports_grid_ncol_once() {
+        // The wrap-only check reports ncol on a grid facet; the unknown-setting
+        // check must not repeat it under a generic message.
+        let mut f = Facet::new(FacetLayout::Grid {
+            row: vec!["r".to_string()],
+            column: vec!["c".to_string()],
+        });
+        f.properties.insert("ncol".to_string(), 2.0.into());
+
+        let errors = f.validate(&["x", "y"]);
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(errors[0].contains("only allowed for 1 dimensional"));
     }
 
     #[test]
