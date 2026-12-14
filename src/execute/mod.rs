@@ -1387,14 +1387,6 @@ pub(crate) fn prepare_plot_data(
         position::apply_position_adjustments(spec, &mut data_map)?;
     }
 
-    // Validate we have some data (every layer should have its own data)
-    if data_map.is_empty() {
-        return Err(GgsqlError::ValidationError(
-            "No data sources found. Either provide a SQL query or use MAPPING FROM in layers."
-                .to_string(),
-        ));
-    }
-
     // Post-process specs: compute aesthetic labels
     for spec in &mut specs {
         // Compute aesthetic labels (uses first non-constant column, respects user-specified labels)
