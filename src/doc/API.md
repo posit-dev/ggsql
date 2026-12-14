@@ -272,6 +272,9 @@ if let Some(df) = spec.stat_data(1) {
 | `sql`       | `fn sql(&self) -> &str`                         | Main SQL query that was executed |
 | `visual`    | `fn visual(&self) -> &str`                      | Raw VISUALISE text               |
 
+Per-layer SQL is constructed centrally through the dialect layer at execution
+time and is not exposed on the `ResolvedPlot`.
+
 **Example:**
 
 ```rust
