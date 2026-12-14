@@ -286,7 +286,7 @@ impl Layer {
             }
             // A null literal is a removal sentinel (opts out of an inherited
             // global mapping), not a real mapping.
-            if matches!(value, AestheticValue::Literal(ParameterValue::Null)) {
+            if value.is_null_sentinel() {
                 continue;
             }
             if !supported.contains(aesthetic) {
