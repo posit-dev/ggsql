@@ -5,9 +5,18 @@
 - **Breaking** query validation has been reworked to only parse the full query
   once. Generally, it has become more strict and no longer muffles errors
   about misspecified aesthetics.
-    - Removal of `Validated` struct
-    - Signature change to `validate() -> ResolvedQuery`
-    - `prepare_data_with_reader()` no longer public API
+    - `validate()` now returns `ResolvedQuery` instead of `Result<Validated>`.
+      Validity, errors and warnings live on its `diagnostics`; the parse tree
+      and specs are behind `outcome` (`QueryOutcome`)
+    - The `Validated` struct is removed (`sql()`, `visual()`, `has_spec()`,
+      `tree()`, `invalid_reason()`); `SourceTree::extract_sql()` /
+      `extract_spec()` replace `sql()` / `visual()`
+    - `prepare_data_with_reader()`, `resolve_plot_with_reader()` and
+      `resolve_table_with_reader()` are no longer public API
+    - `SourceTree` no longer borrows the query string; `SourceTree::new`
+      takes `impl Into<String>`
+    - `Coord::map()` returns `Result<Self, String>` instead of `Self`
+    - Facet `resolve_properties()` no longer returns a `Result`
     - `VISUALISE` without layers is now an error
 - The VS Code / Positron extension has moved to its own repository,
   [posit-dev/ggsql-vscode](https://github.com/posit-dev/ggsql-vscode), and now
