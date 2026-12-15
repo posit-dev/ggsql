@@ -1,5 +1,9 @@
 ## Unreleased
 
+### Added
+
+- Bundled DuckDB connections now load the ICU extension on open, installing it once per machine when missing (cached in the user’s DuckDB extension directory; failures are ignored, so offline machines keep working). This enables timestamptz arithmetic and casts, `AT TIME ZONE` and locale-aware collations out of the box, matching DuckDB’s own documentation which describes ICU as built in (#591).
+
 ### Changed
 
 - The plot renderer dependency (the backend of the `png`, `jpeg`, `tiff`, `webp`, `svg`, `pdf` and `hep` writers) has been updated to hephaestus 0.6.1. Rendered output is unchanged except that Cartesian axis titles now stand ~2.75pt further off the axis chrome, an upstream fix.

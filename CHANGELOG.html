@@ -295,11 +295,12 @@ gradient teal.
   <ul>
   <li><a href="#unreleased" id="toc-unreleased" class="nav-link active" data-scroll-target="#unreleased">Unreleased</a>
   <ul class="collapse">
+  <li><a href="#added" id="toc-added" class="nav-link" data-scroll-target="#added">Added</a></li>
   <li><a href="#changed" id="toc-changed" class="nav-link" data-scroll-target="#changed">Changed</a></li>
   </ul></li>
   <li><a href="#section" id="toc-section" class="nav-link" data-scroll-target="#section">0.6.0 - 2026-12-07</a>
   <ul class="collapse">
-  <li><a href="#added" id="toc-added" class="nav-link" data-scroll-target="#added">Added</a></li>
+  <li><a href="#added-1" id="toc-added-1" class="nav-link" data-scroll-target="#added-1">Added</a></li>
   <li><a href="#changed-1" id="toc-changed-1" class="nav-link" data-scroll-target="#changed-1">Changed</a></li>
   <li><a href="#fixed" id="toc-fixed" class="nav-link" data-scroll-target="#fixed">Fixed</a></li>
   </ul></li>
@@ -313,7 +314,7 @@ gradient teal.
   </ul></li>
   <li><a href="#section-3" id="toc-section-3" class="nav-link" data-scroll-target="#section-3">0.5.0 - 2026-09-10</a>
   <ul class="collapse">
-  <li><a href="#added-1" id="toc-added-1" class="nav-link" data-scroll-target="#added-1">Added</a></li>
+  <li><a href="#added-2" id="toc-added-2" class="nav-link" data-scroll-target="#added-2">Added</a></li>
   <li><a href="#changed-4" id="toc-changed-4" class="nav-link" data-scroll-target="#changed-4">Changed</a></li>
   <li><a href="#fixed-1" id="toc-fixed-1" class="nav-link" data-scroll-target="#fixed-1">Fixed</a></li>
   </ul></li>
@@ -323,7 +324,7 @@ gradient teal.
   </ul></li>
   <li><a href="#section-5" id="toc-section-5" class="nav-link" data-scroll-target="#section-5">0.4.0 - 2026-06-22</a>
   <ul class="collapse">
-  <li><a href="#added-2" id="toc-added-2" class="nav-link" data-scroll-target="#added-2">Added</a></li>
+  <li><a href="#added-3" id="toc-added-3" class="nav-link" data-scroll-target="#added-3">Added</a></li>
   <li><a href="#fixed-2" id="toc-fixed-2" class="nav-link" data-scroll-target="#fixed-2">Fixed</a></li>
   <li><a href="#changed-6" id="toc-changed-6" class="nav-link" data-scroll-target="#changed-6">Changed</a></li>
   </ul></li>
@@ -342,7 +343,7 @@ gradient teal.
   </ul></li>
   <li><a href="#section-9" id="toc-section-9" class="nav-link" data-scroll-target="#section-9">0.3.0 - 2026-04-29</a>
   <ul class="collapse">
-  <li><a href="#added-3" id="toc-added-3" class="nav-link" data-scroll-target="#added-3">Added</a></li>
+  <li><a href="#added-4" id="toc-added-4" class="nav-link" data-scroll-target="#added-4">Added</a></li>
   <li><a href="#fixed-6" id="toc-fixed-6" class="nav-link" data-scroll-target="#fixed-6">Fixed</a></li>
   <li><a href="#changed-8" id="toc-changed-8" class="nav-link" data-scroll-target="#changed-8">Changed</a></li>
   <li><a href="#removed" id="toc-removed" class="nav-link" data-scroll-target="#removed">Removed</a></li>
@@ -359,6 +360,12 @@ gradient teal.
 
 <section id="unreleased" class="level2">
 <h2 class="anchored" data-anchor-id="unreleased">Unreleased</h2>
+<section id="added" class="level3">
+<h3 class="anchored" data-anchor-id="added">Added</h3>
+<ul>
+<li>Bundled DuckDB connections now load the ICU extension on open, installing it once per machine when missing (cached in the user’s DuckDB extension directory; failures are ignored, so offline machines keep working). This enables timestamptz arithmetic and casts, <code>AT TIME ZONE</code> and locale-aware collations out of the box, matching DuckDB’s own documentation which describes ICU as built in (#591).</li>
+</ul>
+</section>
 <section id="changed" class="level3">
 <h3 class="anchored" data-anchor-id="changed">Changed</h3>
 <ul>
@@ -370,8 +377,8 @@ gradient teal.
 </section>
 <section id="section" class="level2">
 <h2 class="anchored" data-anchor-id="section">0.6.0 - 2026-12-07</h2>
-<section id="added" class="level3">
-<h3 class="anchored" data-anchor-id="added">Added</h3>
+<section id="added-1" class="level3">
+<h3 class="anchored" data-anchor-id="added-1">Added</h3>
 <ul>
 <li>The smooth, density and violin layers now accept date, datetime and time value axes (#250). The computation runs on epoch-microsecond numbers and the result is converted back to timestamps, so a date axis stays a temporal axis (rendered as datetimes, with labels falling back to plain dates at midnight). Datetime labels at exact midnight now render as plain dates everywhere.</li>
 <li>Bar and histogram layers now support the <code>linewidth</code> and <code>linetype</code> aesthetics.</li>
@@ -478,8 +485,8 @@ gradient teal.
 </section>
 <section id="section-3" class="level2">
 <h2 class="anchored" data-anchor-id="section-3">0.5.0 - 2026-09-10</h2>
-<section id="added-1" class="level3">
-<h3 class="anchored" data-anchor-id="added-1">Added</h3>
+<section id="added-2" class="level3">
+<h3 class="anchored" data-anchor-id="added-2">Added</h3>
 <ul>
 <li><p>Seven new writers render a plot directly, through <a href="https://github.com/posit-dev/hephaestus">hephaestus</a>: <code>svg</code>, <code>pdf</code> and <code>hep</code> as default features, and <code>png</code>, <code>jpeg</code>, <code>tiff</code> and <code>webp</code> off by default and needing a GPU adapter at render time. Each takes the canvas settings <code>width</code>, <code>height</code>, <code>units</code> (<code>px</code>, <code>in</code>, <code>cm</code>, <code>mm</code>, <code>pt</code>), <code>dpi</code> and <code>background</code>, plus what its own format offers: <code>compression</code> for <code>png</code> and <code>tiff</code>, <code>quality</code> for <code>jpeg</code>, <code>text</code>, <code>embed-fonts</code> and <code>id-prefix</code> for <code>svg</code>, <code>compress</code> and <code>links</code> for <code>pdf</code>, <code>lossy</code> and <code>embed-fonts</code> for <code>hep</code>. <code>webp</code> has none — it is lossless with no rate control.</p></li>
 <li><p><code>LABEL caption</code> is honored by the new writers. It has no Vega-Lite equivalent and is ignored there.</p></li>
@@ -544,8 +551,8 @@ gradient teal.
 </section>
 <section id="section-5" class="level2">
 <h2 class="anchored" data-anchor-id="section-5">0.4.0 - 2026-06-22</h2>
-<section id="added-2" class="level3">
-<h3 class="anchored" data-anchor-id="added-2">Added</h3>
+<section id="added-3" class="level3">
+<h3 class="anchored" data-anchor-id="added-3">Added</h3>
 <ul>
 <li>New <code>AdbcReader&lt;D: Driver&gt;</code> for connecting to data sources via <a href="https://arrow.apache.org/adbc/">ADBC</a> (Arrow Database Connectivity), behind a new off-by-default <code>adbc</code> feature flag. Generic over any concrete <code>adbc_core::sync::Driver</code>, so concrete drivers (Flight SQL, Snowflake, etc.) compose at the call site. Tested against <code>adbc_datafusion</code> for in-process unit coverage.</li>
 <li>New <code>aggregate</code> SETTING on Identity-stat layers (point, line, area, bar, ribbon, range, segment, arrow, rule, text). By default it collapses each group to a single row by replacing every numeric mapping in place with its aggregated value. See the <code>DRAW</code> documentation for details (#384).</li>
@@ -615,8 +622,8 @@ gradient teal.
 </section>
 <section id="section-9" class="level2">
 <h2 class="anchored" data-anchor-id="section-9">0.3.0 - 2026-04-29</h2>
-<section id="added-3" class="level3">
-<h3 class="anchored" data-anchor-id="added-3">Added</h3>
+<section id="added-4" class="level3">
+<h3 class="anchored" data-anchor-id="added-4">Added</h3>
 <ul>
 <li>Add cell delimiters and code lens actions to the Positron extension (#366)</li>
 <li>ODBC is now turned on for the CLI as well (#344)</li>
