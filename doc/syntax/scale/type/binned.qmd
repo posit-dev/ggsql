@@ -130,6 +130,7 @@ The following settings are recognised by binned scales:
 * `pretty`: A boolean indicating which algorithm to use for automatic calculation of breaks as described in [the section on breaks](#breaks). Defaults to `true`.
 * `reverse`: A boolean indicating whether the scale direction should be reversed. Defaults to `false`.
 * `closed`: Either `'left'` or `'right'`. Determines which bin a value will be part of when it lies on the boundary. Defaults to `'left'`
+* `missing` (not available for `x`/`y`): The output value missing (`null`) data should be mapped to, in the same terms as the scale's output range — e.g. `missing => 'gray'` on a colour scale. Unset by default, which leaves missing values unmapped.
 
 ### Examples
 

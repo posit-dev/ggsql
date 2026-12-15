@@ -149,11 +149,14 @@ impl ScaleTypeTrait for Ordinal {
 
     fn default_properties(&self) -> &'static [ParamDefinition] {
         // Ordinal scales always censor OOB values (no OOB setting needed)
-        const PARAMS: &[ParamDefinition] = &[ParamDefinition {
-            name: "reverse",
-            default: DefaultParamValue::Boolean(false),
-            constraint: ParamConstraint::boolean(),
-        }];
+        const PARAMS: &[ParamDefinition] = &[
+            ParamDefinition {
+                name: "reverse",
+                default: DefaultParamValue::Boolean(false),
+                constraint: ParamConstraint::boolean(),
+            },
+            super::MISSING_PROPERTY,
+        ];
         PARAMS
     }
 

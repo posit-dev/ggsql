@@ -229,8 +229,8 @@ macro_rules! per_dialect {
 // One test per golden file. `goldens_cover_registry` fails if this list
 // and the registry drift apart (a new dialect needs its golden blessed).
 per_dialect!(
-    ansi, bigquery, clickhouse, databricks, datafusion, drill, druid, duckdb, exasol, monetdb,
-    mssql, mysql, oracle, postgres, redshift, snowflake, sqlite, trino,
+    ansi, bigquery, clickhouse, databricks, datafusion, drill, druid, duckdb, exasol, mariadb,
+    monetdb, mssql, mysql, oracle, postgres, redshift, snowflake, sqlite, trino,
 );
 
 /// The golden file set must match the registry exactly: every canonical
@@ -274,6 +274,8 @@ const IDENTICAL_ALLOWLIST: &[(&str, &str)] = &[
     // Exasol's overrides (schema handling, quoting) don't surface in any
     // current battery case; its SQL is ANSI-identical.
     ("ansi", "exasol"),
+    // MariaDB runs on MySqlDialect verbatim, so its SQL is mysql-identical.
+    ("mariadb", "mysql"),
 ];
 
 #[test]

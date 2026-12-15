@@ -181,6 +181,13 @@ impl Scale {
         )
     }
 
+    /// The output value missing data maps to (`SETTING missing => ...`,
+    /// ggplot2's `na.value`), or `None` when unset — which an explicit
+    /// `missing => null` also means.
+    pub fn missing_value(&self) -> Option<&ParameterValue> {
+        self.properties.get("missing").filter(|v| !v.is_null())
+    }
+
     /// Numeric break positions (after resolution).
     ///
     /// Delegates to the scale type for type-specific logic (e.g. discrete

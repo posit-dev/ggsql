@@ -1,5 +1,20 @@
 ## Unreleased
 
+### Added
+
+- Scales gained a `missing` setting, the equivalent of ggplot2's `na.value`:
+  `SCALE color SETTING missing => 'gray'` maps missing (`null`) data to a
+  fixed output value instead of leaving it unmapped (continuous/binned) or
+  giving the null level a range slot (discrete/ordinal). Available on
+  continuous, binned, discrete and ordinal scales for non-position
+  aesthetics (#605).
+- Bundled DuckDB connections now load the ICU extension on open, installing
+  it once per machine when missing (cached in the user's DuckDB extension
+  directory; failures are ignored, so offline machines keep working). This
+  enables timestamptz arithmetic and casts, `AT TIME ZONE` and locale-aware
+  collations out of the box, matching DuckDB's own documentation which
+  describes ICU as built in (#591).
+
 ### Changed
 
 - **Breaking** query validation has been reworked to only parse the full query
@@ -18,6 +33,15 @@
     - `Coord::map()` returns `Result<Self, String>` instead of `Self`
     - Facet `resolve_properties()` no longer returns a `Result`
     - `VISUALISE` without layers is now an error
+- The plot renderer dependency (the backend of the `png`, `jpeg`, `tiff`,
+  `webp`, `svg`, `pdf` and `hep` writers) has been updated to hephaestus
+  0.6.1. Rendered output is unchanged except that Cartesian axis titles now
+  stand ~2.75pt further off the axis chrome, an upstream fix.
+- `mariadb://` connection URIs now resolve to the dedicated MariaDB ADBC
+  driver (`dbc install mariadb`) instead of the MySQL driver. The Foundry
+  dropped MariaDB support from the MySQL driver in 0.9.0 (its server-side
+  query cancellation probes `@@server_uuid`, a MySQL-only variable), so
+  MariaDB connections through the MySQL driver now fail at connect time.
 - The VS Code / Positron extension has moved to its own repository,
   [posit-dev/ggsql-vscode](https://github.com/posit-dev/ggsql-vscode), and now
   releases on its own schedule. The kernel bundled into its VSIX builds comes
