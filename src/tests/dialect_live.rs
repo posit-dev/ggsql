@@ -250,8 +250,11 @@ fn create_table_sql(scheme: &str, table: &str) -> String {
         )
     };
     match scheme {
-        "postgres" | "aurora" | "timescaledb" | "greenplum" | "cockroachdb" | "yugabytedb"
-        | "questdb" => ddl("INT", "DOUBLE PRECISION", "VARCHAR(16)", "DATE"),
+        "postgres" | "aurora" | "timescaledb" | "greenplum" | "cockroachdb" | "yugabytedb" => {
+            ddl("INT", "DOUBLE PRECISION", "VARCHAR(16)", "DATE")
+        }
+        // QuestDB's VARCHAR takes no length parameter.
+        "questdb" => ddl("INT", "DOUBLE", "VARCHAR", "DATE"),
         "trino" | "presto" => ddl("INTEGER", "DOUBLE", "VARCHAR(16)", "DATE"),
         // Date32 rather than Date: the ADBC driver surfaces the 2-byte Date
         // as its native UInt16 (not Arrow Date32), so temporal columns are

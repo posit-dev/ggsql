@@ -261,11 +261,19 @@ pub fn cases() -> Vec<Case> {
         // Grouped density: cross-group grid join with qualified
         // projections. A degenerate (NULL) bandwidth would silently
         // produce an empty result.
-        shared(
-            "density_grouped",
-            "VISUALISE DRAW density MAPPING val AS x, grp AS color FROM {table}",
-            Expect::MinRows(1),
-        ),
+        Case {
+            name: "density_grouped",
+            query: "VISUALISE DRAW density MAPPING val AS x, grp AS color FROM {table}",
+            expect: Expect::MinRows(1),
+            // The cross-group grid is a recursive CTE: StarRocks has no
+            // recursive CTEs at all; Doris has them but rejects the grid's
+            // recursive child on strict column-type equality.
+            live_skip: &[
+                ("starrocks", "no recursive CTE support"),
+                ("doris", "recursive CTE column-type strictness"),
+            ],
+            ..shared("", "", Expect::Runs)
+        },
         shared(
             "density_date_x",
             "VISUALISE DRAW density MAPPING day AS x FROM {table}",
