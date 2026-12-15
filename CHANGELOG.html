@@ -363,6 +363,7 @@ gradient teal.
 <section id="added" class="level3">
 <h3 class="anchored" data-anchor-id="added">Added</h3>
 <ul>
+<li>Scales gained a <code>missing</code> setting, the equivalent of ggplot2’s <code>na.value</code>: <code>SCALE color SETTING missing =&gt; 'gray'</code> maps missing (<code>null</code>) data to a fixed output value instead of leaving it unmapped (continuous/binned) or giving the null level a range slot (discrete/ordinal). Available on continuous, binned, discrete and ordinal scales for non-position aesthetics (#605).</li>
 <li>Bundled DuckDB connections now load the ICU extension on open, installing it once per machine when missing (cached in the user’s DuckDB extension directory; failures are ignored, so offline machines keep working). This enables timestamptz arithmetic and casts, <code>AT TIME ZONE</code> and locale-aware collations out of the box, matching DuckDB’s own documentation which describes ICU as built in (#591).</li>
 </ul>
 </section>

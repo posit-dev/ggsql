@@ -10,7 +10,7 @@ The map coordinate system facilitates the display of geographical data. It can p
 Users can provide their own aesthetic names if needed. For example, if using `x` and `y` aesthetics:
 
 ```ggsql
-PROJECT x, y TO map
+PROJECT x, y TO crs
 ```
 
 This maps `x` to longitude and `y` to latitude. This is a convenience when converting from a Cartesian coordinate system, without having to modify all the mappings.
