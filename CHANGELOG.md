@@ -8,6 +8,12 @@
   giving the null level a range slot (discrete/ordinal). Available on
   continuous, binned, discrete and ordinal scales for non-position
   aesthetics (#605).
+- Bundled DuckDB connections now load the ICU extension on open, installing
+  it once per machine when missing (cached in the user's DuckDB extension
+  directory; failures are ignored, so offline machines keep working). This
+  enables timestamptz arithmetic and casts, `AT TIME ZONE` and locale-aware
+  collations out of the box, matching DuckDB's own documentation which
+  describes ICU as built in (#591).
 
 ### Changed
 
