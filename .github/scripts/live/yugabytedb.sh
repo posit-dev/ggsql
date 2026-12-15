@@ -8,5 +8,5 @@ source "$(dirname "$0")/_lib.sh"
 docker run -d --name db \
   -p 5433:5433 \
   yugabytedb/yugabyte:latest bin/yugabyted start --background=false
-wait_for yugabytedb docker exec db bin/ysqlsh -U yugabyte -d yugabyte -c "SELECT 1"
+wait_for yugabytedb docker exec db /home/yugabyte/bin/ysqlsh -h localhost -U yugabyte -d yugabyte -c "SELECT 1"
 export_uri yugabytedb "yugabytedb://yugabyte@localhost:5433/yugabyte"

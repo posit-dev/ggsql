@@ -49,10 +49,11 @@ pub enum DriverUri {
     /// Translated to a go-sql-driver DSN, `user[:pass]@tcp(host:port)/db`;
     /// query params reach the driver as options, not in the DSN.
     MySqlGoDsn,
-    /// `redshift://` rewritten to `postgres://`: the Redshift driver is the
-    /// PostgreSQL driver, whose pgx-based URI parsing rejects redshift://.
-    /// The full URI is rewritten so query params (pgx settings) survive.
-    RedshiftAsPostgres,
+    /// The URI scheme rewritten to `postgres://`: the backend rides the
+    /// PostgreSQL driver, whose pgx-based URI parsing rejects any other
+    /// scheme (Redshift and the Postgres wire-protocol family). The full
+    /// URI is rewritten so query params (pgx settings) survive.
+    SchemeAsPostgres,
     /// ggsql's `bigquery://<project>[/<dataset>]` translated to the Simba
     /// grammar the Foundry BigQuery driver parses. Complex enough to live
     /// in `adbc.rs` (`bigquery_driver_uri`).
@@ -92,6 +93,12 @@ pub struct AdbcInfo {
     /// from the batch; retry once with the batch aligned to the target
     /// schema (DataFusion: "different schema").
     pub ingest_schema_align_error: Option<&'static str>,
+    /// Extra standalone database options the driver always needs for this
+    /// backend, appended after any URI-derived ones. StarRocks and Doris
+    /// set `mysql.vendor` so the MySQL driver skips its `@@server_uuid`
+    /// probe — a MySQL-only variable neither implements (the same probe
+    /// that forced MariaDB onto its own driver).
+    pub extra_options: &'static [(&'static str, &'static str)],
 }
 
 impl AdbcInfo {
@@ -104,6 +111,7 @@ impl AdbcInfo {
         ddl_empty_result_error: None,
         ddl_retry_error: None,
         ingest_schema_align_error: None,
+        extra_options: &[],
     };
 }
 
@@ -320,7 +328,7 @@ pub static REGISTRY: &[DatabaseEntry] = &[
         adbc!(
             "adbc_driver_postgresql",
             "postgresql",
-            RedshiftAsPostgres,
+            SchemeAsPostgres,
             true
         )
     ),
@@ -335,7 +343,12 @@ pub static REGISTRY: &[DatabaseEntry] = &[
         "Amazon Aurora",
         &[],
         &PostgresDialect,
-        adbc!("adbc_driver_postgresql", "postgresql", Passthrough, true)
+        adbc!(
+            "adbc_driver_postgresql",
+            "postgresql",
+            SchemeAsPostgres,
+            true
+        )
     ),
     entry!(
         "timescaledb",
@@ -343,7 +356,12 @@ pub static REGISTRY: &[DatabaseEntry] = &[
         "TimescaleDB",
         &[Has("timescale")],
         &PostgresDialect,
-        adbc!("adbc_driver_postgresql", "postgresql", Passthrough, true)
+        adbc!(
+            "adbc_driver_postgresql",
+            "postgresql",
+            SchemeAsPostgres,
+            true
+        )
     ),
     entry!(
         "greenplum",
@@ -351,7 +369,12 @@ pub static REGISTRY: &[DatabaseEntry] = &[
         "Greenplum",
         &[Has("greenplum")],
         &PostgresDialect,
-        adbc!("adbc_driver_postgresql", "postgresql", Passthrough, true)
+        adbc!(
+            "adbc_driver_postgresql",
+            "postgresql",
+            SchemeAsPostgres,
+            true
+        )
     ),
     entry!(
         "cockroachdb",
@@ -359,7 +382,12 @@ pub static REGISTRY: &[DatabaseEntry] = &[
         "CockroachDB",
         &[Has("cockroach")],
         &PostgresDialect,
-        adbc!("adbc_driver_postgresql", "postgresql", Passthrough, true)
+        adbc!(
+            "adbc_driver_postgresql",
+            "postgresql",
+            SchemeAsPostgres,
+            true
+        )
     ),
     entry!(
         "yugabytedb",
@@ -367,7 +395,12 @@ pub static REGISTRY: &[DatabaseEntry] = &[
         "YugabyteDB",
         &[Has("yugabyte")],
         &PostgresDialect,
-        adbc!("adbc_driver_postgresql", "postgresql", Passthrough, true)
+        adbc!(
+            "adbc_driver_postgresql",
+            "postgresql",
+            SchemeAsPostgres,
+            true
+        )
     ),
     entry!(
         "questdb",
@@ -375,7 +408,12 @@ pub static REGISTRY: &[DatabaseEntry] = &[
         "QuestDB",
         &[Has("questdb")],
         &PostgresDialect,
-        adbc!("adbc_driver_postgresql", "postgresql", Passthrough, true)
+        adbc!(
+            "adbc_driver_postgresql",
+            "postgresql",
+            SchemeAsPostgres,
+            true
+        )
     ),
     entry!(
         "postgres",
@@ -411,7 +449,13 @@ pub static REGISTRY: &[DatabaseEntry] = &[
         "StarRocks",
         &[Has("starrocks")],
         &MySqlDialect,
-        adbc!("adbc_driver_mysql", "mysql", MySqlGoDsn, true)
+        adbc!(
+            "adbc_driver_mysql",
+            "mysql",
+            MySqlGoDsn,
+            true,
+            extra_options: &[("mysql.vendor", "starrocks")]
+        )
     ),
     entry!(
         "doris",
@@ -419,7 +463,13 @@ pub static REGISTRY: &[DatabaseEntry] = &[
         "Apache Doris",
         &[Has("doris")],
         &MySqlDialect,
-        adbc!("adbc_driver_mysql", "mysql", MySqlGoDsn, true)
+        adbc!(
+            "adbc_driver_mysql",
+            "mysql",
+            MySqlGoDsn,
+            true,
+            extra_options: &[("mysql.vendor", "doris")]
+        )
     ),
     entry!(
         "planetscale",

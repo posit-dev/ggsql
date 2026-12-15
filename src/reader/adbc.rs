@@ -366,6 +366,12 @@ impl AdbcReader<ManagedDriver> {
             if info.params_as_options {
                 opts.extend(query_params_to_opts(&opts_query));
             }
+            opts.extend(info.extra_options.iter().map(|(key, value)| {
+                (
+                    OptionDatabase::Other((*key).to_string()),
+                    OptionValue::String((*value).to_string()),
+                )
+            }));
             (driver, opts)
         };
 
@@ -400,7 +406,13 @@ fn driver_uri_for(kind: crate::reader::registry::DriverUri, body: &str, full_uri
                 None => format!("{userinfo}tcp({host_db})"),
             }
         }
-        DriverUri::RedshiftAsPostgres => full_uri.replacen("redshift://", "postgres://", 1),
+        DriverUri::SchemeAsPostgres => {
+            let rest = full_uri
+                .split_once("://")
+                .map(|(_, rest)| rest)
+                .unwrap_or(full_uri);
+            format!("postgres://{rest}")
+        }
         DriverUri::BigQuerySimba => unreachable!("handled by bigquery_driver_uri"),
     }
 }
@@ -917,11 +929,21 @@ mod tests {
         // pgx rejects redshift://; the driver is the PostgreSQL one.
         assert_eq!(
             driver_uri_for(
-                crate::reader::registry::DriverUri::RedshiftAsPostgres,
+                crate::reader::registry::DriverUri::SchemeAsPostgres,
                 "u:p@h:5439/db",
                 "redshift://u:p@h:5439/db?sslmode=disable"
             ),
             "postgres://u:p@h:5439/db?sslmode=disable"
+        );
+        // Same for the Postgres wire-protocol family (#570): any scheme is
+        // rewritten, query params intact.
+        assert_eq!(
+            driver_uri_for(
+                crate::reader::registry::DriverUri::SchemeAsPostgres,
+                "u:p@h:8812/qdb",
+                "questdb://u:p@h:8812/qdb?sslmode=disable"
+            ),
+            "postgres://u:p@h:8812/qdb?sslmode=disable"
         );
     }
 

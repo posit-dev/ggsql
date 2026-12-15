@@ -128,10 +128,11 @@ jobs:
         if: ${{ matrix.driver }}
         run: |
           curl -LsSf https://dbc.columnar.tech/install.sh | sh
-          # dbc install takes exactly one DRIVER per invocation. The druid
-          # driver is prerelease-only, so it needs the explicit --pre flag.
-          if [ "${{ matrix.backend }}" = "druid" ]; then
-            "$HOME/.local/bin/dbc" install --pre druid
+          # dbc install takes exactly one DRIVER per invocation. The druid,
+          # presto and singlestore drivers are prerelease-only, so they need
+          # the explicit --pre flag.
+          if [ "${{ matrix.backend }}" = "druid" ] || [ "${{ matrix.backend }}" = "presto" ] || [ "${{ matrix.backend }}" = "singlestore" ]; then
+            "$HOME/.local/bin/dbc" install --pre "${{ matrix.driver }}"
           else
             "$HOME/.local/bin/dbc" install ${{ matrix.driver }}
           fi
