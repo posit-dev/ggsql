@@ -1014,3 +1014,27 @@ fn test_facet_by_duckdb_time_column_renders() {
     );
     VegaLiteWriter::new().render(&spec).unwrap();
 }
+
+#[test]
+fn test_binned_scale_on_duckdb_time_column_renders() {
+    // During execution, a binned scale bins in SQL and never converts
+    // the result's Arrow type. So the reader must convert DuckDB's
+    // Time64(Microsecond) to ggsql's Time64(Nanosecond) before the
+    // column reaches the writer (#515).
+    use arrow::datatypes::{DataType, TimeUnit};
+
+    let reader = DuckDBReader::from_connection_string("duckdb://memory").unwrap();
+    let spec = reader
+        .execute(
+            "SELECT * FROM (VALUES (TIME '08:00:00', 1), (TIME '12:30:00', 4), (TIME '18:15:00', 2)) AS t(tm, v)
+             VISUALISE tm AS x, v AS y DRAW point SCALE BINNED x",
+        )
+        .unwrap();
+
+    let layer = spec.as_plot().unwrap().layer_data(0).unwrap();
+    assert_eq!(
+        layer.column_dtype("__ggsql_aes_pos1__").unwrap(),
+        DataType::Time64(TimeUnit::Nanosecond)
+    );
+    VegaLiteWriter::new().render(&spec).unwrap();
+}

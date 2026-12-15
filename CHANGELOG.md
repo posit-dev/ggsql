@@ -7,6 +7,12 @@
   releases on its own schedule. The kernel bundled into its VSIX builds comes
   from the `ggsql-jupyter` PyPI release.
 
+### Fixed
+
+- `TIME` columns from DuckDB and ADBC connections now work with binned scales. 
+  These backends send microsecond times, which the Vega-Lite writer rejected
+  with "Expected Time64(Nanosecond) array, got Time64(Microsecond)" (#635).
+
 ## 0.6.0 - 2026-12-07
 
 ### Added
