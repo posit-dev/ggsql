@@ -81,9 +81,15 @@ jobs:
           # redshift — the parent's ADBC driver against the member's
           # container, exercising the shared dialect end-to-end.
           - { backend: timescaledb, driver: postgresql }
-          - { backend: cockroachdb, driver: postgresql }
-          - { backend: yugabytedb, driver: postgresql }
-          - { backend: questdb, driver: postgresql }
+          # CockroachDB, YugabyteDB and QuestDB legs go over ODBC, not the
+          # ADBC driver: the pgx-based PostgreSQL driver reads every result
+          # through COPY ... TO STDOUT (FORMAT binary), which CockroachDB
+          # and YugabyteDB don't implement, and its startup type-introspection
+          # query fails on QuestDB. psqlODBC is installed below like in the
+          # odbc leg, and the start scripts export ?reader=odbc URIs.
+          - { backend: cockroachdb, driver: "" }
+          - { backend: yugabytedb, driver: "" }
+          - { backend: questdb, driver: "" }
           - { backend: tidb, driver: mysql }
           - { backend: starrocks, driver: mysql }
           - { backend: doris, driver: mysql }
@@ -138,10 +144,12 @@ jobs:
           fi
 
       - name: Install unixODBC and psqlODBC
-        # Only the odbc leg needs them: ggsql loads libodbc at runtime via
-        # libloading, and psqlODBC self-registers "PostgreSQL Unicode" in
-        # /etc/odbcinst.ini.
-        if: ${{ matrix.backend == 'odbc' }}
+        # The odbc leg and the pg-family members whose wire protocol the
+        # pgx-based ADBC driver can't drive (cockroachdb, yugabytedb,
+        # questdb — see the matrix) need these: ggsql loads libodbc at
+        # runtime via libloading, and psqlODBC self-registers "PostgreSQL
+        # Unicode" in /etc/odbcinst.ini.
+        if: ${{ matrix.backend == 'odbc' || matrix.backend == 'cockroachdb' || matrix.backend == 'yugabytedb' || matrix.backend == 'questdb' }}
         run: |
           sudo apt-get update
           sudo apt-get install -y unixodbc odbc-postgresql

@@ -236,11 +236,18 @@ pub fn cases() -> Vec<Case> {
         ),
         // Grouped boxplot: dialect quantile forms and qualified
         // projections. Two groups always yield whisker/box/median rows.
-        shared(
-            "boxplot_grouped",
-            "VISUALISE DRAW boxplot MAPPING grp AS x, val AS y FROM {table}",
-            Expect::MinRows(1),
-        ),
+        Case {
+            name: "boxplot_grouped",
+            query: "VISUALISE DRAW boxplot MAPPING grp AS x, val AS y FROM {table}",
+            expect: Expect::MinRows(1),
+            // StarRocks and Doris reject the correlated scalar subquery in
+            // the quantile SQL ("Not support Non-EQ correlated subquery").
+            live_skip: &[
+                ("starrocks", "no correlated scalar subqueries"),
+                ("doris", "no correlated scalar subqueries"),
+            ],
+            ..shared("", "", Expect::Runs)
+        },
         // Line with an aggregating stat: the geom's required ordering is
         // carried as data on the stat result and applied on the final,
         // outermost query only, so no ORDER BY is nested inside a derived
