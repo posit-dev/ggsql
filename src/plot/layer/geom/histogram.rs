@@ -1,6 +1,6 @@
 //! Histogram geom implementation
 
-use super::types::{get_quoted_column_name, CLOSED_VALUES, POSITION_VALUES};
+use super::types::{require_quoted_column_name, CLOSED_VALUES, POSITION_VALUES};
 use super::{
     DefaultAesthetics, DefaultParamValue, GeomTrait, GeomType, ParamConstraint, ParamDefinition,
     StatResult,
@@ -95,7 +95,7 @@ impl GeomTrait for Histogram {
         parameters: &Parameters,
         execute_query: &dyn Fn(&str) -> Result<DataFrame>,
         dialect: &dyn SqlDialect,
-        aesthetic_ctx: &crate::plot::aesthetic::AestheticContext,
+        _aesthetic_ctx: &crate::plot::aesthetic::AestheticContext,
     ) -> Result<StatResult> {
         stat_histogram(
             query,
@@ -104,7 +104,6 @@ impl GeomTrait for Histogram {
             parameters,
             execute_query,
             dialect,
-            aesthetic_ctx,
         )
     }
 }
@@ -123,13 +122,8 @@ fn stat_histogram(
     parameters: &Parameters,
     execute_query: &dyn Fn(&str) -> Result<DataFrame>,
     dialect: &dyn SqlDialect,
-    aesthetic_ctx: &crate::plot::aesthetic::AestheticContext,
 ) -> Result<StatResult> {
-    // Get x column name from aesthetics
-    let x_col = get_quoted_column_name(aesthetics, "pos1", dialect).ok_or_else(|| {
-        let name = aesthetic_ctx.map_internal_to_user("pos1");
-        GgsqlError::ValidationError(format!("Histogram requires '{}' aesthetic mapping", name))
-    })?;
+    let x_col = require_quoted_column_name(aesthetics, "pos1", dialect);
 
     // Get bins from parameters (default: 30, validated by constraint)
     let ParameterValue::Number(bins) = parameters.get("bins").unwrap() else {
@@ -215,11 +209,6 @@ fn stat_histogram(
 
     // Determine aggregation expression based on weight aesthetic
     let agg_expr = if let Some(weight_value) = aesthetics.get("weight") {
-        if weight_value.is_literal() {
-            return Err(GgsqlError::ValidationError(
-                "Histogram weight aesthetic must be a column, not a literal".to_string(),
-            ));
-        }
         if let Some(weight_col) = weight_value.column_name() {
             format!("SUM({})", dialect.quote_ident(weight_col))
         } else {

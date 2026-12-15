@@ -36,9 +36,9 @@ when checking visual correctness.
 */
 
 use clap::{Parser, ValueEnum};
+use ggsql::parser::SourceTree;
 use ggsql::reader::{DuckDBReader, Reader};
 use ggsql::util::escape_html;
-use ggsql::validate::validate;
 use ggsql::writer::{HtmlWriter, PngWriter, SvgWriter, VegaLiteWriter, Writer};
 use std::fmt::Write as _;
 use std::fs;
@@ -589,7 +589,9 @@ fn run_cells(source: Source, args: &Args, assets: &Path) -> SourceResult {
         let start = Instant::now();
         let mut warnings = Vec::new();
 
-        let has_spec = validate(&cell.query).map(|v| v.has_spec()).unwrap_or(true);
+        let has_spec = SourceTree::new(&cell.query)
+            .map(|st| st.has_spec())
+            .unwrap_or(true);
 
         let outcome = if has_spec {
             match capture(|| reader.execute(&cell.query)) {

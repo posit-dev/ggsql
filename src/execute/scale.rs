@@ -9,7 +9,7 @@ use crate::plot::aesthetic::AestheticContext;
 use crate::plot::projection::CoordKind;
 use crate::plot::scale::{
     default_oob, gets_default_scale, infer_scale_target_type, infer_scale_type_from_input_range,
-    infer_transform_from_input_range, is_facet_aesthetic, transform::Transform, TransformKind,
+    infer_transform_from_input_range, transform::Transform, TransformKind,
 };
 use crate::plot::{
     AestheticValue, ArrayElement, ArrayElementType, ColumnInfo, Layer, ParameterValue, Plot, Scale,
@@ -346,16 +346,6 @@ pub fn resolve_scale_types_and_transforms(
         // Skip scales that already have explicit types (user specified)
         if let Some(scale_type) = &scale.scale_type {
             let display_aes = aesthetic_ctx.map_internal_to_user(&scale.aesthetic);
-            // Validate facet aesthetics cannot use Continuous scales
-            if is_facet_aesthetic(&scale.aesthetic)
-                && scale_type.scale_type_kind() == ScaleTypeKind::Continuous
-            {
-                return Err(GgsqlError::ValidationError(format!(
-                    "SCALE {}: facet variables require Discrete or Binned scales, got Continuous. \
-                     Use SCALE BINNED {} to bin continuous data.",
-                    display_aes, display_aes
-                )));
-            }
 
             // Collect all dtypes for validation and transform inference
             let all_dtypes = collect_dtypes_for_aesthetic(

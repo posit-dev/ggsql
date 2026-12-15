@@ -177,20 +177,7 @@ impl<T: MapProjectionTrait + 'static> super::CoordTrait for T {
         MAP_PARAMS
     }
 
-    fn resolve_properties(
-        &self,
-        coord_type_name: Option<&str>,
-        properties: &Parameters,
-    ) -> Result<Parameters, String> {
-        if let Some(name) = coord_type_name {
-            if name != "crs" && properties.contains_key("target") {
-                return Err(format!(
-                    "Cannot combine a named projection ('{}') with a 'target' setting. \
-                     Use either PROJECT TO {} or PROJECT TO crs SETTING target => '...'",
-                    name, name
-                ));
-            }
-        }
+    fn validate_properties(&self, properties: &Parameters) -> Result<(), String> {
         let has_target = properties.contains_key("target");
         let has_origin = properties.contains_key("origin");
         let has_parallel = properties.contains_key("parallel");
@@ -211,7 +198,7 @@ impl<T: MapProjectionTrait + 'static> super::CoordTrait for T {
                 }
             }
         }
-        crate::params::resolve_parameters(
+        crate::params::validate_parameters(
             properties,
             self.default_properties(),
             &format!("{} projection property", self.name()),
@@ -349,20 +336,28 @@ macro_rules! build_projection {
                 lon_0,
                 lat_0,
             }),
-            _ => return None,
+            _ => return Err(format!("unrecognized map projection: {}", key)),
         }
     }};
 }
 
 /// Build a map projection as a `CoordTrait` object from a name and properties.
-/// Returns `None` if the name is not recognised.
 pub fn build_map_projection(
     name: Option<&str>,
     properties: &Parameters,
-) -> Option<Arc<dyn super::CoordTrait>> {
-    let name = name?;
+) -> Result<Arc<dyn super::CoordTrait>, String> {
+    let name = name.ok_or_else(|| "map projection requires a name".to_string())?;
+    // A named projection fixes the CRS; 'target' only makes sense with the
+    // generic crs form, where it supplies the projection instead.
+    if name != "crs" && properties.contains_key("target") {
+        return Err(format!(
+            "Cannot combine a named projection ('{}') with a 'target' setting. \
+             Use either PROJECT TO {} or PROJECT TO crs SETTING target => '...'",
+            name, name
+        ));
+    }
     let obj: Arc<dyn super::CoordTrait> = build_projection!(name, properties);
-    Some(obj)
+    Ok(obj)
 }
 
 // =============================================================================
@@ -1326,10 +1321,10 @@ mod tests {
     fn build_map_projection_trait(
         name: Option<&str>,
         properties: &Parameters,
-    ) -> Option<Arc<dyn MapProjectionTrait>> {
-        let name = name?;
+    ) -> Result<Arc<dyn MapProjectionTrait>, String> {
+        let name = name.ok_or_else(|| "map projection requires a name".to_string())?;
         let obj: Arc<dyn MapProjectionTrait> = build_projection!(name, properties);
-        Some(obj)
+        Ok(obj)
     }
 
     fn build_from_proj_str(crs: &str) -> Arc<dyn MapProjectionTrait> {

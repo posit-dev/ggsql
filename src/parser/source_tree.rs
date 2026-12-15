@@ -9,15 +9,16 @@ use tree_sitter::{Language, Node, Parser, Query, QueryCursor, StreamingIterator,
 /// The source tree - holds a parsed syntax tree, source text, and language together.
 /// Like Yggdrasil, it connects all parsing operations with a single root.
 #[derive(Debug)]
-pub struct SourceTree<'a> {
+pub struct SourceTree {
     pub tree: Tree,
-    pub source: &'a str,
+    pub source: String,
     pub language: Language,
 }
 
-impl<'a> SourceTree<'a> {
+impl SourceTree {
     /// Parse source and create a new SourceTree
-    pub fn new(source: &'a str) -> Result<Self> {
+    pub fn new(source: impl Into<String>) -> Result<Self> {
+        let source = source.into();
         let language = tree_sitter_ggsql::language();
 
         let mut parser = Parser::new();
@@ -26,7 +27,7 @@ impl<'a> SourceTree<'a> {
             .map_err(|e| GgsqlError::InternalError(format!("Failed to set language: {}", e)))?;
 
         let tree = parser
-            .parse(source, None)
+            .parse(&source, None)
             .ok_or_else(|| GgsqlError::ParseError("Failed to parse query".to_string()))?;
 
         let source_tree = Self {
@@ -284,6 +285,29 @@ impl<'a> SourceTree<'a> {
         // Extract spec text from first VISUALISE/TABULATE onwards
         let spec_text = &self.source[spec_start..];
         Some(spec_text.trim().to_string())
+    }
+
+    /// Whether the subtree rooted at `node` contains a node of one of the
+    /// given kinds. A recursive kind walk; compiles no `tree_sitter::Query`.
+    pub fn has_node(&self, node: &Node, kinds: &[&str]) -> bool {
+        if kinds.contains(&node.kind()) {
+            return true;
+        }
+        let mut cursor = node.walk();
+        for child in node.children(&mut cursor) {
+            if self.has_node(&child, kinds) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Whether the query contains a Spec (a VISUALISE or TABULATE clause).
+    pub fn has_spec(&self) -> bool {
+        self.has_node(
+            &self.tree.root_node(),
+            &["visualise_statement", "tabulate_statement"],
+        )
     }
 }
 

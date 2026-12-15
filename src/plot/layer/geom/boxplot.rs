@@ -5,8 +5,9 @@ use super::{DefaultAesthetics, GeomTrait, GeomType};
 use crate::{
     naming,
     plot::{
-        geom::types::get_column_name, DefaultAestheticValue, DefaultParamValue, ParamConstraint,
-        ParamDefinition, ParameterValue, Parameters, StatResult,
+        geom::types::{get_column_name, require_column_name},
+        DefaultAestheticValue, DefaultParamValue, ParamConstraint, ParamDefinition, ParameterValue,
+        Parameters, StatResult,
     },
     reader::SqlDialect,
     DataFrame, GgsqlError, Mappings, Result,
@@ -104,16 +105,9 @@ impl GeomTrait for Boxplot {
         parameters: &Parameters,
         _execute_query: &dyn Fn(&str) -> Result<DataFrame>,
         dialect: &dyn SqlDialect,
-        aesthetic_ctx: &crate::plot::aesthetic::AestheticContext,
+        _aesthetic_ctx: &crate::plot::aesthetic::AestheticContext,
     ) -> Result<StatResult> {
-        stat_boxplot(
-            query,
-            aesthetics,
-            group_by,
-            parameters,
-            dialect,
-            aesthetic_ctx,
-        )
+        stat_boxplot(query, aesthetics, group_by, parameters, dialect)
     }
 }
 
@@ -129,12 +123,8 @@ fn stat_boxplot(
     group_by: &[String],
     parameters: &Parameters,
     dialect: &dyn SqlDialect,
-    aesthetic_ctx: &crate::plot::aesthetic::AestheticContext,
 ) -> Result<StatResult> {
-    let y = get_column_name(aesthetics, "pos2").ok_or_else(|| {
-        let name = aesthetic_ctx.map_internal_to_user("pos2");
-        GgsqlError::ValidationError(format!("Boxplot requires '{}' aesthetic mapping", name))
-    })?;
+    let y = require_column_name(aesthetics, "pos2");
 
     // pos1 is optional. When the user omits it, wrap the input query with a
     // synthetic dummy categorical column and group by that column, so the
@@ -724,14 +714,12 @@ mod tests {
         );
         let parameters = crate::params! { "coef" => 1.5, "outliers" => true };
 
-        let ctx = crate::plot::aesthetic::AestheticContext::from_static(&["x", "y"], &[]);
         let result = stat_boxplot(
             "SELECT * FROM data",
             &aesthetics,
             &[],
             &parameters,
             &AnsiDialect,
-            &ctx,
         )
         .expect("stat_boxplot should succeed without pos1");
 

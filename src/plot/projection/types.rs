@@ -42,7 +42,9 @@ impl Projection {
 
     /// Create a default Map projection (lon, lat).
     pub fn map() -> Self {
-        Self::with_defaults(Coord::map("crs", &Parameters::new()))
+        Self::with_defaults(
+            Coord::map("crs", &Parameters::new()).expect("crs without properties always builds"),
+        )
     }
 
     fn with_defaults(coord: Coord) -> Self {
@@ -63,6 +65,15 @@ impl Projection {
     /// (aesthetics are always resolved at build time)
     pub fn position_names(&self) -> Vec<&str> {
         self.aesthetics.iter().map(|s| s.as_str()).collect()
+    }
+
+    /// Validate the properties against the coord's definitions.
+    pub fn validate(&self) -> Vec<String> {
+        if let Err(e) = self.coord.validate_properties(&self.properties) {
+            vec![e]
+        } else {
+            Vec::new()
+        }
     }
 
     /// Orchestrate projection transforms for all layers.
