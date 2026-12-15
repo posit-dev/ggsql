@@ -92,15 +92,33 @@ Beyond `duckdb://` and `sqlite://`, ggsql speaks directly to the databases below
 | Scheme | Aliases | Notes |
 | --- | --- | --- |
 | `postgres://` | `postgresql://` | PostGIS used for spatial features |
+| `aurora://` | | Uses the PostgreSQL dialect and ADBC driver |
+| `timescaledb://` | `timescale://` | Uses the PostgreSQL dialect and ADBC driver |
+| `greenplum://` | | Uses the PostgreSQL dialect and ADBC driver |
+| `cockroachdb://` | | Uses the PostgreSQL dialect and ADBC driver |
+| `yugabytedb://` | `yugabyte://` | Uses the PostgreSQL dialect and ADBC driver |
+| `questdb://` | | Uses the PostgreSQL dialect and ADBC driver |
 | `mysql://` | | |
 | `mariadb://` | | Uses the MariaDB ADBC driver (`dbc install mariadb`) |
+| `tidb://` | | Uses the MySQL dialect and ADBC driver |
+| `singlestore://` | | Uses the MySQL dialect; SingleStore ADBC driver (`dbc install singlestore`) |
+| `starrocks://` | | Uses the MySQL dialect and ADBC driver |
+| `doris://` | | Uses the MySQL dialect and ADBC driver |
+| `planetscale://` | | Uses the MySQL dialect and ADBC driver |
+| `vitess://` | | Uses the MySQL dialect and ADBC driver |
 | `snowflake://` | | |
 | `mssql://` | `sqlserver://` | Spatial not supported |
+| `azuresql://` | | Uses the SQL Server dialect and ADBC driver |
+| `fabric://` | | Uses the SQL Server dialect and ADBC driver |
+| `synapse://` | | Uses the SQL Server dialect and ADBC driver |
 | `bigquery://` | | Geography is WGS84-only; reprojection fails server-side |
-| `databricks://` | `spark://` | |
+| `databricks://` | | |
+| `spark://` | | Uses the Databricks dialect; Spark ADBC driver (`dbc install spark`) |
 | `redshift://` | | |
 | `clickhouse://` | | Spatial not supported |
+| `chdb://` | | Embedded ClickHouse engine, in-process via `dbc install chdb`; spatial not supported |
 | `trino://` | | In-memory cache added automatically (no temp tables) |
+| `presto://` | | Uses the Trino dialect; Presto ADBC driver (`dbc install presto`) |
 | `oracle://` | | Spatial not supported |
 | `exasol://` | | |
 | `monetdb://` | | |

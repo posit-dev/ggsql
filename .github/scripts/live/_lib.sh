@@ -23,6 +23,15 @@ wait_for() {
 
 port_open() { (exec 3<>"/dev/tcp/localhost/$1") 2>/dev/null; }
 
+# mysql_handshake_ready <port>: MySQL-protocol servers (MySQL, TiDB,
+# StarRocks, Doris, SingleStore) send a handshake packet immediately on
+# connect, so reading a single byte proves the server is accepting
+# sessions — no client binary needed (several of these containers ship
+# none).
+mysql_handshake_ready() {
+  timeout 5 bash -c "exec 3<>/dev/tcp/localhost/$1 && IFS= read -rn 1 -u 3" 2>/dev/null
+}
+
 # Publish the connection URI as GGSQL_TEST_URI_<BACKEND> in $GITHUB_ENV.
 export_uri() {
   local backend="$1" uri="$2"

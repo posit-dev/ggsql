@@ -77,6 +77,21 @@ jobs:
           # DataFusion leg: in-process via the Foundry driver — no container;
           # the start script just exports GGSQL_TEST_DATAFUSION=1.
           - { backend: datafusion, driver: datafusion }
+          # Wire-protocol family legs (#570): same pseudo-leg pattern as
+          # redshift — the parent's ADBC driver against the member's
+          # container, exercising the shared dialect end-to-end.
+          - { backend: timescaledb, driver: postgresql }
+          - { backend: cockroachdb, driver: postgresql }
+          - { backend: yugabytedb, driver: postgresql }
+          - { backend: questdb, driver: postgresql }
+          - { backend: tidb, driver: mysql }
+          - { backend: starrocks, driver: mysql }
+          - { backend: doris, driver: mysql }
+          - { backend: singlestore, driver: singlestore }
+          - { backend: presto, driver: presto }
+          # chDB leg: in-process via the Foundry driver, no container — the
+          # start script just exports GGSQL_TEST_CHDB=1.
+          - { backend: chdb, driver: chdb }
           # Oracle-over-ODBC leg: the Foundry oracle ADBC driver is
           # Columnar-commercial and private, so this leg uses Oracle Instant
           # Client ODBC (installed below) with ?reader=odbc and a

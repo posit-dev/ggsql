@@ -16,7 +16,10 @@
 //!    info, ODBC quirks). Detection tests live in this file.
 //! 3. Add the golden file: `GGSQL_BLESS=1 cargo test -p ggsql --lib
 //!    golden::<scheme>` (see `src/execute/golden.rs`); the
-//!    `goldens_cover_registry` test enforces this.
+//!    `goldens_cover_registry` test enforces this. Backends sharing an
+//!    existing entry's dialect instance (wire-protocol family members) get
+//!    no golden of their own — declare the pair in `SHARED_DIALECTS` in
+//!    `src/execute/golden.rs` instead.
 //! 4. Live tests (`src/tests/dialect_live.rs`): a `live_<scheme>` test, a
 //!    `GGSQL_TEST_URI_<SCHEME>` doc entry, DDL branches in
 //!    `create_table_sql`/`date_literal`/`ddl_quote`/`insert_sql`, and a
@@ -269,6 +272,31 @@ const DATABRICKS_CREDENTIAL_PROVIDER: Option<fn(&mut String)> = None;
 /// ones (`microsoft sql server` before anything matching `sql`, Redshift
 /// before Postgres).
 pub static REGISTRY: &[DatabaseEntry] = &[
+    // Azure SQL family: T-SQL endpoints riding the MSSQL dialect and driver.
+    entry!(
+        "azuresql",
+        &[],
+        "Azure SQL Database",
+        &[Has("azure sql")],
+        &MssqlDialect,
+        adbc!("adbc_driver_mssql", "mssql", Passthrough, false)
+    ),
+    entry!(
+        "fabric",
+        &[],
+        "Microsoft Fabric",
+        &[Has("fabric")],
+        &MssqlDialect,
+        adbc!("adbc_driver_mssql", "mssql", Passthrough, false)
+    ),
+    entry!(
+        "synapse",
+        &[],
+        "Azure Synapse",
+        &[Has("synapse")],
+        &MssqlDialect,
+        adbc!("adbc_driver_mssql", "mssql", Passthrough, false)
+    ),
     entry!(
         "mssql",
         &["sqlserver"],
@@ -296,6 +324,59 @@ pub static REGISTRY: &[DatabaseEntry] = &[
             true
         )
     ),
+    // Postgres wire-protocol family: the PostgreSQL ADBC driver speaks to
+    // all of these, so each entry shares PostgresDialect. Aurora gets no
+    // detect pattern: over the wire its DBMS name is indistinguishable from
+    // stock PostgreSQL or MySQL, so a substring match could not pick the
+    // right flavour — scheme-only opt-in instead.
+    entry!(
+        "aurora",
+        &[],
+        "Amazon Aurora",
+        &[],
+        &PostgresDialect,
+        adbc!("adbc_driver_postgresql", "postgresql", Passthrough, true)
+    ),
+    entry!(
+        "timescaledb",
+        &["timescale"],
+        "TimescaleDB",
+        &[Has("timescale")],
+        &PostgresDialect,
+        adbc!("adbc_driver_postgresql", "postgresql", Passthrough, true)
+    ),
+    entry!(
+        "greenplum",
+        &[],
+        "Greenplum",
+        &[Has("greenplum")],
+        &PostgresDialect,
+        adbc!("adbc_driver_postgresql", "postgresql", Passthrough, true)
+    ),
+    entry!(
+        "cockroachdb",
+        &[],
+        "CockroachDB",
+        &[Has("cockroach")],
+        &PostgresDialect,
+        adbc!("adbc_driver_postgresql", "postgresql", Passthrough, true)
+    ),
+    entry!(
+        "yugabytedb",
+        &["yugabyte"],
+        "YugabyteDB",
+        &[Has("yugabyte")],
+        &PostgresDialect,
+        adbc!("adbc_driver_postgresql", "postgresql", Passthrough, true)
+    ),
+    entry!(
+        "questdb",
+        &[],
+        "QuestDB",
+        &[Has("questdb")],
+        &PostgresDialect,
+        adbc!("adbc_driver_postgresql", "postgresql", Passthrough, true)
+    ),
     entry!(
         "postgres",
         &["postgresql"],
@@ -303,6 +384,58 @@ pub static REGISTRY: &[DatabaseEntry] = &[
         &[Has("postgres"), Has("psql")],
         &PostgresDialect,
         adbc!("adbc_driver_postgresql", "postgresql", Passthrough, true)
+    ),
+    // MySQL wire-protocol family: the MySQL ADBC driver (go-sql-driver DSN
+    // translation) covers all of these; SingleStore ships its own driver.
+    // Doris rides MySqlDialect's backtick quoting — its parser reads
+    // double-quoted identifiers as string literals (#628).
+    entry!(
+        "tidb",
+        &[],
+        "TiDB",
+        &[Has("tidb")],
+        &MySqlDialect,
+        adbc!("adbc_driver_mysql", "mysql", MySqlGoDsn, true)
+    ),
+    entry!(
+        "singlestore",
+        &[],
+        "SingleStore",
+        &[Has("singlestore"), Has("memsql")],
+        &MySqlDialect,
+        adbc!("adbc_driver_singlestore", "singlestore", MySqlGoDsn, true)
+    ),
+    entry!(
+        "starrocks",
+        &[],
+        "StarRocks",
+        &[Has("starrocks")],
+        &MySqlDialect,
+        adbc!("adbc_driver_mysql", "mysql", MySqlGoDsn, true)
+    ),
+    entry!(
+        "doris",
+        &[],
+        "Apache Doris",
+        &[Has("doris")],
+        &MySqlDialect,
+        adbc!("adbc_driver_mysql", "mysql", MySqlGoDsn, true)
+    ),
+    entry!(
+        "planetscale",
+        &[],
+        "PlanetScale",
+        &[Has("planetscale")],
+        &MySqlDialect,
+        adbc!("adbc_driver_mysql", "mysql", MySqlGoDsn, true)
+    ),
+    entry!(
+        "vitess",
+        &[],
+        "Vitess",
+        &[Has("vitess")],
+        &MySqlDialect,
+        adbc!("adbc_driver_mysql", "mysql", MySqlGoDsn, true)
     ),
     entry!(
         "mariadb",
@@ -352,8 +485,12 @@ pub static REGISTRY: &[DatabaseEntry] = &[
         odbc_credential_provider: DATABRICKS_CREDENTIAL_PROVIDER,
         odbc_expired_credential_errors: &["access token expired", "invalid_token"],
         ..entry!(
+            // The "spark" pattern catches the Simba Spark ODBC driver
+            // (libsparkodbc) Databricks connections use; the pre-connect
+            // credential hook dispatches on this detection, so databricks
+            // must match it before the standalone spark entry does.
             "databricks",
-            &["spark"],
+            &[],
             "Databricks",
             &[Has("databricks"), Has("spark")],
             &DatabricksDialect,
@@ -366,6 +503,19 @@ pub static REGISTRY: &[DatabaseEntry] = &[
             )
         )
     },
+    // Spark Thrift Server: close enough to the Databricks dialect to share
+    // it, with its own ADBC driver. No detect pattern: a "spark" match must
+    // keep resolving to the databricks entry (its ODBC credential hook
+    // dispatches on the Simba Spark driver string), so this backend is
+    // opted into by URI scheme only.
+    entry!(
+        "spark",
+        &[],
+        "Apache Spark SQL",
+        &[],
+        &DatabricksDialect,
+        adbc!("adbc_driver_spark", "spark", Passthrough, false)
+    ),
     entry!(
         "clickhouse",
         &[],
@@ -387,6 +537,26 @@ pub static REGISTRY: &[DatabaseEntry] = &[
             adbc!("adbc_driver_oracle", "oracle", Passthrough, true)
         )
     },
+    // chDB: the embedded ClickHouse engine — same dialect, own ADBC driver,
+    // in-process like DataFusion. The driver takes a database path rather
+    // than a server URI, which Passthrough hands it as the URI body.
+    entry!(
+        "chdb",
+        &[],
+        "chDB",
+        &[Has("chdb")],
+        &ClickHouseDialect,
+        adbc!("adbc_driver_chdb", "chdb", Passthrough, true)
+    ),
+    // Presto shares its engine family with Trino.
+    entry!(
+        "presto",
+        &[],
+        "Presto",
+        &[Has("presto")],
+        &TrinoDialect,
+        adbc!("adbc_driver_presto", "presto", Passthrough, true)
+    ),
     entry!(
         "trino",
         &[],

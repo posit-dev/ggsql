@@ -2,6 +2,18 @@
 
 ### Added
 
+- New connection backends riding existing dialects (#570): the PostgreSQL
+  wire family (`aurora://`, `timescaledb://`, `greenplum://`,
+  `cockroachdb://`, `yugabytedb://`, `questdb://`), the MySQL wire family
+  (`tidb://`, `singlestore://`, `starrocks://`, `doris://`, `planetscale://`,
+  `vitess://` — the Doris mapping also fixes its double-quoted-identifier
+  failures from #628), the SQL Server family (`azuresql://`, `fabric://`,
+  `synapse://`), `presto://` (Trino dialect, own ADBC driver), `spark://`
+  (Databricks dialect, own ADBC driver — previously a `databricks://` alias),
+  and `chdb://` (the embedded ClickHouse engine, in-process via
+  `dbc install chdb`). Each resolves to its family's dialect and ADBC driver
+  with no extra configuration; live CI legs cover the container-available
+  members.
 - Scales gained a `missing` setting, the equivalent of ggplot2's `na.value`:
   `SCALE color SETTING missing => 'gray'` maps missing (`null`) data to a
   fixed output value instead of leaving it unmapped (continuous/binned) or
