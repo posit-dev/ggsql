@@ -383,7 +383,7 @@ impl SourceTree {
 
 // A parse error located at a node's span. A missing node has zero width, so
 // it produces a point location.
-fn error_at(message: impl Into<String>, node: &Node) -> GgsqlError {
+pub(crate) fn error_at(message: impl Into<String>, node: &Node) -> GgsqlError {
     GgsqlError::parse_location(
         message,
         node.start_position().row..node.end_position().row,

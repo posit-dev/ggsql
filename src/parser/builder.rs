@@ -1140,11 +1140,17 @@ fn parse_scale_via_clause(node: &Node, source: &SourceTree) -> Result<Transform>
 
     let transform_name = source.get_text(&ident_node);
     Transform::from_name(&transform_name).ok_or_else(|| {
-        GgsqlError::parse(format!(
+        let mut message = format!(
             "Unknown transform: '{}'. Valid transforms are: {}",
             transform_name,
             crate::and_list_quoted(crate::plot::scale::ALL_TRANSFORM_NAMES, '\'')
-        ))
+        );
+        if let Some(near) =
+            crate::error::suggest(&transform_name, crate::plot::scale::ALL_TRANSFORM_NAMES)
+        {
+            message.push_str(&format!(" — did you mean `{}`?", near));
+        }
+        super::source_tree::error_at(message, &ident_node)
     })
 }
 
@@ -1442,7 +1448,19 @@ fn parse_coord_system(name: Option<&str>, properties: &Parameters) -> Result<Coo
         Some(n) if NAMED_PROJECTIONS.contains(&n) => {
             Coord::map(n, properties).map_err(GgsqlError::parse)
         }
-        Some(n) => Err(GgsqlError::parse(format!("Unknown coord type: {}", n))),
+        Some(n) => {
+            let mut vocabulary: Vec<&str> = vec!["cartesian", "polar", "crs"];
+            vocabulary.extend_from_slice(NAMED_PROJECTIONS);
+            let mut message = format!(
+                "Unknown coord type: '{}'. Valid coord types are: {}",
+                n,
+                crate::and_list_quoted(&vocabulary, '\'')
+            );
+            if let Some(near) = crate::error::suggest(n, &vocabulary) {
+                message.push_str(&format!(" — did you mean `{}`?", near));
+            }
+            Err(GgsqlError::parse(message))
+        }
     }
 }
 
@@ -2141,6 +2159,52 @@ mod tests {
         assert!(result.is_err());
         let err = result.unwrap_err().to_string();
         assert!(err.contains("Cannot combine a named projection"));
+    }
+
+    #[test]
+    fn test_project_unknown_coord_suggests_near_miss() {
+        let query = r#"
+            VISUALISE
+            DRAW point MAPPING lon AS lon, lat AS lat
+            PROJECT TO mercattor
+        "#;
+
+        let result = parse_test_query(query);
+        assert!(result.is_err());
+        let err = result.unwrap_err().to_string();
+        assert!(err.contains("Unknown coord type: 'mercattor'"));
+        assert!(err.contains("did you mean `mercator`?"));
+    }
+
+    #[test]
+    fn test_project_unknown_coord_lists_vocabulary() {
+        let query = r#"
+            VISUALISE
+            DRAW point MAPPING lon AS lon, lat AS lat
+            PROJECT TO banana
+        "#;
+
+        let result = parse_test_query(query);
+        assert!(result.is_err());
+        let err = result.unwrap_err().to_string();
+        assert!(err.contains("Valid coord types are:"));
+        assert!(!err.contains("did you mean"));
+    }
+
+    #[test]
+    fn test_via_unknown_transform_suggests_near_miss() {
+        let query = r#"
+            SELECT a FROM t
+            VISUALISE a AS x, a AS y
+            DRAW point
+            SCALE x VIA sqrtt
+        "#;
+
+        let result = parse_test_query(query);
+        assert!(result.is_err());
+        let err = result.unwrap_err().to_string();
+        assert!(err.contains("Unknown transform: 'sqrtt'"));
+        assert!(err.contains("did you mean `sqrt`?"));
     }
 
     // ========================================
