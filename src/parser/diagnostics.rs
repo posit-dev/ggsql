@@ -84,6 +84,14 @@ fn diagnose_error(node: Node, source_tree: &SourceTree) -> Option<ParseDiagnosti
         return Some(diag);
     }
 
+    if let Some(diag) = diagnose_missing_arrow(node, source_tree) {
+        return Some(diag);
+    }
+
+    if let Some(diag) = diagnose_malformed_label(node, source_tree) {
+        return Some(diag);
+    }
+
     if let Some(diag) = diagnose_expression_as_column_name(node, source_tree) {
         return Some(diag);
     }
@@ -171,6 +179,145 @@ fn look_past_accepted_token(
     let offset = text.len() - rest.len();
     let expected = collect_expected_symbols(language, next);
     (!expected.is_empty() && !rest.is_empty()).then(|| (rest.to_string(), offset, expected))
+}
+
+// A malformed LABEL assignment (`SCALE x LABEL 'a' 'b'`, an unquoted name, …)
+// breaks out of its clause in one of three shapes: the ERROR stays inside
+// the SCALE/FORMAT/LABEL clause, led by the LABEL keyword (anonymous, so
+// absent from the tree itself); it is ejected to statement level right after
+// a clause that takes LABEL; or a later assignment in the list breaks and
+// the comma-led tail is ejected after a surviving label clause.
+fn diagnose_malformed_label(node: Node, source_tree: &SourceTree) -> Option<ParseDiagnostic> {
+    let text = source_tree.get_text(&node);
+    let trimmed = text.trim_start();
+    let leads_label = find_keyword(trimmed, &["LABEL"]).is_some_and(|(_, off)| off == 0);
+
+    let genuine = match node.parent()?.kind() {
+        // An ERROR inside a label clause is by definition a broken assignment.
+        "label_clause" => true,
+        "scale_clause" | "format_clause" => leads_label,
+        "query" => {
+            let statement = node.prev_named_sibling()?;
+            if !matches!(
+                statement.kind(),
+                "visualise_statement" | "tabulate_statement"
+            ) {
+                return None;
+            }
+            let last_inner = last_clause_inner(statement)?;
+            if !matches!(last_inner.kind(), "scale_clause" | "format_clause") {
+                return None;
+            }
+            // A keyword-led ERROR after the clause, or a comma-led tail when
+            // the clause ended inside a label subclause.
+            let mut cursor = last_inner.walk();
+            let ends_in_label = last_inner
+                .named_children(&mut cursor)
+                .last()
+                .is_some_and(|c| c.kind() == "label_clause");
+            leads_label || (ends_in_label && trimmed.starts_with(','))
+        }
+        _ => false,
+    };
+    genuine.then(|| label_diagnostic(node, &text))
+}
+
+// The inner clause node of a statement's last viz/tab clause.
+fn last_clause_inner(statement: Node) -> Option<Node> {
+    let mut cursor = statement.walk();
+    statement
+        .named_children(&mut cursor)
+        .filter(|c| matches!(c.kind(), "viz_clause" | "tab_clause"))
+        .last()
+        .and_then(|c| c.named_child(0))
+}
+
+fn label_diagnostic(node: Node, text: &str) -> ParseDiagnostic {
+    let pos = node.start_position();
+    ParseDiagnostic {
+        message: "Malformed LABEL assignment (expected `LABEL 'name' => 'value'`)".to_string(),
+        line: pos.row,
+        column: pos.column,
+        text: Some(truncate_text(text)),
+    }
+}
+
+// An assignment without `=>` (`TITLE main 'x'`, `SETTING size 2`) breaks its
+// clause in one of two shapes. A break in the only or last assignment ejects
+// the whole statement: the ERROR then holds the name and value as direct
+// children with no clause wrapper. A break before another assignment stays
+// inside the clause: the ERROR sits in the assignment or clause itself.
+// Anchored at the value, where the `=>` is missing.
+fn diagnose_missing_arrow(node: Node, source_tree: &SourceTree) -> Option<ParseDiagnostic> {
+    // Name node kind, its clause wrapper, the subject phrase, and — when the
+    // value grammar is closed — what a broken value should be told to be.
+    const ARROW_ASSIGNMENTS: [(&str, &str, &str, Option<&str>); 2] = [
+        (
+            "title_type",
+            "title_clause",
+            "TITLE",
+            Some("a string or NULL value"),
+        ),
+        ("parameter_name", "setting_clause", "SETTING", None),
+    ];
+    // Mid-list shape: the ERROR is the broken assignment's contents. A
+    // whole-statement ejection can make the ERROR the root node, so the
+    // parent is optional.
+    let parent = node.parent();
+    let (name_node, value, subject, value_expectation) = match parent.map(|p| p.kind()) {
+        Some("title_assignment") => (
+            parent?.child_by_field_name("name")?,
+            node.named_child(0)?,
+            "TITLE",
+            Some("a string or NULL value"),
+        ),
+        Some("setting_clause") if node.named_child_count() >= 2 => {
+            (node.named_child(0)?, node.named_child(1)?, "SETTING", None)
+        }
+        _ => {
+            // Ejected shape: name and value float among the ERROR's children.
+            let mut cursor = node.walk();
+            let children: Vec<Node> = node.named_children(&mut cursor).collect();
+            ARROW_ASSIGNMENTS.iter().find_map(
+                |(name_kind, clause_kind, subject, expectation)| {
+                    if children.iter().any(|c| c.kind() == *clause_kind) {
+                        return None;
+                    }
+                    let idx = children.iter().position(|c| c.kind() == *name_kind)?;
+                    let value = children.get(idx + 1)?;
+                    Some((children[idx], *value, *subject, *expectation))
+                },
+            )?
+        }
+    };
+
+    let name = truncate_text(&source_tree.get_text(&name_node));
+    let pos = value.start_position();
+    let found_text = truncate_text(&source_tree.get_text(&value));
+
+    // The arrow is present but the value still broke: for a closed value
+    // grammar (TITLE takes strings and NULL), say what the value must be.
+    let between = &source_tree.source[name_node.end_byte()..value.start_byte()];
+    if between.contains("=>") {
+        let expectation = value_expectation?;
+        return Some(ParseDiagnostic {
+            message: format!(
+                "{subject} assignment `{name}` expects {expectation} (found `{found_text}`)"
+            ),
+            line: pos.row,
+            column: pos.column,
+            text: Some(found_text),
+        });
+    }
+
+    Some(ParseDiagnostic {
+        message: format!(
+            "{subject} assignment `{name}` requires `=>` before its value (found `{found_text}`)"
+        ),
+        line: pos.row,
+        column: pos.column,
+        text: Some(found_text),
+    })
 }
 
 // SQL expressions where the grammar expects a column name — in a mapping
@@ -1195,6 +1342,165 @@ mod tests {
         assert!(!diags.is_empty());
         assert!(
             diags[0].message.contains("Expected"),
+            "got: {}",
+            diags[0].message
+        );
+    }
+
+    #[test]
+    fn test_title_assignment_missing_arrow() {
+        let diags =
+            collect_diagnostics("SELECT a FROM t\nVISUALISE a AS x\nDRAW point\nTITLE foo 'x'");
+        assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
+        let d = &diags[0];
+        assert!(
+            d.message
+                .contains("TITLE assignment `foo` requires `=>` before its value"),
+            "got: {}",
+            d.message
+        );
+        assert_eq!(d.text.as_deref(), Some("'x'"));
+        assert_eq!(d.line, 3);
+    }
+
+    #[test]
+    fn test_title_assignment_missing_arrow_with_extra_word() {
+        let diags = collect_diagnostics(
+            "SELECT a FROM t\nVISUALISE a AS x\nDRAW point\nTITLE main foo 'x'",
+        );
+        assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
+        assert!(
+            diags[0]
+                .message
+                .contains("TITLE assignment `main` requires `=>`"),
+            "got: {}",
+            diags[0].message
+        );
+    }
+
+    #[test]
+    fn test_setting_assignment_missing_arrow() {
+        let diags =
+            collect_diagnostics("SELECT a FROM t\nVISUALISE a AS x\nDRAW point SETTING size 2");
+        assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
+        let d = &diags[0];
+        assert!(
+            d.message
+                .contains("SETTING assignment `size` requires `=>` before its value"),
+            "got: {}",
+            d.message
+        );
+        assert_eq!(d.text.as_deref(), Some("2"));
+        assert_eq!(d.line, 2);
+    }
+
+    #[test]
+    fn test_scale_setting_assignment_missing_arrow() {
+        let diags = collect_diagnostics(
+            "SELECT a FROM t\nVISUALISE a AS x\nDRAW point\nSCALE x SETTING foo 2",
+        );
+        assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
+        assert!(
+            diags[0]
+                .message
+                .contains("SETTING assignment `foo` requires `=>`"),
+            "got: {}",
+            diags[0].message
+        );
+    }
+
+    #[test]
+    fn test_label_assignment_missing_arrow() {
+        let diags = collect_diagnostics(
+            "SELECT a FROM t\nVISUALISE a AS x\nDRAW point\nSCALE x LABEL 'a' 'b'",
+        );
+        assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
+        let d = &diags[0];
+        assert!(
+            d.message.contains("Malformed LABEL assignment"),
+            "got: {}",
+            d.message
+        );
+        assert_eq!(d.line, 3);
+    }
+
+    #[test]
+    fn test_label_assignment_unquoted_name() {
+        let diags = collect_diagnostics(
+            "SELECT a FROM t\nVISUALISE a AS x\nDRAW point\nSCALE x LABEL a => 'b'",
+        );
+        assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
+        assert!(
+            diags[0].message.contains("Malformed LABEL assignment"),
+            "got: {}",
+            diags[0].message
+        );
+    }
+
+    #[test]
+    fn test_title_assignment_unquoted_value() {
+        let diags =
+            collect_diagnostics("SELECT a FROM t\nVISUALISE a AS x\nDRAW point\nTITLE foo => x");
+        assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
+        assert!(
+            diags[0]
+                .message
+                .contains("TITLE assignment `foo` expects a string or NULL value"),
+            "got: {}",
+            diags[0].message
+        );
+    }
+
+    #[test]
+    fn test_title_assignment_missing_arrow_mid_list() {
+        let diags = collect_diagnostics(
+            "SELECT a FROM t\nVISUALISE a AS x\nDRAW point\nTITLE main 'a', sub => 'b'",
+        );
+        assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
+        assert!(
+            diags[0]
+                .message
+                .contains("TITLE assignment `main` requires `=>`"),
+            "got: {}",
+            diags[0].message
+        );
+    }
+
+    #[test]
+    fn test_setting_assignment_missing_arrow_mid_list() {
+        let diags = collect_diagnostics(
+            "SELECT a FROM t\nVISUALISE a AS x\nDRAW point SETTING size 2, alpha => 0.5",
+        );
+        assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
+        assert!(
+            diags[0]
+                .message
+                .contains("SETTING assignment `size` requires `=>`"),
+            "got: {}",
+            diags[0].message
+        );
+    }
+
+    #[test]
+    fn test_label_assignment_broken_second_entry() {
+        let diags = collect_diagnostics(
+            "SELECT a FROM t\nVISUALISE a AS x\nDRAW point\nSCALE x LABEL 'a' => 'A', 'b' 'B'",
+        );
+        assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
+        assert!(
+            diags[0].message.contains("Malformed LABEL assignment"),
+            "got: {}",
+            diags[0].message
+        );
+    }
+
+    #[test]
+    fn test_label_assignment_in_format_clause() {
+        let diags =
+            collect_diagnostics("SELECT a FROM t\nTABULATE a FROM t\nFORMAT a LABEL 'x' 'y'");
+        assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
+        assert!(
+            diags[0].message.contains("Malformed LABEL assignment"),
             "got: {}",
             diags[0].message
         );
