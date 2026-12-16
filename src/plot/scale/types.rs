@@ -140,6 +140,10 @@ impl Scale {
         let mut errors = Vec::new();
         let display = aesthetic_context.map_internal_to_user(&self.aesthetic);
 
+        if let Some(message) = aesthetic_context.check_aesthetic(&self.aesthetic) {
+            errors.push(format!("SCALE {display}: {message}"));
+        }
+
         // Facets subdivide the panel into discrete groups, so a Continuous
         // scale on one is meaningless.
         if self.is_continuous() && super::is_facet_aesthetic(&self.aesthetic) {
@@ -498,6 +502,18 @@ mod tests {
 
     fn ctx() -> crate::plot::AestheticContext {
         crate::plot::AestheticContext::from_static(&["x", "y"], &["panel"])
+    }
+
+    #[test]
+    fn validate_rejects_an_unknown_aesthetic_with_a_near_miss_suggestion() {
+        let errors = Scale::new("colr").validate(&ctx());
+        assert!(
+            errors.iter().any(|e| {
+                e.contains("SCALE colr: unknown aesthetic `colr`")
+                    && e.contains("did you mean `color`?")
+            }),
+            "got: {errors:?}"
+        );
     }
 
     #[test]

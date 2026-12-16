@@ -328,6 +328,48 @@ mod tests {
     }
 
     #[test]
+    fn test_validate_rejects_misspelled_global_aesthetic() {
+        let validated = validate("SELECT a FROM t VISUALISE a AS colr DRAW point");
+        assert!(!validated.valid());
+        let message = &validated.errors()[0].message();
+        assert!(
+            message.contains("unknown aesthetic `colr`"),
+            "got: {message}"
+        );
+        assert!(message.contains("did you mean `color`?"), "got: {message}");
+    }
+
+    #[test]
+    fn test_validate_rejects_unknown_scale_aesthetic() {
+        let validated = validate("SELECT a FROM t VISUALISE a AS x, a AS y DRAW point SCALE colr");
+        assert!(!validated.valid());
+        let message = &validated.errors()[0].message();
+        assert!(message.contains("SCALE colr"), "got: {message}");
+        assert!(message.contains("did you mean `color`?"), "got: {message}");
+    }
+
+    #[test]
+    fn test_validate_position_aesthetics_follow_the_coord() {
+        // The PROJECT clause pins the coordinate system the position
+        // aesthetics are checked against. (Without one, a polar name alone
+        // *infers* a polar coord at build time, so the rejection needs the
+        // coord pinned.)
+        let validated =
+            validate("SELECT a FROM t VISUALISE a AS anglemax DRAW point PROJECT TO cartesian");
+        assert!(!validated.valid());
+        let message = &validated.errors()[0].message();
+        assert!(
+            message.contains("unknown aesthetic `anglemax`"),
+            "got: {message}"
+        );
+
+        let validated = validate(
+            "SELECT a FROM t VISUALISE a AS anglemax, a AS radius DRAW point PROJECT TO polar",
+        );
+        assert!(validated.valid(), "polar errored: {:?}", validated.errors());
+    }
+
+    #[test]
     fn test_validate_caps_parse_errors_at_three() {
         let validated = validate(
             "SELECT a, b, c, d FROM t VISUALISE a AS x \

@@ -1019,7 +1019,7 @@ module.exports = grammar({
       // Aggregation aesthetic (for bar charts)
       'weight',
       // Color aesthetics
-      'color', 'colour', 'fill', 'stroke', 'opacity',
+      'color', 'colour', 'fill', 'stroke', 'opacity', 'background',
       // Size and shape
       'size', 'shape', 'linetype', 'linewidth', 'width', 'height',
       // Text aesthetics

@@ -40,6 +40,51 @@ pub const POSITION_SUFFIXES: &[&str] = &["min", "max", "end"];
 // Static Constants (for backward compatibility with existing code)
 // =============================================================================
 
+/// The grammar's coord-independent aesthetic keywords — the `aesthetic_name`
+/// choice list without its identifier fallback (custom PROJECT aesthetics)
+/// and without the position families (`x`/`y`, `angle`/`radius` and their
+/// variants), whose validity depends on the coordinate system and is supplied
+/// per-context by [`AestheticContext`].
+pub const COORD_INDEPENDENT_AESTHETICS: &[&str] = &[
+    // Aggregation
+    "weight",
+    // Color
+    "color",
+    "colour",
+    "fill",
+    "stroke",
+    "opacity",
+    "background",
+    // Size and shape
+    "size",
+    "shape",
+    "linetype",
+    "linewidth",
+    "width",
+    "height",
+    // Text
+    "label",
+    "typeface",
+    "fontweight",
+    "italic",
+    "fontsize",
+    "hjust",
+    "vjust",
+    "rotation",
+    // Specialty
+    "slope",
+    "geometry",
+    // Facet
+    "panel",
+    "row",
+    "column",
+    // Computed
+    "offset",
+    "density",
+    "count",
+    "intensity",
+];
+
 /// User-facing facet aesthetics (for creating small multiples)
 ///
 /// These aesthetics control faceting layout:
@@ -294,6 +339,58 @@ impl AestheticContext {
     /// Check if name is a facet aesthetic (user or internal)
     pub fn is_facet(&self, name: &str) -> bool {
         self.is_user_facet(name) || self.is_internal_facet(name)
+    }
+
+    /// Check if name is a known aesthetic: a coord-independent keyword
+    /// ([`COORD_INDEPENDENT_AESTHETICS`]), one of this context's user
+    /// position names, or a position variant (`lonmin`, `myXend`) of one.
+    /// Internal facet names are accepted: execution-stage plots key their
+    /// mappings internally.
+    fn is_known_aesthetic(&self, name: &str) -> bool {
+        if COORD_INDEPENDENT_AESTHETICS.contains(&name)
+            || is_facet_aesthetic(name)
+            || self.user_primaries.iter().any(|p| p == name)
+        {
+            return true;
+        }
+        POSITION_SUFFIXES.iter().any(|suffix| {
+            name.strip_suffix(suffix)
+                .is_some_and(|base| self.user_primaries.iter().any(|p| p == base))
+        })
+    }
+
+    /// The aesthetic names valid under this context: this context's position
+    /// names and their variants first, then the coord-independent keywords.
+    fn known_aesthetic_vocabulary(&self) -> Vec<String> {
+        let suffixes: Vec<&str> = std::iter::once("")
+            .chain(POSITION_SUFFIXES.iter().copied())
+            .collect();
+        self.user_primaries
+            .iter()
+            .flat_map(|primary| {
+                suffixes
+                    .iter()
+                    .map(move |suffix| format!("{primary}{suffix}"))
+            })
+            .chain(COORD_INDEPENDENT_AESTHETICS.iter().map(|s| s.to_string()))
+            .collect()
+    }
+
+    /// Validate an aesthetic name, returning an error message when it is not
+    /// a known aesthetic. The message names a plausible spelling when one is
+    /// close. Internal names are translated to user-facing ones first.
+    pub fn check_aesthetic(&self, name: &str) -> Option<String> {
+        let name = self.map_internal_to_user(name);
+        if self.is_known_aesthetic(&name) {
+            return None;
+        }
+        let mut message = format!("unknown aesthetic `{name}`");
+        let vocabulary = self.known_aesthetic_vocabulary();
+        let vocabulary: Vec<&str> = vocabulary.iter().map(String::as_str).collect();
+        if let Some(near) = crate::error::suggest(&name, &vocabulary) {
+            message.push_str(&format!(" — did you mean `{near}`?"));
+        }
+        Some(message)
     }
 
     // === Aesthetic Families (O(1) HashMap lookups) ===
@@ -733,5 +830,50 @@ mod tests {
         assert_eq!(parse_position("color"), None);
         assert_eq!(parse_position("x"), None);
         assert_eq!(parse_position("xmin"), None);
+    }
+
+    // === check_aesthetic ===
+
+    fn cartesian() -> AestheticContext {
+        AestheticContext::from_static(&["x", "y"], &[])
+    }
+
+    #[test]
+    fn test_check_aesthetic_accepts_known_names() {
+        let ctx = cartesian();
+        // Coord-independent keyword, position primary and variant, facet
+        // name, and an internal position name (translated before checking).
+        for name in ["color", "x", "xmax", "panel", "pos1max"] {
+            assert!(ctx.check_aesthetic(name).is_none(), "{name} rejected");
+        }
+    }
+
+    #[test]
+    fn test_check_aesthetic_suggests_a_near_miss() {
+        let message = cartesian().check_aesthetic("colr").unwrap();
+        assert!(
+            message.contains("unknown aesthetic `colr`"),
+            "got: {message}"
+        );
+        assert!(message.contains("did you mean `color`?"), "got: {message}");
+    }
+
+    #[test]
+    fn test_check_aesthetic_stays_silent_on_distant_names() {
+        let message = cartesian().check_aesthetic("banana").unwrap();
+        assert_eq!(message, "unknown aesthetic `banana`");
+    }
+
+    #[test]
+    fn test_check_aesthetic_position_names_follow_the_context() {
+        assert!(cartesian().check_aesthetic("anglemax").is_some());
+
+        let polar = AestheticContext::from_static(&["radius", "angle"], &[]);
+        assert!(polar.check_aesthetic("anglemax").is_none());
+        assert!(polar.check_aesthetic("x").is_some());
+
+        let custom = AestheticContext::from_static(&["myX", "myY"], &[]);
+        assert!(custom.check_aesthetic("myXend").is_none());
+        assert!(custom.check_aesthetic("x").is_some());
     }
 }
