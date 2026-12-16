@@ -19,6 +19,10 @@
 - `mariadb://` connection URIs now resolve to the dedicated MariaDB ADBC driver (`dbc install mariadb`) instead of the MySQL driver. The Foundry dropped MariaDB support from the MySQL driver in 0.9.0 (its server-side query cancellation probes `@@server_uuid`, a MySQL-only variable), so MariaDB connections through the MySQL driver now fail at connect time.
 - The VS Code / Positron extension has moved to its own repository, [posit-dev/ggsql-vscode](https://github.com/posit-dev/ggsql-vscode), and now releases on its own schedule. The kernel bundled into its VSIX builds comes from the `ggsql-jupyter` PyPI release.
 
+### Fixed
+
+- `TIME` columns from DuckDB and ADBC connections now work with binned scales. These backends send microsecond times, which the Vega-Lite writer rejected with “Expected Time64(Nanosecond) array, got Time64(Microsecond)” (#635).
+
 ## 0.6.0 - 2026-12-07
 
 ### Added

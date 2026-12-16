@@ -97,11 +97,11 @@ SUMMARISE mean OF bill_len, bill_dep
 
 |      | species   | island    | bill_len | bill_dep | flipper_len | body_mass | sex    | year |
 |:-----|:----------|:----------|---------:|---------:|------------:|----------:|:-------|-----:|
+|      | Adelie    | Torgersen |     39.5 |     17.4 |         186 |      3800 | female | 2007 |
+|      | Adelie    | Biscoe    |     37.8 |     18.3 |         174 |      3400 | female | 2007 |
 |      | Adelie    | Dream     |     39.5 |     16.7 |         178 |      3250 | female | 2007 |
 |      | Gentoo    | Biscoe    |     50.0 |     16.3 |         230 |      5700 | male   | 2007 |
 |      | Chinstrap | Dream     |     46.5 |     17.9 |         192 |      3500 | female | 2007 |
-|      | Adelie    | Torgersen |     39.5 |     17.4 |         186 |      3800 | female | 2007 |
-|      | Adelie    | Biscoe    |     37.8 |     18.3 |         174 |      3400 | female | 2007 |
 |      | Adelie    | Dream     |     37.2 |     18.1 |         178 |      3900 | male   | 2007 |
 |      | Gentoo    | Biscoe    |     46.1 |     13.2 |         211 |      4500 | female | 2007 |
 |      | Chinstrap | Dream     |     50.0 |     19.5 |         196 |      3900 | male   | 2007 |
@@ -118,11 +118,11 @@ SUMMARISE GRAND mean OF bill_len, bill_dep
 
 |      | species   | island    | bill_len | bill_dep | flipper_len | body_mass | sex    | year |
 |:-----|:----------|:----------|---------:|---------:|------------:|----------:|:-------|-----:|
+|      | Adelie    | Torgersen |     39.5 |     17.4 |         186 |      3800 | female | 2007 |
+|      | Adelie    | Biscoe    |     37.8 |     18.3 |         174 |      3400 | female | 2007 |
 |      | Adelie    | Dream     |     39.5 |     16.7 |         178 |      3250 | female | 2007 |
 |      | Gentoo    | Biscoe    |     50.0 |     16.3 |         230 |      5700 | male   | 2007 |
 |      | Chinstrap | Dream     |     46.5 |     17.9 |         192 |      3500 | female | 2007 |
-|      | Adelie    | Torgersen |     39.5 |     17.4 |         186 |      3800 | female | 2007 |
-|      | Adelie    | Biscoe    |     37.8 |     18.3 |         174 |      3400 | female | 2007 |
 |      | Adelie    | Dream     |     37.2 |     18.1 |         178 |      3900 | male   | 2007 |
 |      | Gentoo    | Biscoe    |     46.1 |     13.2 |         211 |      4500 | female | 2007 |
 |      | Chinstrap | Dream     |     50.0 |     19.5 |         196 |      3900 | male   | 2007 |
@@ -140,8 +140,8 @@ SUMMARISE mean OF bill_len, bill_dep
 
 |           |      | species   | bill_len | bill_dep | flipper_len | body_mass | sex    | year |
 |:----------|:-----|:----------|---------:|---------:|------------:|----------:|:-------|-----:|
-| Biscoe    |      | Gentoo    |     50.0 |     16.3 |         230 |      5700 | male   | 2007 |
-|           |      | Adelie    |     37.8 |     18.3 |         174 |      3400 | female | 2007 |
+| Biscoe    |      | Adelie    |     37.8 |     18.3 |         174 |      3400 | female | 2007 |
+|           |      | Gentoo    |     50.0 |     16.3 |         230 |      5700 | male   | 2007 |
 |           |      | Gentoo    |     46.1 |     13.2 |         211 |      4500 | female | 2007 |
 |           |      | Adelie    |     37.7 |     18.7 |         180 |      3600 | male   | 2007 |
 |           | mean | —         |     42.9 |     16.6 |           — |         — | —      |    — |
@@ -165,8 +165,8 @@ SUMMARISE mean OF bill_len, bill_dep
 
 |           |           | bill_len | bill_dep | flipper_len | body_mass | sex    | year |
 |:----------|----------:|---------:|---------:|------------:|----------:|:-------|-----:|
-| Biscoe    |    Gentoo |     50.0 |     16.3 |         230 |      5700 | male   | 2007 |
-|           |    Adelie |     37.8 |     18.3 |         174 |      3400 | female | 2007 |
+| Biscoe    |    Adelie |     37.8 |     18.3 |         174 |      3400 | female | 2007 |
+|           |    Gentoo |     50.0 |     16.3 |         230 |      5700 | male   | 2007 |
 |           |    Gentoo |     46.1 |     13.2 |         211 |      4500 | female | 2007 |
 |           |    Adelie |     37.7 |     18.7 |         180 |      3600 | male   | 2007 |
 |           |      mean |     42.9 |     16.6 |           — |         — | —      |    — |
@@ -190,9 +190,9 @@ SUMMARISE mean OF bill_len, bill_dep
 
 |           |         | island    | bill_len | bill_dep | flipper_len | body_mass | sex    | year |
 |:----------|:--------|:----------|---------:|---------:|------------:|----------:|:-------|-----:|
-| Adelie    |         | Dream     |     39.5 |     16.7 |         178 |      3250 | female | 2007 |
-|           |         | Torgersen |     39.5 |     17.4 |         186 |      3800 | female | 2007 |
+| Adelie    |         | Torgersen |     39.5 |     17.4 |         186 |      3800 | female | 2007 |
 |           |         | Biscoe    |     37.8 |     18.3 |         174 |      3400 | female | 2007 |
+|           |         | Dream     |     39.5 |     16.7 |         178 |      3250 | female | 2007 |
 |           |         | Dream     |     37.2 |     18.1 |         178 |      3900 | male   | 2007 |
 |           |         | Torgersen |     39.1 |     18.7 |         181 |      3750 | male   | 2007 |
 |           |         | Biscoe    |     37.7 |     18.7 |         180 |      3600 | male   | 2007 |
@@ -215,9 +215,9 @@ SUMMARISE mean OF bill_len, bill_dep
 
 |           |      | island    | bill_len | bill_dep | flipper_len | body_mass | sex    | year |
 |:----------|:-----|:----------|---------:|---------:|------------:|----------:|:-------|-----:|
-| Adelie    |      | Dream     |     39.5 |     16.7 |         178 |      3250 | female | 2007 |
-|           |      | Torgersen |     39.5 |     17.4 |         186 |      3800 | female | 2007 |
+| Adelie    |      | Torgersen |     39.5 |     17.4 |         186 |      3800 | female | 2007 |
 |           |      | Biscoe    |     37.8 |     18.3 |         174 |      3400 | female | 2007 |
+|           |      | Dream     |     39.5 |     16.7 |         178 |      3250 | female | 2007 |
 |           |      | Dream     |     37.2 |     18.1 |         178 |      3900 | male   | 2007 |
 |           |      | Torgersen |     39.1 |     18.7 |         181 |      3750 | male   | 2007 |
 |           |      | Biscoe    |     37.7 |     18.7 |         180 |      3600 | male   | 2007 |
@@ -240,9 +240,9 @@ SUMMARISE mean OF bill_len, bill_dep
 
 |           |      | island    | bill_len | bill_dep | flipper_len | body_mass | sex    | year |
 |:----------|:-----|:----------|---------:|---------:|------------:|----------:|:-------|-----:|
-| Adelie    |      | Dream     |    39.50 |    16.70 |         178 |      3250 | female | 2007 |
-|           |      | Torgersen |    39.50 |    17.40 |         186 |      3800 | female | 2007 |
+| Adelie    |      | Torgersen |    39.50 |    17.40 |         186 |      3800 | female | 2007 |
 |           |      | Biscoe    |    37.80 |    18.30 |         174 |      3400 | female | 2007 |
+|           |      | Dream     |    39.50 |    16.70 |         178 |      3250 | female | 2007 |
 |           |      | Dream     |    37.20 |    18.10 |         178 |      3900 | male   | 2007 |
 |           |      | Torgersen |    39.10 |    18.70 |         181 |      3750 | male   | 2007 |
 |           |      | Biscoe    |    37.70 |    18.70 |         180 |      3600 | male   | 2007 |
@@ -264,9 +264,9 @@ SUMMARISE '📏 {mean:%.2f}' OF bill_len, bill_dep
 
 |           |         | island    | bill_len | bill_dep | flipper_len | body_mass | sex    | year |
 |:----------|:--------|:----------|---------:|---------:|------------:|----------:|:-------|-----:|
-| Adelie    |         | Dream     |     39.5 |     16.7 |         178 |      3250 | female | 2007 |
-|           |         | Torgersen |     39.5 |     17.4 |         186 |      3800 | female | 2007 |
+| Adelie    |         | Torgersen |     39.5 |     17.4 |         186 |      3800 | female | 2007 |
 |           |         | Biscoe    |     37.8 |     18.3 |         174 |      3400 | female | 2007 |
+|           |         | Dream     |     39.5 |     16.7 |         178 |      3250 | female | 2007 |
 |           |         | Dream     |     37.2 |     18.1 |         178 |      3900 | male   | 2007 |
 |           |         | Torgersen |     39.1 |     18.7 |         181 |      3750 | male   | 2007 |
 |           |         | Biscoe    |     37.7 |     18.7 |         180 |      3600 | male   | 2007 |
@@ -289,11 +289,11 @@ SUMMARISE p75 OF bill_len, bill_dep
 
 |     | species   | island    | bill_len | bill_dep | flipper_len | body_mass | sex    | year |
 |:----|:----------|:----------|---------:|---------:|------------:|----------:|:-------|-----:|
+|     | Adelie    | Torgersen |     39.5 |     17.4 |         186 |      3800 | female | 2007 |
+|     | Adelie    | Biscoe    |     37.8 |     18.3 |         174 |      3400 | female | 2007 |
 |     | Adelie    | Dream     |     39.5 |     16.7 |         178 |      3250 | female | 2007 |
 |     | Gentoo    | Biscoe    |     50.0 |     16.3 |         230 |      5700 | male   | 2007 |
 |     | Chinstrap | Dream     |     46.5 |     17.9 |         192 |      3500 | female | 2007 |
-|     | Adelie    | Torgersen |     39.5 |     17.4 |         186 |      3800 | female | 2007 |
-|     | Adelie    | Biscoe    |     37.8 |     18.3 |         174 |      3400 | female | 2007 |
 |     | Adelie    | Dream     |     37.2 |     18.1 |         178 |      3900 | male   | 2007 |
 |     | Gentoo    | Biscoe    |     46.1 |     13.2 |         211 |      4500 | female | 2007 |
 |     | Chinstrap | Dream     |     50.0 |     19.5 |         196 |      3900 | male   | 2007 |
@@ -312,11 +312,11 @@ SUMMARISE '{p50:%.2f} ({p25:%.2f}, {p75:%.2f})' OF bill_len, bill_dep
 
 |  | species | island | bill_len | bill_dep | flipper_len | body_mass | sex | year |
 |:---|:---|:---|---:|---:|---:|---:|:---|---:|
+|  | Adelie | Torgersen | 39.5 | 17.4 | 186 | 3800 | female | 2007 |
+|  | Adelie | Biscoe | 37.8 | 18.3 | 174 | 3400 | female | 2007 |
 |  | Adelie | Dream | 39.5 | 16.7 | 178 | 3250 | female | 2007 |
 |  | Gentoo | Biscoe | 50.0 | 16.3 | 230 | 5700 | male | 2007 |
 |  | Chinstrap | Dream | 46.5 | 17.9 | 192 | 3500 | female | 2007 |
-|  | Adelie | Torgersen | 39.5 | 17.4 | 186 | 3800 | female | 2007 |
-|  | Adelie | Biscoe | 37.8 | 18.3 | 174 | 3400 | female | 2007 |
 |  | Adelie | Dream | 37.2 | 18.1 | 178 | 3900 | male | 2007 |
 |  | Gentoo | Biscoe | 46.1 | 13.2 | 211 | 4500 | female | 2007 |
 |  | Chinstrap | Dream | 50.0 | 19.5 | 196 | 3900 | male | 2007 |
@@ -338,11 +338,11 @@ SUMMARISE '{mean:%.2f}' OF bill_len, bill_dep
 
 |      | species   | island    | sex    | bill_len | bill_dep | flipper_len | body_mass |
 |:-----|:----------|:----------|:-------|---------:|---------:|------------:|----------:|
+|      | Adelie    | Torgersen | female |     39.5 |     17.4 |         186 |      3800 |
+|      | Adelie    | Biscoe    | female |     null |     18.3 |         174 |      3400 |
 |      | Adelie    | Dream     | female |     39.5 |     16.7 |         178 |      3250 |
 |      | Gentoo    | Biscoe    | male   |     null |     16.3 |         230 |      5700 |
 |      | Chinstrap | Dream     | female |     46.5 |     17.9 |         192 |      3500 |
-|      | Adelie    | Torgersen | female |     39.5 |     17.4 |         186 |      3800 |
-|      | Adelie    | Biscoe    | female |     null |     18.3 |         174 |      3400 |
 |      | Adelie    | Dream     | male   |     37.2 |     18.1 |         178 |      3900 |
 |      | Gentoo    | Biscoe    | female |     null |     13.2 |         211 |      4500 |
 |      | Chinstrap | Dream     | male   |     50.0 |     19.5 |         196 |      3900 |
@@ -365,11 +365,11 @@ SUMMARISE '{mean:%.2f}' OF bill_len, bill_dep
 
 |      | species   | island    | sex    | bill_len | bill_dep | flipper_len | body_mass |
 |:-----|:----------|:----------|:-------|---------:|---------:|------------:|----------:|
+|      | Adelie    | Torgersen | female |     39.5 |     17.4 |         186 |      3800 |
+|      | Adelie    | Biscoe    | female |     null |     18.3 |         174 |      3400 |
 |      | Adelie    | Dream     | female |     39.5 |     16.7 |         178 |      3250 |
 |      | Gentoo    | Biscoe    | male   |     null |     16.3 |         230 |      5700 |
 |      | Chinstrap | Dream     | female |     46.5 |     17.9 |         192 |      3500 |
-|      | Adelie    | Torgersen | female |     39.5 |     17.4 |         186 |      3800 |
-|      | Adelie    | Biscoe    | female |     null |     18.3 |         174 |      3400 |
 |      | Adelie    | Dream     | male   |     37.2 |     18.1 |         178 |      3900 |
 |      | Gentoo    | Biscoe    | female |     null |     13.2 |         211 |      4500 |
 |      | Chinstrap | Dream     | male   |     50.0 |     19.5 |         196 |      3900 |
