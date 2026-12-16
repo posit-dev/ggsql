@@ -204,17 +204,21 @@ fn look_past_accepted_token(
     state: u16,
     text: &str,
 ) -> Option<(String, usize, Vec<String>)> {
+    // next_state is only safe for symbols valid in this state, so iterate
+    // the state's lookahead set rather than the whole symbol space.
+    let mut lookahead = language.lookahead_iterator(state)?;
     let mut best: Option<(usize, u16)> = None;
-    for sym in 0..language.node_kind_count() as u16 {
+    while lookahead.next().is_some() {
+        let sym = lookahead.current_symbol();
         if language.node_kind_is_named(sym) {
+            continue;
+        }
+        let kind = lookahead.current_symbol_name();
+        if kind.starts_with('/') || kind.starts_with('-') || !text.starts_with(kind) {
             continue;
         }
         let next = language.next_state(state, sym);
         if !is_useful_state(next) {
-            continue;
-        }
-        let kind = language.node_kind_for_id(sym)?;
-        if kind.starts_with('/') || kind.starts_with('-') || !text.starts_with(kind) {
             continue;
         }
         if best.is_none_or(|(len, _)| kind.len() > len) {
@@ -1587,6 +1591,15 @@ mod tests {
     fn collect_diagnostics(source: &str) -> Vec<ParseDiagnostic> {
         let tree = SourceTree::new(source).unwrap();
         collect(&tree)
+    }
+
+    #[test]
+    fn test_error_spanning_multiple_clauses_no_crash() {
+        // Regression: the whole-symbol-space next_state scan in
+        // look_past_accepted_token read out of bounds on this input.
+        let diags =
+            collect_diagnostics("SELECT a FROM t VISUALISE a AS x DRAW point POSITION stak");
+        assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
     }
 
     #[test]
