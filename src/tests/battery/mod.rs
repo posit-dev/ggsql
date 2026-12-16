@@ -332,11 +332,13 @@ pub fn cases() -> Vec<Case> {
             name: "smooth_nw_date_x",
             query: "VISUALISE DRAW smooth MAPPING day AS x, val AS y FROM {table}",
             expect: Expect::Runs,
-            // Doris: MICROSECOND intervals as above. StarRocks: the
-            // Nadaraya-Watson kernel grid is a recursive CTE.
+            // Doris: MICROSECOND intervals as above. StarRocks and
+            // SingleStore: the Nadaraya-Watson kernel grid is a recursive
+            // CTE.
             live_skip: &[
                 ("doris", "no MICROSECOND interval arithmetic"),
                 ("starrocks", "no recursive CTE support"),
+                ("singlestore", "no recursive CTE support"),
             ],
             ..shared("", "", Expect::Runs)
         },
@@ -421,11 +423,13 @@ pub fn cases() -> Vec<Case> {
         // A column whose name needs quoting, through the quantile path:
         // stat_aggregate passes the raw name to sql_quantile, so dialects
         // must quote it themselves.
-        shared(
-            "quoted_column",
-            "VISUALISE DRAW boxplot MAPPING grp AS x, \"mixed Case\" AS y FROM {table}",
-            Expect::MinRows(1),
-        ),
+        Case {
+            name: "quoted_column",
+            query: "VISUALISE DRAW boxplot MAPPING grp AS x, \"mixed Case\" AS y FROM {table}",
+            expect: Expect::MinRows(1),
+            live_skip: NO_CORRELATED_SUBQUERIES,
+            ..shared("", "", Expect::Runs)
+        },
         // PARTITION BY follows the same identifier rules as MAPPING: the
         // name is stored unquoted and re-quoted via the dialect. With a
         // float column every row is its own group, so the mean is the
