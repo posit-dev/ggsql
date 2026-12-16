@@ -78,7 +78,8 @@ fn collect_recursive(
 fn diagnose_error(node: Node, source_tree: &SourceTree) -> Option<ParseDiagnostic> {
     let pos = node.start_position();
     let language = &source_tree.language;
-    let error_text = truncate_text(&source_tree.get_text(&node));
+    let node_text = source_tree.get_text(&node);
+    let error_text = truncate_text(&node_text);
 
     if let Some(diag) = diagnose_from_source(node, source_tree) {
         return Some(diag);
@@ -120,7 +121,7 @@ fn diagnose_error(node: Node, source_tree: &SourceTree) -> Option<ParseDiagnosti
     let mut expected = state
         .map(|state| collect_expected_symbols(language, state))
         .unwrap_or_default();
-    let mut found = error_text.clone();
+    let mut found = truncate_text(trim_absorbed_keywords(node, &node_text));
     let mut column = pos.column;
 
     // A state that expects only punctuation lists nothing; when the error
@@ -148,6 +149,38 @@ fn diagnose_error(node: Node, source_tree: &SourceTree) -> Option<ParseDiagnosti
         column,
         text: Some(found),
     })
+}
+
+// Clause keywords are anonymous tokens: when recovery absorbs one into an
+// ERROR's tail (`foo FROM`, when only `foo` is junk), it leaves no node.
+// When everything after the last named child is such keywords, report the
+// children's span instead.
+fn trim_absorbed_keywords<'a>(node: Node, text: &'a str) -> &'a str {
+    const TAIL_KEYWORDS: &[&str] = &[
+        "FROM",
+        "TO",
+        "VIA",
+        "TYPE",
+        "LABEL",
+        "SETTING",
+        "MAPPING",
+        "REMAPPING",
+    ];
+    let mut cursor = node.walk();
+    let Some(last) = node.named_children(&mut cursor).last() else {
+        return text;
+    };
+    let body_end = last.end_byte() - node.start_byte();
+    let tail = text[body_end..].trim();
+    if !tail.is_empty()
+        && tail
+            .split_whitespace()
+            .all(|w| TAIL_KEYWORDS.iter().any(|k| w.eq_ignore_ascii_case(k)))
+    {
+        text[..body_end].trim_end()
+    } else {
+        text
+    }
 }
 
 // When a parse state expects only anonymous tokens (punctuation, filtered
@@ -1630,6 +1663,20 @@ mod tests {
                 .iter()
                 .any(|d| d.message.contains("Missing `,` between `a` and `b`")),
             "got: {diags:?}"
+        );
+    }
+
+    #[test]
+    fn test_absorbed_keyword_trimmed_from_found_text() {
+        // `FROM` is anonymous in error trees; recovery absorbed it into the
+        // ERROR span. Only `foo` is junk.
+        let diags =
+            collect_diagnostics("SELECT a FROM t VISUALISE a AS x SCALE x TO foo FROM [0, 1]");
+        assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
+        assert!(
+            diags[0].message.ends_with("found `foo`"),
+            "got: {}",
+            diags[0].message
         );
     }
 
