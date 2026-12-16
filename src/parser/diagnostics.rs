@@ -104,13 +104,8 @@ fn diagnose_error(node: Node, source_tree: &SourceTree) -> Option<ParseDiagnosti
         return Some(diag);
     }
 
-    if let Some(msg) = incomplete_clause_message(&error_text, node, &source_tree.source) {
-        return Some(ParseDiagnostic {
-            message: msg,
-            line: pos.row,
-            column: pos.column,
-            text: Some(error_text),
-        });
+    if let Some(diag) = diagnose_incomplete_clause(node, source_tree) {
+        return Some(diag);
     }
 
     if let Some(diag) = diagnose_dangling_as(node, source_tree) {
@@ -1298,9 +1293,9 @@ fn symbol_display(symbol_name: &str) -> Option<&'static str> {
         .map(|(_, name)| *name)
 }
 
-/// Special-case messages for a bare clause keyword at end of input, where
-/// the generic machinery produces noise.
-fn incomplete_clause_message(error_text: &str, node: Node, source: &str) -> Option<String> {
+// Special-case messages for a bare clause keyword at end of input, where
+// the generic machinery produces noise.
+fn diagnose_incomplete_clause(node: Node, source_tree: &SourceTree) -> Option<ParseDiagnostic> {
     const INCOMPLETE_CLAUSES: [(&str, &str); 12] = [
         (
             "DRAW",
@@ -1333,13 +1328,20 @@ fn incomplete_clause_message(error_text: &str, node: Node, source: &str) -> Opti
         ("MAPPING", "{} requires mappings (column AS aesthetic)"),
         ("REMAPPING", "{} requires mappings (column AS aesthetic)"),
     ];
+    let error_text = truncate_text(&source_tree.get_text(&node));
     let upper = error_text.trim().to_uppercase();
-    let remaining = source[node.start_byte()..].trim();
+    let remaining = source_tree.source[node.start_byte()..].trim();
 
     let (_, template) = INCOMPLETE_CLAUSES
         .iter()
         .find(|(keyword, _)| remaining.eq_ignore_ascii_case(keyword))?;
-    Some(template.replace("{}", &upper))
+    let pos = node.start_position();
+    Some(ParseDiagnostic {
+        message: template.replace("{}", &upper),
+        line: pos.row,
+        column: pos.column,
+        text: Some(error_text),
+    })
 }
 
 // User-facing wording for a MISSING node. Where the grandparent names the
