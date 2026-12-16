@@ -11,15 +11,24 @@ use crate::{GgsqlError, Plot, Spec, Table};
 // ============================================================================
 
 /// Result of `validate()` — query inspection and validation without SQL execution.
+#[derive(Debug)]
 pub struct ResolvedQuery {
-    /// The parsed source tree; `None` only when the query could not be
-    /// parsed at all.
-    pub tree: Option<SourceTree>,
-    /// The built specs; `None` when the AST could not be built (a SQL-only
-    /// query yields `Some(vec![])`).
-    pub specs: Option<Vec<Spec>>,
+    /// How far resolution got.
+    pub outcome: QueryOutcome,
     /// The diagnostics gathered during resolution.
     pub diagnostics: Diagnostics,
+}
+
+/// The resolution artifacts. Only the two reachable states are represented:
+/// nothing but diagnostics on failure, tree and specs on success. To inspect
+/// partial progress (a tree whose specs failed to build), compose the step
+/// functions (`resolve_query`, `resolve_specs`) instead.
+#[derive(Debug)]
+pub enum QueryOutcome {
+    /// Parsing or AST construction failed; the diagnostics carry the reason.
+    Failed,
+    /// Tree and specs both built. `specs` is empty for a SQL-only query.
+    Resolved { tree: SourceTree, specs: Vec<Spec> },
 }
 
 impl ResolvedQuery {
@@ -37,9 +46,22 @@ impl ResolvedQuery {
     pub fn warnings(&self) -> &[ValidationWarning] {
         self.diagnostics.warnings()
     }
+
+    /// Error out on the diagnostics, then hand over the specs — with the
+    /// tree alongside, which execution still needs for the SQL text.
+    pub(crate) fn into_specs(self) -> crate::Result<(SourceTree, Vec<Spec>)> {
+        self.diagnostics.check()?;
+        match self.outcome {
+            QueryOutcome::Resolved { tree, specs } => Ok((tree, specs)),
+            // `Failed` only accompanies a diagnostics error, which check()
+            // returned.
+            QueryOutcome::Failed => unreachable!("diagnostics checked"),
+        }
+    }
 }
 
 /// Errors and warnings produced by a resolution or validation step.
+#[derive(Debug)]
 pub struct Diagnostics {
     errors: Vec<GgsqlError>,
     warnings: Vec<ValidationWarning>,
@@ -226,16 +248,14 @@ pub fn validate(query: &str) -> ResolvedQuery {
     // Parse diagnostics are fatal for the remaining steps.
     if !diagnostics.valid() {
         return ResolvedQuery {
-            tree,
-            specs: None,
+            outcome: QueryOutcome::Failed,
             diagnostics,
         };
     }
     // resolve_query with no errors always yields a tree.
     let Some(source_tree) = tree else {
         return ResolvedQuery {
-            tree: None,
-            specs: None,
+            outcome: QueryOutcome::Failed,
             diagnostics,
         };
     };
@@ -246,8 +266,7 @@ pub fn validate(query: &str) -> ResolvedQuery {
     diagnostics.extend(spec_diagnostics);
     let Some(specs) = specs else {
         return ResolvedQuery {
-            tree: Some(source_tree),
-            specs: None,
+            outcome: QueryOutcome::Failed,
             diagnostics,
         };
     };
@@ -273,8 +292,10 @@ pub fn validate(query: &str) -> ResolvedQuery {
     diagnostics.extend(semantic_diagnostics);
 
     ResolvedQuery {
-        tree: Some(source_tree),
-        specs: Some(specs),
+        outcome: QueryOutcome::Resolved {
+            tree: source_tree,
+            specs,
+        },
         diagnostics,
     }
 }
@@ -287,8 +308,10 @@ mod tests {
     fn test_validate_with_visual() {
         let validated =
             validate("SELECT 1 as x, 2 as y VISUALISE DRAW point MAPPING x AS x, y AS y");
-        assert!(validated.tree.as_ref().is_some_and(SourceTree::has_spec));
-        assert!(validated.tree.is_some());
+        assert!(
+            matches!(&validated.outcome, QueryOutcome::Resolved { tree, .. } if tree.has_spec())
+        );
+        assert!(matches!(validated.outcome, QueryOutcome::Resolved { .. }));
         assert!(validated.valid());
     }
 
@@ -319,8 +342,10 @@ mod tests {
     #[test]
     fn test_validate_without_visual() {
         let validated = validate("SELECT 1 as x, 2 as y");
-        assert!(!validated.tree.as_ref().is_some_and(SourceTree::has_spec));
-        assert!(validated.tree.is_some());
+        assert!(
+            matches!(&validated.outcome, QueryOutcome::Resolved { tree, .. } if !tree.has_spec())
+        );
+        assert!(matches!(validated.outcome, QueryOutcome::Resolved { .. }));
         assert!(validated.valid());
     }
 
@@ -366,7 +391,9 @@ mod tests {
         // "SELECT * FROM <source>" the same way it does for VISUALISE FROM),
         // so it's recognized as having a Spec and reported valid.
         let validated = validate("TABULATE * FROM sales");
-        assert!(validated.tree.as_ref().is_some_and(SourceTree::has_spec));
+        assert!(
+            matches!(&validated.outcome, QueryOutcome::Resolved { tree, .. } if tree.has_spec())
+        );
         assert!(validated.valid());
         assert!(validated.errors().is_empty());
     }
@@ -477,7 +504,7 @@ mod tests {
         assert!(validated
             .errors()
             .iter()
-            .any(|e| e.message().contains("requires the aesthetic")));
+            .any(|e| e.message().contains("requires exactly one of")));
     }
 
     #[test]
@@ -492,7 +519,7 @@ mod tests {
         assert!(validated
             .errors()
             .iter()
-            .any(|e| e.message().contains("requires the aesthetic")));
+            .any(|e| e.message().contains("requires exactly one of")));
     }
 
     #[test]
@@ -510,7 +537,9 @@ mod tests {
         // `resolve_table_with_reader`'s execution-time rejection of the same
         // query.
         let validated = validate("TABULATE *");
-        assert!(validated.tree.as_ref().is_some_and(SourceTree::has_spec));
+        assert!(
+            matches!(&validated.outcome, QueryOutcome::Resolved { tree, .. } if tree.has_spec())
+        );
         assert!(!validated.valid());
         assert!(validated.errors()[0].message().contains("no data source"));
     }
@@ -607,7 +636,9 @@ mod tests {
             "string literal containing VISUALISE should be valid: {:?}",
             validated.errors()
         );
-        assert!(!validated.tree.as_ref().is_some_and(SourceTree::has_spec));
+        assert!(
+            matches!(&validated.outcome, QueryOutcome::Resolved { tree, .. } if !tree.has_spec())
+        );
     }
 
     #[test]
@@ -619,7 +650,9 @@ mod tests {
             "comment containing VISUALISE should be valid: {:?}",
             validated.errors()
         );
-        assert!(!validated.tree.as_ref().is_some_and(SourceTree::has_spec));
+        assert!(
+            matches!(&validated.outcome, QueryOutcome::Resolved { tree, .. } if !tree.has_spec())
+        );
     }
 
     // Parse errors surface as GgsqlError::ParseError rather than a stringified

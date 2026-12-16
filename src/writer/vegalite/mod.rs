@@ -1193,9 +1193,9 @@ impl Writer for VegaLiteWriter {
 
         // Validate each layer
         for layer in &spec.layers {
-            // Check aesthetics
-            // We already checked the supported aesthetics during execution.
-            // They'd fail now because delayed have to
+            // Check aesthetics; include_delayed because stat-produced
+            // aesthetics are mapped by now and would fail the supported
+            // check otherwise
             layer
                 .validate_mapping(&spec.get_aesthetic_context(), true)
                 .map_err(|e| {

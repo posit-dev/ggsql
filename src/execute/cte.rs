@@ -415,7 +415,7 @@ pub fn split_with_query(source_tree: &SourceTree) -> Option<(String, String)> {
 /// need to run before the main query.
 ///
 /// Only structured DML is handled here — other_sql_statement nodes
-/// (INSTALL, LOAD, SET, …) are pre-executed in prepare_data_with_reader.
+/// (INSTALL, LOAD, SET, …) are pre-executed in execute_setup_statements.
 pub fn extract_side_effects(source_tree: &SourceTree) -> Vec<String> {
     let root = source_tree.root();
     let side_effect_stmts = r#"

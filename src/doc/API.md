@@ -86,30 +86,32 @@ let result = writer.render(&spec)?;
 pub fn validate(query: &str) -> ResolvedQuery
 ```
 
-Validate query syntax and semantics without executing SQL. Infallible: parse and build failures are reported through the returned diagnostics, alongside the tree/specs that did get built.
+Validate query syntax and semantics without executing SQL. Infallible: parse and build failures land in `QueryOutcome::Failed` with the reason in the diagnostics; on success the tree and specs are in `QueryOutcome::Resolved`.
 
 **What is validated:**
 
 - Syntax of the VISUALISE/TABULATE portion (parsing)
 - Required aesthetics for each geom type
-- Valid scale types (linear, log10, date, etc.)
+- Valid scale types (continuous, discrete, binned, ordinal, identity) and transforms (log10, sqrt, date, …)
 - Valid project types and properties
 - Valid geom types
 - Valid aesthetic names
 - Valid SETTING parameters
+- Facet layout compatibility between layers and the FACET clause
+- A data source for the first statement (SQL, or FROM)
 
 **Arguments:**
 
-- `query` - The full ggsql query string (SQL + VISUALISE)
+- `query` - The full ggsql query string (SQL + VISUALISE/TABULATE)
 
 **Returns:**
 
-- `ResolvedQuery` - the parse tree, built specs, and diagnostics
+- `ResolvedQuery` - the resolution outcome (tree + specs, or failure) and diagnostics
 
 **Example:**
 
 ```rust
-use ggsql::validate;
+use ggsql::validate::{validate, QueryOutcome};
 
 let resolved = validate("SELECT x, y FROM data VISUALISE x, y DRAW point");
 
@@ -121,7 +123,7 @@ if !resolved.valid() {
 }
 
 // Inspect query structure
-if let Some(specs) = &resolved.specs {
+if let QueryOutcome::Resolved { specs, .. } = &resolved.outcome {
     println!("Statements: {}", specs.len());
 }
 ```
@@ -144,7 +146,7 @@ if let Some(specs) = &resolved.specs {
 | `validate_plot` | `fn validate_plot(tree: &SourceTree, plot: &Plot) -> Diagnostics` | Plot semantics (step 3) |
 | `validate_table` | `fn validate_table(tree: &SourceTree, table: &Table) -> Diagnostics` | Table semantics (step 3) |
 
-The semantic checks also exist as struct methods — `Plot::validate()`, `Layer::validate()`, `Facet::validate()`, `Table::validate()` — which return raw per-problem messages; the step functions add locations and aggregation.
+The semantic checks also exist as struct methods — `Plot::validate()`, `Layer::validate()`, `Facet::validate()`, `Projection::validate()`, `Table::validate()` — which return raw per-problem messages; the step functions add locations and aggregation.
 
 ---
 
@@ -156,9 +158,13 @@ Result of `validate()` — query inspection and validation without SQL execution
 
 ```rust
 pub struct ResolvedQuery {
-    pub tree: Option<SourceTree>,      // None only when parsing failed entirely
-    pub specs: Option<Vec<Spec>>,      // None when the AST could not be built
+    pub outcome: QueryOutcome,
     pub diagnostics: Diagnostics,
+}
+
+pub enum QueryOutcome {
+    Failed,                                          // parse or AST build failed; see diagnostics
+    Resolved { tree: SourceTree, specs: Vec<Spec> }, // specs empty for a SQL-only query
 }
 ```
 
@@ -173,11 +179,15 @@ pub struct ResolvedQuery {
 **Example:**
 
 ```rust
-let resolved = ggsql::validate("SELECT 1 as x VISUALISE DRAW point MAPPING x AS x, y AS y");
+use ggsql::validate::{validate, QueryOutcome};
+
+let resolved = validate("SELECT 1 as x VISUALISE DRAW point MAPPING x AS x, y AS y");
 
 assert!(resolved.valid());
-assert!(resolved.tree.is_some());
-assert_eq!(resolved.specs.as_ref().map(Vec::len), Some(1));
+match &resolved.outcome {
+    QueryOutcome::Resolved { specs, .. } => assert_eq!(specs.len(), 1),
+    QueryOutcome::Failed => unreachable!(),
+}
 ```
 
 ---
@@ -290,6 +300,9 @@ if let Some(df) = spec.stat_data(1) {
 | ----------- | ----------------------------------------------- | -------------------------------- |
 | `sql`       | `fn sql(&self) -> &str`                         | Main SQL query that was executed |
 | `visual`    | `fn visual(&self) -> &str`                      | Raw VISUALISE text               |
+
+Per-layer SQL is constructed centrally through the dialect layer at execution
+time and is not exposed on the `ResolvedPlot`.
 
 **Example:**
 

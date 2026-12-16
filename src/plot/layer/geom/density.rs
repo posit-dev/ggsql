@@ -368,7 +368,7 @@ fn choose_kde_kernel(parameters: &Parameters, smooth: Option<String>) -> String 
     if let Some(smth) = smooth {
         // Nadaraya-Watson estimator: E[Y|X=x] = Σ(K((x-xi)/h) × yi) / Σ(K((x-xi)/h))
         // The bandwidth h cancels in the numerator and denominator ratio
-        format!("SUM(data.weight * ({kernel}) * ({smth})) / SUM(data.weight * ({kernel}))",)
+        format!("SUM(data.weight * ({kernel}) * ({smth})) / SUM(data.weight * ({kernel}))")
     } else {
         // Use weighted sum for density computation
         // Weighted: density = (1/h) × Σ(wi × K((x-xi)/h)) / Σwi

@@ -125,6 +125,14 @@ impl Scale {
             .is_some_and(|t| t.scale_type_kind() == super::scale_type::ScaleTypeKind::Continuous)
     }
 
+    /// Whether the scale has an explicit Discrete, Ordinal, or Binned type.
+    pub fn is_discrete(&self) -> bool {
+        use super::scale_type::ScaleTypeKind::{Binned, Discrete, Ordinal};
+        self.scale_type
+            .as_ref()
+            .is_some_and(|t| matches!(t.scale_type_kind(), Discrete | Ordinal | Binned))
+    }
+
     /// Validate everything checkable without the query result's schema.
     /// Returns one message per problem found, prefixed with the user-facing
     /// aesthetic name (scale aesthetics are internal by validation time).
@@ -171,6 +179,13 @@ impl Scale {
             self.input_range.as_deref(),
             Some([ArrayElement::String(s)]) if s == &crate::naming::stat_column("dummy")
         )
+    }
+
+    /// The output value missing data maps to (`SETTING missing => ...`,
+    /// ggplot2's `na.value`), or `None` when unset — which an explicit
+    /// `missing => null` also means.
+    pub fn missing_value(&self) -> Option<&ParameterValue> {
+        self.properties.get("missing").filter(|v| !v.is_null())
     }
 
     /// Numeric break positions (after resolution).

@@ -4,7 +4,7 @@ use super::map_projections::MapProjectionTrait;
 use crate::naming;
 use crate::plot::layer::geom::GeomType;
 use crate::plot::scale::{Scale, ScaleDataContext};
-use crate::plot::{DataSource, Layer, ParameterValue, Parameters};
+use crate::plot::{Layer, ParameterValue, Parameters};
 use crate::reader::SqlDialect;
 use crate::DataFrame;
 
@@ -78,7 +78,7 @@ pub(crate) fn apply_map_transforms(
     let mut data_bbox: Option<BBox> = None;
 
     for (idx, layer) in layers.iter().enumerate() {
-        let is_annotation = matches!(layer.source, Some(DataSource::Annotation));
+        let is_annotation = layer.is_annotation();
         let is_spatial = layer.geom.geom_type() == GeomType::Spatial;
         let has_projected_positions = !is_spatial
             && source != target

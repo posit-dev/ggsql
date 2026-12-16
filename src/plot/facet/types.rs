@@ -9,7 +9,6 @@ use serde::{Deserialize, Serialize};
 /// Check facet layout compatibility between the layer mappings and the FACET
 /// clause: `column` (facet2) without `row` (facet1), or row/column mappings
 /// under a wrap FACET clause.
-/// Wildcard layers expand to position/material aesthetics, never facet ones.
 /// Runs when no FACET clause exists too, since the first rule fires exactly then.
 pub(crate) fn validate_layout(
     layers: &[Layer],
@@ -19,9 +18,17 @@ pub(crate) fn validate_layout(
 ) -> Vec<String> {
     // Aesthetic names are internal by now: panel → facet1, row → facet1,
     // column → facet2. facet1 + facet2 together mean a grid (row AND column).
+    // A wildcard expands to position/material aesthetics only, so facet1/facet2
+    // keys are always explicit mappings, on wildcard layers included.
     let mut has_facet1 = false;
     let mut has_facet2 = false;
-    for layer in layers.iter().filter(|l| !l.mappings.wildcard) {
+    for layer in layers.iter() {
+        // Annotation layers carry no facet aesthetics: execution skips them
+        // when merging global mappings, and their promoted SETTINGs are
+        // position/required/array only.
+        if layer.is_annotation() {
+            continue;
+        }
         let merged = layer.with_global_mappings(global_mappings, aesthetic_ctx);
         has_facet1 = has_facet1 || merged.mappings.aesthetics.contains_key("facet1");
         has_facet2 = has_facet2 || merged.mappings.aesthetics.contains_key("facet2");
@@ -113,19 +120,21 @@ impl Facet {
     pub fn validate(&self, position_names: &[&str]) -> Vec<String> {
         let mut errors = Vec::new();
 
-        // ncol/nrow are wrap-only: on grid facets they get a targeted error.
+        // ncol/nrow are wrap-only: on grid facets they get a targeted error
+        // and are hidden from validate_parameters, which would also report
+        // them as unknown.
         let defaults = self.layout.default_properties();
+        let mut known = self.properties.clone();
         for key in ["ncol", "nrow"] {
             if self.properties.contains_key(key) && !defaults.iter().any(|p| p.name == key) {
                 errors.push(format!(
                     "Setting '{key}' is only allowed for 1 dimensional facets, not 2 dimensional facets"
                 ));
+                known.remove(key);
             }
         }
 
-        if let Err(e) =
-            crate::params::validate_parameters(&self.properties, defaults, "FACET setting")
-        {
+        if let Err(e) = crate::params::validate_parameters(&known, defaults, "FACET setting") {
             errors.push(e);
         }
 
@@ -338,6 +347,21 @@ mod tests {
     }
 
     #[test]
+    fn validate_reports_grid_ncol_once() {
+        // The wrap-only check reports ncol on a grid facet; the unknown-setting
+        // check must not repeat it under a generic message.
+        let mut f = Facet::new(FacetLayout::Grid {
+            row: vec!["r".to_string()],
+            column: vec!["c".to_string()],
+        });
+        f.properties.insert("ncol".to_string(), 2.0.into());
+
+        let errors = f.validate(&["x", "y"]);
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(errors[0].contains("only allowed for 1 dimensional"));
+    }
+
+    #[test]
     fn is_free_checks_position_and_variants() {
         let f = facet_with_free(vec![true, false]);
         assert!(f.is_free("pos1"));
@@ -383,6 +407,60 @@ mod tests {
         assert!(errors
             .iter()
             .any(|e| e.contains("requires both 'row' and 'column'")));
+    }
+
+    #[test]
+    fn validate_layout_rejects_column_without_row_on_a_wildcard_layer() {
+        // The wildcard flag must not hide the layer's explicit facet mappings.
+        let ctx = crate::plot::AestheticContext::from_static(&["x", "y"], &["row", "column"]);
+        let mut layer = point_layer_with(&["facet2"]);
+        layer.mappings.wildcard = true;
+
+        let errors = validate_layout(&[layer], &Mappings::new(), &ctx, None);
+        assert!(errors
+            .iter()
+            .any(|e| e.contains("requires both 'row' and 'column'")));
+    }
+
+    #[test]
+    fn validate_layout_accepts_row_and_column_on_a_wildcard_layer() {
+        let ctx = crate::plot::AestheticContext::from_static(&["x", "y"], &["row", "column"]);
+        let mut layer = point_layer_with(&["facet1", "facet2"]);
+        layer.mappings.wildcard = true;
+
+        let errors = validate_layout(&[layer], &Mappings::new(), &ctx, None);
+        assert!(errors.is_empty(), "{errors:?}");
+    }
+
+    #[test]
+    fn validate_layout_rejects_column_on_a_wildcard_layer_under_a_wrap_clause() {
+        let ctx = crate::plot::AestheticContext::from_static(&["x", "y"], &["panel"]);
+        let mut layer = point_layer_with(&["facet1", "facet2"]);
+        layer.mappings.wildcard = true;
+        let facet = Facet::new(FacetLayout::Wrap {
+            variables: vec!["g".to_string()],
+        });
+
+        let errors = validate_layout(&[layer], &Mappings::new(), &ctx, Some(&facet));
+        assert!(errors.iter().any(|e| e.contains("Wrap layout")));
+    }
+
+    #[test]
+    fn validate_layout_ignores_annotation_layers() {
+        // Execution never merges global mappings into annotation layers, so a
+        // global facet mapping with only annotation layers to carry it infers
+        // no grid.
+        let ctx = crate::plot::AestheticContext::from_static(&["x", "y"], &["row", "column"]);
+        let mut layer = point_layer_with(&[]);
+        layer.source = Some(crate::plot::DataSource::Annotation);
+        let mut globals = Mappings::new();
+        globals.insert(
+            "facet2",
+            crate::plot::AestheticValue::standard_column("c".to_string()),
+        );
+
+        let errors = validate_layout(&[layer], &globals, &ctx, None);
+        assert!(errors.is_empty(), "{errors:?}");
     }
 
     #[test]

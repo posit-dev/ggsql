@@ -456,7 +456,7 @@ mod tests {
         // Second layer: PLACE text with annotation source
         assert_eq!(specs[0].layers[1].geom, Geom::text());
         assert!(
-            matches!(specs[0].layers[1].source, Some(DataSource::Annotation)),
+            specs[0].layers[1].is_annotation(),
             "PLACE layer should have Annotation source"
         );
 

@@ -35,7 +35,7 @@ use crate::plot::layer::is_transposed;
 use crate::plot::projection::resolve_projection_properties;
 use crate::plot::{AestheticValue, Layer, Scale, ScaleTypeKind, Schema};
 use crate::validate::ResolvedQuery;
-use crate::{DataFrame, DataSource, GgsqlError, Plot, Result, Spec};
+use crate::{DataFrame, GgsqlError, Plot, Result, Spec};
 use std::collections::{HashMap, HashSet};
 
 use crate::reader::Reader;
@@ -50,12 +50,15 @@ use crate::reader::DuckDBReader;
 /// Validate all layers against their schemas
 ///
 /// Validates:
-/// - Required aesthetics exist for each geom
 /// - SETTING parameters are valid for each geom
 /// - Aesthetic columns exist in schema
 /// - Partition_by columns exist in schema
 /// - Remapping target aesthetics are supported by geom
 /// - Remapping source columns are valid stat columns for geom
+///
+/// Mapping validity (required/supported aesthetics) is re-checked here on the
+/// wildcard-expanded mappings; `resolve_orientations` later makes the required
+/// position check exact once the orientation is known.
 fn validate_layers(
     layers: &[Layer],
     layer_schemas: &[Schema],
@@ -65,7 +68,7 @@ fn validate_layers(
         let schema_columns: HashSet<&str> = schema.iter().map(|c| c.name.as_str()).collect();
         let supported = layer.geom.aesthetics().supported();
 
-        // Validate required aesthetics for this geom
+        // Re-validate mappings now that wildcards are expanded
         layer
             .validate_mapping(aesthetic_context, false)
             .map_err(|e| GgsqlError::ValidationError(format!("Layer {}: {}", idx + 1, e)))?;
@@ -155,7 +158,7 @@ fn normalize_column_ref(name: &mut String, schema_names: &[&str]) {
 fn normalize_column_references(specs: &mut [Plot], layer_schemas: &[Schema]) {
     for spec in specs {
         for (layer, schema) in spec.layers.iter_mut().zip(layer_schemas.iter()) {
-            if matches!(layer.source, Some(DataSource::Annotation)) {
+            if layer.is_annotation() {
                 continue;
             }
             let names: Vec<&str> = schema.iter().map(|c| c.name.as_str()).collect();
@@ -215,7 +218,7 @@ fn merge_global_mappings_into_layers(specs: &mut [Plot], layer_schemas: &[Schema
         let aesthetic_ctx = spec.get_aesthetic_context();
         for (layer, schema) in spec.layers.iter_mut().zip(layer_schemas.iter()) {
             // Skip annotation layers - they don't inherit global mappings
-            if matches!(layer.source, Some(DataSource::Annotation)) {
+            if layer.is_annotation() {
                 continue;
             }
 
@@ -940,7 +943,7 @@ pub struct PreparedData {
 }
 
 /// Execute setup statements (INSTALL, LOAD, SET, etc.) ahead of the main
-/// query. Shared by the Plot and Table pipelines (`prepare_data_with_reader`
+/// query. Shared by the Plot and Table pipelines (`prepare_plot_data`
 /// and `table::resolve_table_with_reader`). Structured DML (CREATE, INSERT,
 /// UPDATE, DELETE) is out of scope here — both pipelines run it separately
 /// via `cte::extract_side_effects`.
@@ -963,11 +966,7 @@ pub(crate) fn prepare_plot_data(
     resolved: ResolvedQuery,
     reader: &dyn Reader,
 ) -> Result<PreparedData> {
-    resolved.diagnostics.check()?;
-
-    // `None` only accompanies a diagnostics error, which check() returned.
-    let source_tree = resolved.tree.expect("diagnostics checked");
-    let specs = resolved.specs.expect("diagnostics checked");
+    let (source_tree, specs) = resolved.into_specs()?;
     // `execute_with_reader` dispatches on the first spec's kind, so a Plot
     // is guaranteed here.
     let mut specs: Vec<Plot> = vec![specs
@@ -1178,7 +1177,7 @@ pub(crate) fn prepare_plot_data(
         &scales,
         &mut layer_type_info,
         &aesthetic_ctx,
-    );
+    )?;
 
     // Build layer base queries using build_layer_base_query()
     // These include: SELECT with aesthetic renames, casts from type_requirements, filters
@@ -1386,14 +1385,6 @@ pub(crate) fn prepare_plot_data(
     // so scales can see the adjusted values (e.g., stacked maxima)
     for spec in &mut specs {
         position::apply_position_adjustments(spec, &mut data_map)?;
-    }
-
-    // Validate we have some data (every layer should have its own data)
-    if data_map.is_empty() {
-        return Err(GgsqlError::ValidationError(
-            "No data sources found. Either provide a SQL query or use MAPPING FROM in layers."
-                .to_string(),
-        ));
     }
 
     // Post-process specs: compute aesthetic labels
@@ -1669,7 +1660,7 @@ mod tests {
         assert!(scale.panels.is_none(), "fixed facet keeps a shared scale");
     }
 
-    // Covers `execute_setup_statements`, shared by `prepare_data_with_reader`
+    // Covers `execute_setup_statements`, shared by `prepare_plot_data`
     // and `table::resolve_table_with_reader` — exercised once here rather
     // than duplicated at each call site.
     #[cfg(feature = "duckdb")]
@@ -2762,7 +2753,7 @@ mod tests {
         let annotation_layer = &result.specs[0].layers[1];
         assert_eq!(annotation_layer.geom, crate::Geom::text());
         assert!(
-            matches!(annotation_layer.source, Some(DataSource::Annotation)),
+            annotation_layer.is_annotation(),
             "PLACE layer should have Annotation source"
         );
 
@@ -2836,7 +2827,7 @@ mod tests {
         let histogram_layer = &result.specs[0].layers[0];
         assert_eq!(histogram_layer.geom, crate::Geom::histogram());
         assert!(
-            matches!(histogram_layer.source, Some(DataSource::Annotation)),
+            histogram_layer.is_annotation(),
             "PLACE layer should have Annotation source"
         );
 
@@ -3013,7 +3004,7 @@ mod tests {
         let text_layer = &result.specs[0].layers[0];
         assert_eq!(text_layer.geom, crate::Geom::text());
         assert!(
-            matches!(text_layer.source, Some(DataSource::Annotation)),
+            text_layer.is_annotation(),
             "PLACE layer should have Annotation source"
         );
 
@@ -3578,6 +3569,45 @@ mod tests {
             assert_eq!(
                 err,
                 "Validation error: Layer 1: aesthetic 'color' references non-existent column 'missing'"
+            );
+        }
+
+        #[cfg(feature = "duckdb")]
+        #[test]
+        fn boxplot_with_only_x_mapped_errors_after_orientation_resolution() {
+            // Required position aesthetics are accepted in either orientation
+            // up front; once detection settles on aligned, the value axis is
+            // missing and must surface as an error, not a panic.
+            let reader = DuckDBReader::from_connection_string("duckdb://memory").unwrap();
+            let err = prepare_data_with_reader(
+                "SELECT * FROM (VALUES (1)) t(v) VISUALISE v AS x DRAW boxplot",
+                &reader,
+            )
+            .err()
+            .unwrap()
+            .to_string();
+            assert_eq!(
+                err,
+                "Validation error: Layer 1: Layer 'boxplot' mapping requires the `y` aesthetic."
+            );
+        }
+
+        #[cfg(feature = "duckdb")]
+        #[test]
+        fn boxplot_with_only_discrete_y_mapped_errors_after_orientation_resolution() {
+            // A lone categorical y resolves to transposed, leaving the value
+            // axis (user-facing x) unmapped.
+            let reader = DuckDBReader::from_connection_string("duckdb://memory").unwrap();
+            let err = prepare_data_with_reader(
+                "SELECT * FROM (VALUES ('a')) t(s) VISUALISE s AS y DRAW boxplot",
+                &reader,
+            )
+            .err()
+            .unwrap()
+            .to_string();
+            assert_eq!(
+                err,
+                "Validation error: Layer 1: Layer 'boxplot' mapping requires the `x` aesthetic."
             );
         }
 
