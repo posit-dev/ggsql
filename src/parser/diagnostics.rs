@@ -113,6 +113,10 @@ fn diagnose_error(node: Node, source_tree: &SourceTree) -> Option<ParseDiagnosti
         return Some(diag);
     }
 
+    if let Some(diag) = diagnose_missing_comma(node, source_tree) {
+        return Some(diag);
+    }
+
     let state = find_state_before(node, language);
     let mut expected = state
         .map(|state| collect_expected_symbols(language, state))
@@ -487,6 +491,95 @@ fn diagnose_cross_statement_clause(
         column,
         text: Some(truncate_text(text[base + offset..].trim())),
     })
+}
+
+// An ERROR whose surroundings parse cleanly once a single comma is inserted
+// at a token boundary is a missing list separator (`a AS x b AS y`, two TITLE
+// assignments back to back, …). Try each whitespace gap between the
+// neighbouring siblings and reparse; the clean reparse is what makes the
+// report trustworthy, so no per-list table is needed.
+fn diagnose_missing_comma(node: Node, source_tree: &SourceTree) -> Option<ParseDiagnostic> {
+    const MAX_REGION: usize = 200;
+
+    let source = &source_tree.source;
+    let bytes = source.as_bytes();
+    // Include the flanking tokens in the region so the gaps on either side of
+    // the ERROR are considered.
+    let start = node.prev_named_sibling().map_or(node.start_byte(), |s| {
+        let mut p = s.end_byte();
+        while p > 0 && !bytes[p - 1].is_ascii_whitespace() {
+            p -= 1;
+        }
+        p
+    });
+    let end = node.next_named_sibling().map_or(node.end_byte(), |s| {
+        let mut p = s.start_byte();
+        while p < bytes.len() && !bytes[p].is_ascii_whitespace() {
+            p += 1;
+        }
+        p
+    });
+    if start >= end || end - start > MAX_REGION {
+        return None;
+    }
+    let region = &source[start..end];
+    let bytes = region.as_bytes();
+
+    let mut i = 1;
+    while i < bytes.len() {
+        // The comma belongs inside or directly after the ERROR; a gap before
+        // it points at a different mistake (`FACET BY a, b`).
+        if !bytes[i].is_ascii_whitespace()
+            || bytes[i - 1].is_ascii_whitespace()
+            || !(node.start_byte()..=node.end_byte()).contains(&(start + i))
+        {
+            i += 1;
+            continue;
+        }
+        let mut j = i;
+        while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+            j += 1;
+        }
+        if j < bytes.len() {
+            let left_start = bytes[..i]
+                .iter()
+                .rposition(|b| b.is_ascii_whitespace())
+                .map_or(0, |p| p + 1);
+            let right_end = bytes[j..]
+                .iter()
+                .position(|b| b.is_ascii_whitespace())
+                .map_or(bytes.len(), |p| j + p);
+            let left = &region[left_start..i];
+            let right = &region[j..right_end];
+
+            let mut repaired = source.to_string();
+            repaired.insert(start + i, ',');
+            if let Ok(tree) = SourceTree::new(repaired) {
+                // The permissive SQL-side grammar can swallow an inserted
+                // comma into a table list (`FROM t, VISUALISE …`); only a
+                // spec-side comma is a genuine repair.
+                let mut at_comma = tree.root().descendant_for_byte_range(start + i, start + i);
+                let comma_in_sql = loop {
+                    match at_comma {
+                        Some(n) if n.kind() == "sql_portion" => break true,
+                        Some(n) => at_comma = n.parent(),
+                        None => break false,
+                    }
+                };
+                if !comma_in_sql && !tree.root().has_error() {
+                    let (line, column) = position_at(source, start + j);
+                    return Some(ParseDiagnostic {
+                        message: format!("Missing `,` between `{left}` and `{right}`"),
+                        line,
+                        column,
+                        text: None,
+                    });
+                }
+            }
+        }
+        i = j + 1;
+    }
+    None
 }
 
 // First whole word in `text` matching one of `keywords` (case-insensitive),
@@ -1288,6 +1381,48 @@ mod tests {
         assert!(
             msg.contains("geom"),
             "expected message about geom type, got: {msg}"
+        );
+    }
+
+    #[test]
+    fn test_missing_comma_between_list_items() {
+        for (query, left, right) in [
+            ("SELECT a, b FROM t VISUALISE a AS x b AS y", "x", "b"),
+            (
+                "SELECT a FROM t VISUALISE a AS x DRAW point MAPPING a AS foo bar",
+                "foo",
+                "bar",
+            ),
+            ("SELECT a, b FROM t TABULATE a b", "a", "b"),
+            (
+                "SELECT a FROM t VISUALISE a AS x TITLE main => 'm' sub => 's'",
+                "'m'",
+                "sub",
+            ),
+            (
+                "SELECT a FROM t VISUALISE a AS x SCALE x LABEL 'a' => 'A' 'b' => 'B'",
+                "'A'",
+                "'b'",
+            ),
+        ] {
+            let diags = collect_diagnostics(query);
+            assert_eq!(diags.len(), 1, "{query}: expected one diagnostic");
+            let msg = &diags[0].message;
+            assert!(
+                msg.contains("Missing `,`") && msg.contains(left) && msg.contains(right),
+                "{query}: expected a missing-comma message naming `{left}` and `{right}`, got: {msg}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_missing_comma_not_blamed_for_stray_keyword() {
+        // `FACET BY a, b` already has its commas; the mistake is the stray
+        // BY, so no missing-comma report.
+        let diags = collect_diagnostics("SELECT a, b FROM t VISUALISE a AS x FACET BY a, b");
+        assert!(
+            !diags.iter().any(|d| d.message.contains("Missing `,`")),
+            "should not report a missing comma, got: {diags:?}"
         );
     }
 
