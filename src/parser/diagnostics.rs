@@ -105,22 +105,72 @@ fn diagnose_error(node: Node, source_tree: &SourceTree) -> Option<ParseDiagnosti
         return Some(diag);
     }
 
-    let expected = find_state_before(node, language)
+    let state = find_state_before(node, language);
+    let mut expected = state
         .map(|state| collect_expected_symbols(language, state))
         .unwrap_or_default();
+    let mut found = error_text.clone();
+    let mut column = pos.column;
+
+    // A state that expects only punctuation lists nothing; when the error
+    // text begins with an accepted token, look one token past it — the real
+    // mistake is what follows (`[0, foo]` in a numeric SCALE FROM array).
+    if expected.is_empty() {
+        if let Some((rest, offset, syms)) =
+            state.and_then(|s| look_past_accepted_token(language, s, &error_text))
+        {
+            expected = syms;
+            found = rest;
+            column += offset;
+        }
+    }
 
     let message = if expected.is_empty() {
         format!("Unexpected `{}`", error_text)
     } else {
-        format!("Expected {} but found `{}`", or_list(&expected), error_text)
+        format!("Expected {} but found `{}`", or_list(&expected), found)
     };
 
     Some(ParseDiagnostic {
         message,
         line: pos.row,
-        column: pos.column,
-        text: Some(error_text),
+        column,
+        text: Some(found),
     })
+}
+
+// When a parse state expects only anonymous tokens (punctuation, filtered
+// out of the expected list) and the error text starts with one of them,
+// advance the state by that token and return the rest of the text, its byte
+// offset, and the symbols the successor state expects. Longest token match
+// wins; comment openers are skipped.
+fn look_past_accepted_token(
+    language: &Language,
+    state: u16,
+    text: &str,
+) -> Option<(String, usize, Vec<String>)> {
+    let mut best: Option<(usize, u16)> = None;
+    for sym in 0..language.node_kind_count() as u16 {
+        if language.node_kind_is_named(sym) {
+            continue;
+        }
+        let next = language.next_state(state, sym);
+        if !is_useful_state(next) {
+            continue;
+        }
+        let kind = language.node_kind_for_id(sym)?;
+        if kind.starts_with('/') || kind.starts_with('-') || !text.starts_with(kind) {
+            continue;
+        }
+        if best.is_none_or(|(len, _)| kind.len() > len) {
+            best = Some((kind.len(), next));
+        }
+    }
+    let (len, next) = best?;
+    let rest = text[len..].trim_start();
+    let offset = text.len() - rest.len();
+    let expected = collect_expected_symbols(language, next);
+    (!expected.is_empty() && !rest.is_empty()).then(|| (rest.to_string(), offset, expected))
 }
 
 // SQL expressions where the grammar expects a column name — in a mapping
@@ -148,6 +198,14 @@ fn diagnose_expression_as_column_name(
     let error_text = truncate_text(&source_tree.get_text(&node));
     let parent = node.parent()?;
     let top_level = parent.kind() == "query";
+
+    // Only the top-level shapes below (the ERROR contains or follows the
+    // broken list) apply outside a column position. An ERROR deeper inside a
+    // statement that is not in one (an array element in SCALE FROM, a title
+    // value) is not an expression where a column name belongs.
+    if !top_level && !in_column_position(node) {
+        return None;
+    }
 
     // Postfix shape (`f(...)`, `t.x`): the parser consumes the leading
     // identifier as the list item, chokes on what follows, and wraps
@@ -536,6 +594,36 @@ const LIST_SUBJECTS: [(&str, &str); 9] = [
     ("facet_clause", "FACET columns"),
     ("partition_clause", "PARTITION BY columns"),
 ];
+
+// True when a node sits in a column-name position: inside a mapping/column
+// list or directly under a list-bearing clause, crossing only the transparent
+// mapping wrappers. Anything else (an array in SCALE FROM, a title value) is
+// not a column position even when the error text looks expression-like.
+fn in_column_position(node: Node) -> bool {
+    let mut current = node.parent();
+    while let Some(p) = current {
+        let kind = p.kind();
+        if kind == "mapping_list"
+            || kind == "column_list"
+            || LIST_SUBJECTS.iter().any(|(k, _)| *k == kind)
+        {
+            return true;
+        }
+        if !matches!(
+            kind,
+            "mapping_element"
+                | "explicit_mapping"
+                | "implicit_mapping"
+                | "mapping_value"
+                | "column_reference"
+                | "identifier"
+        ) {
+            return false;
+        }
+        current = p.parent();
+    }
+    false
+}
 
 // The subject phrase of the nearest enclosing list, walking up from a node.
 fn enclosing_subject(node: Node, lists: &[(&'static str, &'static str)]) -> Option<&'static str> {
@@ -1110,6 +1198,26 @@ mod tests {
             "got: {}",
             diags[0].message
         );
+    }
+
+    #[test]
+    fn test_identifier_in_scale_from_array() {
+        let diags = collect_diagnostics(
+            "SELECT * FROM t VISUALISE a AS x DRAW point SCALE x FROM [0, foo]",
+        );
+        assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
+        let d = &diags[0];
+        assert!(
+            !d.message.contains("not SQL expressions"),
+            "an array element is not a column position, got: {}",
+            d.message
+        );
+        assert!(
+            d.message.contains("Expected") && d.message.contains("found `foo`"),
+            "got: {}",
+            d.message
+        );
+        assert_eq!(d.text.as_deref(), Some("foo"));
     }
 
     #[test]
