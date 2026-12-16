@@ -255,7 +255,7 @@ fn diagnose_facet_variables(node: Node, source_tree: &SourceTree) -> Option<Pars
         _ => return None,
     };
 
-    let (message, byte) = if ejected
+    let (message, byte, text) = if ejected
         && source_tree
             .get_text(&node)
             .trim()
@@ -263,34 +263,56 @@ fn diagnose_facet_variables(node: Node, source_tree: &SourceTree) -> Option<Pars
     {
         // `FACET a BY` — the ejected tail is the keyword itself.
         (
-            "`BY` must be followed by a facet variable (`FACET a BY b`)",
+            "`BY` must be followed by a facet variable (`FACET a BY b`)".to_string(),
             node.start_byte(),
+            None,
         )
     } else {
         // A word BY in a clause with no facet_by node is out of place —
         // either leading the list (`FACET BY a`) or comma'd into it
         // (`FACET a, BY b`).
         let mut cursor = clause.walk();
-        if clause
+        let has_facet_by = clause
             .named_children(&mut cursor)
-            .any(|c| c.kind() == "facet_by")
-        {
+            .any(|c| c.kind() == "facet_by");
+        let clause_text = source_tree.get_text(&clause);
+        let misplaced = if has_facet_by {
+            None
+        } else {
+            find_keyword(&clause_text, &["BY"])
+        };
+        if let Some((_, offset)) = misplaced {
+            (
+                "`BY` comes between the two FACET variable lists (`FACET a BY b`)".to_string(),
+                clause.start_byte() + offset,
+                None,
+            )
+        } else if ejected {
+            // Junk after a complete facet clause (`FACET WRAP foo 1`, where
+            // WRAP parsed as the single variable). One comma can repair a
+            // bare `FACET a b`; that diagnostic wins.
+            if diagnose_missing_comma(node, source_tree).is_some() {
+                return None;
+            }
+            let found = truncate_text(&source_tree.get_text(&node));
+            (
+                format!(
+                    "FACET variables must be column names, separated by commas (found `{found}`)"
+                ),
+                node.start_byte(),
+                Some(found),
+            )
+        } else {
             return None;
         }
-        let text = source_tree.get_text(&clause);
-        let (_, offset) = find_keyword(&text, &["BY"])?;
-        (
-            "`BY` comes between the two FACET variable lists (`FACET a BY b`)",
-            clause.start_byte() + offset,
-        )
     };
 
     let (line, column) = position_at(&source_tree.source, byte);
     Some(ParseDiagnostic {
-        message: message.to_string(),
+        message,
         line,
         column,
-        text: None,
+        text,
     })
 }
 
@@ -1550,6 +1572,36 @@ mod tests {
         assert!(
             !diags.iter().any(|d| d.message.contains("BY")),
             "should not blame BY, got: {diags:?}"
+        );
+    }
+
+    #[test]
+    fn test_facet_trailing_junk_names_the_list() {
+        // `FACET WRAP foo 1`: WRAP parses as the single variable; the tail
+        // is junk no comma arrangement could repair (`1` is not a column).
+        let diags = collect_diagnostics("SELECT a FROM t VISUALISE a AS x FACET WRAP foo 1");
+        assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
+        let d = &diags[0];
+        assert!(
+            d.message.contains(
+                "FACET variables must be column names, separated by commas (found `foo 1`)"
+            ),
+            "got: {}",
+            d.message
+        );
+        assert_eq!(d.text.as_deref(), Some("foo 1"));
+    }
+
+    #[test]
+    fn test_facet_missing_comma_still_wins() {
+        // `FACET a b`: one comma repairs the list, so the more specific
+        // missing-comma diagnostic reports it instead of the list message.
+        let diags = collect_diagnostics("SELECT a FROM t VISUALISE a AS x FACET a b");
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.message.contains("Missing `,` between `a` and `b`")),
+            "got: {diags:?}"
         );
     }
 
