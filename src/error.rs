@@ -118,4 +118,46 @@ impl std::fmt::Display for GgsqlError {
 
 impl std::error::Error for GgsqlError {}
 
+/// The closest vocabulary entry to `word` when it looks like a misspelling:
+/// edit distance at most 1 for words up to 4 characters, at most 2 above.
+/// None means there is no suggestion to make — either `word` is a valid
+/// entry itself or nothing is close enough to be trustworthy.
+pub(crate) fn suggest<'a>(word: &str, vocabulary: &[&'a str]) -> Option<&'a str> {
+    let word = word.to_lowercase();
+    if vocabulary.contains(&word.as_str()) {
+        return None;
+    }
+    let max = if word.len() <= 4 { 1 } else { 2 };
+    vocabulary
+        .iter()
+        .filter_map(|entry| edit_distance(&word, entry, max).map(|d| (d, entry)))
+        .min_by_key(|(d, _)| *d)
+        .map(|(_, entry)| *entry)
+}
+
+// Levenshtein distance, or None once it exceeds `max`.
+fn edit_distance(a: &str, b: &str, max: usize) -> Option<usize> {
+    if a.len().abs_diff(b.len()) > max {
+        return None;
+    }
+    let b: Vec<char> = b.chars().collect();
+    let mut prev: Vec<usize> = (0..=b.len()).collect();
+    let mut cur = vec![0; b.len() + 1];
+    for (i, ca) in a.chars().enumerate() {
+        cur[0] = i + 1;
+        let mut row_min = cur[0];
+        for (j, cb) in b.iter().enumerate() {
+            cur[j + 1] = (prev[j] + usize::from(ca != *cb))
+                .min(prev[j + 1] + 1)
+                .min(cur[j] + 1);
+            row_min = row_min.min(cur[j + 1]);
+        }
+        if row_min > max {
+            return None;
+        }
+        std::mem::swap(&mut prev, &mut cur);
+    }
+    (prev[b.len()] <= max).then_some(prev[b.len()])
+}
+
 pub type Result<T> = std::result::Result<T, GgsqlError>;

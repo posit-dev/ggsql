@@ -1087,7 +1087,7 @@ fn build_scale(node: &Node, source: &SourceTree) -> Result<Scale> {
 }
 
 /// Parse scale type identifier (CONTINUOUS, DISCRETE, BINNED, ORDINAL, IDENTITY)
-fn parse_scale_type_identifier(text: &str) -> Result<ScaleType> {
+pub(crate) fn parse_scale_type_identifier(text: &str) -> Result<ScaleType> {
     match text.to_lowercase().as_str() {
         "continuous" => Ok(ScaleType::continuous()),
         "discrete" => Ok(ScaleType::discrete()),

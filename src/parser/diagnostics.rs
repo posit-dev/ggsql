@@ -128,6 +128,10 @@ fn diagnose_error(node: Node, source_tree: &SourceTree) -> Option<ParseDiagnosti
         return Some(diag);
     }
 
+    if let Some(diag) = diagnose_misspelled_value(node, source_tree) {
+        return Some(diag);
+    }
+
     let state = find_state_before(node, language);
     let mut expected = state
         .map(|state| collect_expected_symbols(language, state))
@@ -851,6 +855,128 @@ fn diagnose_missing_comma(node: Node, source_tree: &SourceTree) -> Option<ParseD
             }
         }
         i = j + 1;
+    }
+    None
+}
+
+// Keyword -> (value label, valid spellings) for diagnose_misspelled_value.
+// Covers the vocabularies the grammar closes over; open ones (the VIA
+// transform name) fail later in the builder instead. Entries mirror
+// parse_geom_type and parse_scale_type_identifier; the tests below check
+// every entry still parses.
+const MISSPELLABLE_VALUES: &[(&str, &str, &[&str])] = &[
+    (
+        "DRAW",
+        "geom type",
+        &[
+            "point",
+            "line",
+            "path",
+            "bar",
+            "area",
+            "tile",
+            "polygon",
+            "ribbon",
+            "histogram",
+            "density",
+            "smooth",
+            "boxplot",
+            "violin",
+            "text",
+            "segment",
+            "arrow",
+            "rule",
+            "range",
+            "spatial",
+        ],
+    ),
+    (
+        "TYPE",
+        "scale type",
+        &["continuous", "discrete", "binned", "ordinal", "identity"],
+    ),
+];
+
+// A misspelled keyword value (`DRAW ponit`, `SCALE x TYPE continuos`).
+// Recovery keeps the word as an identifier child of the ERROR or
+// re-anchors it as the node right after; the last clause keyword in the
+// ERROR text names the vocabulary the value belongs to.
+fn diagnose_misspelled_value(node: Node, source_tree: &SourceTree) -> Option<ParseDiagnostic> {
+    let parent = node.parent()?.kind();
+    if !(parent == "query" || parent.ends_with("_clause") || parent.ends_with("_statement")) {
+        return None;
+    }
+
+    // The last vocabulary keyword in the ERROR text marks the clause that
+    // was being entered when the parse broke.
+    let text = source_tree.get_text(&node);
+    let mut vocab: Option<(&str, &[&str])> = None;
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_' {
+            let start = i;
+            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                i += 1;
+            }
+            if let Some((_, label, names)) = MISSPELLABLE_VALUES
+                .iter()
+                .find(|(kw, _, _)| text[start..i].eq_ignore_ascii_case(kw))
+            {
+                vocab = Some((label, names));
+            }
+        } else {
+            i += 1;
+        }
+    }
+    let (label, names) = vocab?;
+
+    // Candidates: identifier children of the ERROR itself, then the first
+    // identifier inside the node recovery re-anchored after it.
+    let mut candidates: Vec<(String, usize)> = Vec::new();
+    let mut cursor = node.walk();
+    for child in node.named_children(&mut cursor) {
+        if matches!(
+            child.kind(),
+            "identifier" | "bare_identifier" | "aesthetic_name"
+        ) {
+            candidates.push((source_tree.get_text(&child), child.start_byte()));
+        }
+    }
+    if let Some(sibling) = node.next_named_sibling() {
+        if let Some(found) = first_descendant(
+            sibling,
+            &["identifier", "bare_identifier", "aesthetic_name"],
+        ) {
+            candidates.push((source_tree.get_text(&found), found.start_byte()));
+        }
+    }
+
+    for (word, byte) in candidates {
+        if let Some(suggestion) = crate::error::suggest(&word, names) {
+            let (line, column) = position_at(&source_tree.source, byte);
+            return Some(ParseDiagnostic {
+                message: format!("Unknown {label} `{word}` — did you mean `{suggestion}`?"),
+                line,
+                column,
+                text: Some(word),
+            });
+        }
+    }
+    None
+}
+
+// First node of one of the given kinds at or below `node`, in document
+// order.
+fn first_descendant<'a>(node: Node<'a>, kinds: &[&str]) -> Option<Node<'a>> {
+    if kinds.contains(&node.kind()) {
+        return Some(node);
+    }
+    let mut cursor = node.walk();
+    for child in node.named_children(&mut cursor) {
+        if let Some(found) = first_descendant(child, kinds) {
+            return Some(found);
+        }
     }
     None
 }
@@ -1876,6 +2002,61 @@ mod tests {
                 "got: {}",
                 diags[0].message
             );
+        }
+    }
+
+    #[test]
+    fn test_misspelled_geom() {
+        // `ponit` stays an identifier child of the ejected ERROR; `pointt`
+        // is re-anchored as a mapping after it.
+        for (query, word) in [("DRAW ponit", "ponit"), ("DRAW pointt", "pointt")] {
+            let diags = collect_diagnostics(&format!("SELECT a FROM t VISUALISE a AS x {query}"));
+            assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
+            assert!(
+                diags[0].message.contains(&format!(
+                    "Unknown geom type `{word}` — did you mean `point`?"
+                )),
+                "got: {}",
+                diags[0].message
+            );
+            assert_eq!(diags[0].text.as_deref(), Some(word));
+        }
+    }
+
+    #[test]
+    fn test_misspelled_scale_type() {
+        let diags = collect_diagnostics("SELECT a FROM t VISUALISE a AS x SCALE x TYPE continuos");
+        assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
+        assert!(
+            diags[0]
+                .message
+                .contains("Unknown scale type `continuos` — did you mean `continuous`?"),
+            "got: {}",
+            diags[0].message
+        );
+    }
+
+    #[test]
+    fn test_no_suggestion_for_distant_word() {
+        let diags = collect_diagnostics("SELECT a FROM t VISUALISE a AS x DRAW banana");
+        assert!(
+            diags.iter().all(|d| !d.message.contains("did you mean")),
+            "got: {diags:?}"
+        );
+    }
+
+    #[test]
+    fn test_misspellable_vocabularies_parse() {
+        use crate::parser::builder::{parse_geom_type, parse_scale_type_identifier};
+        for (_, label, names) in MISSPELLABLE_VALUES {
+            for name in *names {
+                let ok = match *label {
+                    "geom type" => parse_geom_type(name).is_ok(),
+                    "scale type" => parse_scale_type_identifier(name).is_ok(),
+                    _ => unreachable!(),
+                };
+                assert!(ok, "{label} `{name}` no longer parses");
+            }
         }
     }
 
