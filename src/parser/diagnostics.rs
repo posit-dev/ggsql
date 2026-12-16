@@ -92,6 +92,10 @@ fn diagnose_error(node: Node, source_tree: &SourceTree) -> Option<ParseDiagnosti
         return Some(diag);
     }
 
+    if let Some(diag) = diagnose_facet_variables(node, source_tree) {
+        return Some(diag);
+    }
+
     if let Some(diag) = diagnose_expression_as_column_name(node, source_tree) {
         return Some(diag);
     }
@@ -224,6 +228,75 @@ fn diagnose_malformed_label(node: Node, source_tree: &SourceTree) -> Option<Pars
         _ => false,
     };
     genuine.then(|| label_diagnostic(node, &text))
+}
+
+// Broken variable lists in FACET (`FACET a BY b`): BY out of place or left
+// dangling. A misplaced BY parses as a column name and the real variables
+// break around it; a dangling BY ejects to statement level. The keyword is
+// anonymous in error trees, so both checks read the source text.
+fn diagnose_facet_variables(node: Node, source_tree: &SourceTree) -> Option<ParseDiagnostic> {
+    let (clause, ejected) = match node.parent()?.kind() {
+        "facet_clause" => (node.parent()?, false),
+        "column_list" => {
+            let grandparent = node.parent()?.parent()?;
+            (
+                (grandparent.kind() == "facet_clause").then_some(grandparent)?,
+                false,
+            )
+        }
+        // Whole-tail ejection: the clause itself stays clean and whatever
+        // followed it lands at statement level.
+        "query" => {
+            let statement = node.prev_named_sibling()?;
+            if !matches!(
+                statement.kind(),
+                "visualise_statement" | "tabulate_statement"
+            ) {
+                return None;
+            }
+            let last = last_clause_inner(statement)?;
+            ((last.kind() == "facet_clause").then_some(last)?, true)
+        }
+        _ => return None,
+    };
+
+    let (message, byte) = if ejected
+        && source_tree
+            .get_text(&node)
+            .trim()
+            .eq_ignore_ascii_case("BY")
+    {
+        // `FACET a BY` — the ejected tail is the keyword itself.
+        (
+            "`BY` must be followed by a facet variable (`FACET a BY b`)",
+            node.start_byte(),
+        )
+    } else {
+        // A word BY in a clause with no facet_by node is out of place —
+        // either leading the list (`FACET BY a`) or comma'd into it
+        // (`FACET a, BY b`).
+        let mut cursor = clause.walk();
+        if clause
+            .named_children(&mut cursor)
+            .any(|c| c.kind() == "facet_by")
+        {
+            return None;
+        }
+        let text = source_tree.get_text(&clause);
+        let (_, offset) = find_keyword(&text, &["BY"])?;
+        (
+            "`BY` comes between the two FACET variable lists (`FACET a BY b`)",
+            clause.start_byte() + offset,
+        )
+    };
+
+    let (line, column) = position_at(&source_tree.source, byte);
+    Some(ParseDiagnostic {
+        message: message.to_string(),
+        line,
+        column,
+        text: None,
+    })
 }
 
 // The inner clause node of a statement's last viz/tab clause.
@@ -1423,6 +1496,46 @@ mod tests {
         assert!(
             !diags.iter().any(|d| d.message.contains("Missing `,`")),
             "should not report a missing comma, got: {diags:?}"
+        );
+    }
+
+    #[test]
+    fn test_misplaced_facet_by() {
+        for query in [
+            "SELECT a, b FROM t VISUALISE a AS x FACET BY a, b",
+            "SELECT a, b FROM t VISUALISE a AS x FACET BY a b",
+            "SELECT a, b FROM t VISUALISE a AS x FACET BY a",
+            "SELECT a, b FROM t VISUALISE a AS x FACET a, BY b",
+        ] {
+            let diags = collect_diagnostics(query);
+            assert_eq!(diags.len(), 1, "{query}: expected one diagnostic");
+            let msg = &diags[0].message;
+            assert!(
+                msg.contains("`BY` comes between"),
+                "{query}: expected a misplaced-BY message, got: {msg}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_dangling_facet_by() {
+        let diags = collect_diagnostics("SELECT a, b FROM t VISUALISE a AS x FACET a BY");
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.message.contains("`BY` must be followed")),
+            "expected a dangling-BY message, got: {diags:?}"
+        );
+    }
+
+    #[test]
+    fn test_facet_variables_not_blamed_when_by_is_well_placed() {
+        // `FACET a BY b` is valid; an unrelated later error must not trigger
+        // the facet-variable diagnostics.
+        let diags = collect_diagnostics("SELECT a, b FROM t VISUALISE a AS x FACET a BY b foo");
+        assert!(
+            !diags.iter().any(|d| d.message.contains("BY")),
+            "should not blame BY, got: {diags:?}"
         );
     }
 
