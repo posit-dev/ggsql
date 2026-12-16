@@ -265,8 +265,18 @@ fn create_table_sql(scheme: &str, table: &str) -> String {
             "{ddl} ENGINE = Memory",
             ddl = ddl("Int32", "Float64", "String", "Date32")
         ),
-        "mysql" | "mariadb" | "tidb" | "singlestore" | "starrocks" | "doris" | "planetscale"
-        | "vitess" => ddl("INT", "DOUBLE", "VARCHAR(16)", "DATE"),
+        "mysql" | "mariadb" | "tidb" | "singlestore" | "starrocks" | "planetscale" | "vitess" => {
+            ddl("INT", "DOUBLE", "VARCHAR(16)", "DATE")
+        }
+        // Doris defaults to 3 replicas per tablet, which the single-backend
+        // all-in-one container cannot satisfy ("Failed to find enough
+        // backend"); the key model and distribution are explicit so the
+        // DDL does not depend on server auto-* settings.
+        "doris" => format!(
+            "{ddl} DUPLICATE KEY(id) DISTRIBUTED BY HASH(id) BUCKETS 1 \
+             PROPERTIES (\"replication_num\" = \"1\")",
+            ddl = ddl("INT", "DOUBLE", "VARCHAR(16)", "DATE")
+        ),
         // T-SQL has no DOUBLE; FLOAT is the 64-bit type.
         "mssql" | "azuresql" | "fabric" | "synapse" => ddl("INT", "FLOAT", "VARCHAR(16)", "DATE"),
         "exasol" => ddl("INT", "DOUBLE PRECISION", "VARCHAR(16)", "DATE"),
