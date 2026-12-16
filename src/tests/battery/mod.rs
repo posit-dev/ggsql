@@ -208,6 +208,22 @@ pub struct Case {
 
 const NO_SKIP: &[(&str, &str)] = &[];
 
+/// Skips for cases whose quantile SQL is a correlated scalar subquery,
+/// which StarRocks and Doris reject ("Not support Non-EQ correlated
+/// subquery").
+const NO_CORRELATED_SUBQUERIES: &[(&str, &str)] = &[
+    ("starrocks", "no correlated scalar subqueries"),
+    ("doris", "no correlated scalar subqueries"),
+];
+
+/// Skips for cases whose grid is a recursive CTE: StarRocks has no
+/// recursive CTEs at all; Doris has them but rejects the grid's recursive
+/// child on strict column-type equality.
+const NO_RECURSIVE_CTE: &[(&str, &str)] = &[
+    ("starrocks", "no recursive CTE support"),
+    ("doris", "recursive CTE column-type strictness"),
+];
+
 const fn shared(name: &'static str, query: &'static str, expect: Expect) -> Case {
     Case {
         name,
@@ -241,11 +257,8 @@ pub fn cases() -> Vec<Case> {
             query: "VISUALISE DRAW boxplot MAPPING grp AS x, val AS y FROM {table}",
             expect: Expect::MinRows(1),
             // StarRocks and Doris reject the correlated scalar subquery in
-            // the quantile SQL ("Not support Non-EQ correlated subquery").
-            live_skip: &[
-                ("starrocks", "no correlated scalar subqueries"),
-                ("doris", "no correlated scalar subqueries"),
-            ],
+            // the quantile SQL.
+            live_skip: NO_CORRELATED_SUBQUERIES,
             ..shared("", "", Expect::Runs)
         },
         // Line with an aggregating stat: the geom's required ordering is
@@ -265,20 +278,17 @@ pub fn cases() -> Vec<Case> {
             name: "density_grouped",
             query: "VISUALISE DRAW density MAPPING val AS x, grp AS color FROM {table}",
             expect: Expect::MinRows(1),
-            // The cross-group grid is a recursive CTE: StarRocks has no
-            // recursive CTEs at all; Doris has them but rejects the grid's
-            // recursive child on strict column-type equality.
-            live_skip: &[
-                ("starrocks", "no recursive CTE support"),
-                ("doris", "recursive CTE column-type strictness"),
-            ],
+            // The cross-group grid is a recursive CTE.
+            live_skip: NO_RECURSIVE_CTE,
             ..shared("", "", Expect::Runs)
         },
-        shared(
-            "density_date_x",
-            "VISUALISE DRAW density MAPPING day AS x FROM {table}",
-            Expect::MinRows(1),
-        ),
+        Case {
+            name: "density_date_x",
+            query: "VISUALISE DRAW density MAPPING day AS x FROM {table}",
+            expect: Expect::MinRows(1),
+            live_skip: NO_RECURSIVE_CTE,
+            ..shared("", "", Expect::Runs)
+        },
         shared(
             "line_temporal",
             "SELECT * FROM {table} VISUALISE day AS x, val AS y DRAW line",
@@ -291,11 +301,13 @@ pub fn cases() -> Vec<Case> {
         // "Can't reopen table"), so their dialect materializes internal
         // tables as regular tables (TempTableStyle::DropThenCreate), which
         // have no such restriction.
-        shared(
-            "boxplot_global_source",
-            "SELECT * FROM {table} VISUALISE DRAW boxplot MAPPING grp AS x, val AS y",
-            Expect::MinRows(1),
-        ),
+        Case {
+            name: "boxplot_global_source",
+            query: "SELECT * FROM {table} VISUALISE DRAW boxplot MAPPING grp AS x, val AS y",
+            expect: Expect::MinRows(1),
+            live_skip: NO_CORRELATED_SUBQUERIES,
+            ..shared("", "", Expect::Runs)
+        },
         shared(
             "bar_count",
             "VISUALISE DRAW bar MAPPING grp AS x FROM {table}",
@@ -336,16 +348,20 @@ pub fn cases() -> Vec<Case> {
             "VISUALISE DRAW area MAPPING id AS x, val AS y FROM {table}",
             Expect::Runs,
         ),
-        shared(
-            "violin",
-            "VISUALISE DRAW violin MAPPING grp AS x, val AS y FROM {table}",
-            Expect::MinRows(1),
-        ),
-        shared(
-            "violin_date_y",
-            "VISUALISE DRAW violin MAPPING grp AS x, day AS y FROM {table}",
-            Expect::MinRows(1),
-        ),
+        Case {
+            name: "violin",
+            query: "VISUALISE DRAW violin MAPPING grp AS x, val AS y FROM {table}",
+            expect: Expect::MinRows(1),
+            live_skip: NO_RECURSIVE_CTE,
+            ..shared("", "", Expect::Runs)
+        },
+        Case {
+            name: "violin_date_y",
+            query: "VISUALISE DRAW violin MAPPING grp AS x, day AS y FROM {table}",
+            expect: Expect::MinRows(1),
+            live_skip: NO_RECURSIVE_CTE,
+            ..shared("", "", Expect::Runs)
+        },
         shared(
             "filter_layer",
             "SELECT * FROM {table} VISUALISE DRAW point MAPPING id AS x, val AS y FILTER grp = 'a'",
@@ -374,18 +390,22 @@ pub fn cases() -> Vec<Case> {
         // Percentile aggregates off the quartiles, with real value
         // assertions: group a is {1.5, 3.5, 5.5, 7.5}, so the correct p10
         // is ~2.1 and the correct p90 is ~6.9.
-        shared(
-            "percentile_p10",
-            "VISUALISE DRAW point MAPPING grp AS x, val AS y FROM {table} \
-             SETTING aggregate => 'y:p10' FILTER grp = 'a'",
-            Expect::F64In("__ggsql_aes_pos2__", 1.5, 2.35),
-        ),
-        shared(
-            "percentile_p90",
-            "VISUALISE DRAW point MAPPING grp AS x, val AS y FROM {table} \
-             SETTING aggregate => 'y:p90' FILTER grp = 'a'",
-            Expect::F64In("__ggsql_aes_pos2__", 6.5, 7.5),
-        ),
+        Case {
+            name: "percentile_p10",
+            query: "VISUALISE DRAW point MAPPING grp AS x, val AS y FROM {table} \
+                    SETTING aggregate => 'y:p10' FILTER grp = 'a'",
+            expect: Expect::F64In("__ggsql_aes_pos2__", 1.5, 2.35),
+            live_skip: NO_CORRELATED_SUBQUERIES,
+            ..shared("", "", Expect::Runs)
+        },
+        Case {
+            name: "percentile_p90",
+            query: "VISUALISE DRAW point MAPPING grp AS x, val AS y FROM {table} \
+                    SETTING aggregate => 'y:p90' FILTER grp = 'a'",
+            expect: Expect::F64In("__ggsql_aes_pos2__", 6.5, 7.5),
+            live_skip: NO_CORRELATED_SUBQUERIES,
+            ..shared("", "", Expect::Runs)
+        },
         // A column whose name needs quoting, through the quantile path:
         // stat_aggregate passes the raw name to sql_quantile, so dialects
         // must quote it themselves.

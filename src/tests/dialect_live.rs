@@ -223,7 +223,9 @@ fn date_literal(scheme: &str, day_epoch: i32) -> String {
     let iso = battery::day_iso(day_epoch);
     match scheme {
         "mssql" | "azuresql" | "fabric" | "synapse" => format!("'{}'", iso.replace('-', "")),
-        "clickhouse" | "chdb" | "sqlite" => format!("'{iso}'"),
+        // SingleStore rejects the ANSI DATE '...' literal; a bare ISO
+        // string coerces to DATE.
+        "clickhouse" | "chdb" | "sqlite" | "singlestore" => format!("'{iso}'"),
         _ => format!("DATE '{iso}'"),
     }
 }

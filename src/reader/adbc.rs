@@ -389,6 +389,15 @@ impl AdbcReader<ManagedDriver> {
     }
 }
 
+/// Replace a URI's scheme, keeping everything after `://` intact.
+fn rewrite_scheme(full_uri: &str, scheme: &str) -> String {
+    let rest = full_uri
+        .split_once("://")
+        .map(|(_, rest)| rest)
+        .unwrap_or(full_uri);
+    format!("{scheme}://{rest}")
+}
+
 /// Compute the URI handed to the driver as the `uri` database option,
 /// applying the registry's rewrite rule for the backend.
 fn driver_uri_for(kind: crate::reader::registry::DriverUri, body: &str, full_uri: &str) -> String {
@@ -406,13 +415,8 @@ fn driver_uri_for(kind: crate::reader::registry::DriverUri, body: &str, full_uri
                 None => format!("{userinfo}tcp({host_db})"),
             }
         }
-        DriverUri::SchemeAsPostgres => {
-            let rest = full_uri
-                .split_once("://")
-                .map(|(_, rest)| rest)
-                .unwrap_or(full_uri);
-            format!("postgres://{rest}")
-        }
+        DriverUri::SchemeAsPostgres => rewrite_scheme(full_uri, "postgres"),
+        DriverUri::SchemeAsHttp => rewrite_scheme(full_uri, "http"),
         DriverUri::BigQuerySimba => unreachable!("handled by bigquery_driver_uri"),
     }
 }
@@ -944,6 +948,16 @@ mod tests {
                 "questdb://u:p@h:8812/qdb?sslmode=disable"
             ),
             "postgres://u:p@h:8812/qdb?sslmode=disable"
+        );
+        // Presto's driver picks TLS from the scheme: presto:// becomes
+        // http:// for plaintext servers, userinfo and path intact.
+        assert_eq!(
+            driver_uri_for(
+                crate::reader::registry::DriverUri::SchemeAsHttp,
+                "test@h:8080/memory/default",
+                "presto://test@h:8080/memory/default"
+            ),
+            "http://test@h:8080/memory/default"
         );
     }
 

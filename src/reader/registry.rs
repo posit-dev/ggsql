@@ -49,6 +49,12 @@ pub enum DriverUri {
     /// Translated to a go-sql-driver DSN, `user[:pass]@tcp(host:port)/db`;
     /// query params reach the driver as options, not in the DSN.
     MySqlGoDsn,
+    /// The URI scheme rewritten to `http://`: the Presto driver picks TLS
+    /// from the scheme itself (HTTPS by default, plain HTTP only when the
+    /// scheme says so), so ggsql's `presto://` must be rewritten for the
+    /// driver to reach a plaintext server. The full URI is rewritten so
+    /// userinfo, catalog/schema path and session-property params survive.
+    SchemeAsHttp,
     /// The URI scheme rewritten to `postgres://`: the backend rides the
     /// PostgreSQL driver, whose pgx-based URI parsing rejects any other
     /// scheme (Redshift and the Postgres wire-protocol family). The full
@@ -605,7 +611,7 @@ pub static REGISTRY: &[DatabaseEntry] = &[
         "Presto",
         &[Has("presto")],
         &TrinoDialect,
-        adbc!("adbc_driver_presto", "presto", Passthrough, true)
+        adbc!("adbc_driver_presto", "presto", SchemeAsHttp, true)
     ),
     entry!(
         "trino",

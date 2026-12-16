@@ -23,5 +23,6 @@ presto_ready() {
   return 1
 }
 wait_for presto presto_ready
-# The driver defaults to HTTPS; SSL=false selects plain HTTP.
-export_uri presto "presto://test@localhost:8080/memory/default?SSL=false"
+# The driver picks TLS from the URI scheme; ggsql rewrites presto:// to
+# http:// for plaintext servers (see DriverUri::SchemeAsHttp).
+export_uri presto "presto://test@localhost:8080/memory/default"
