@@ -185,15 +185,43 @@ fn look_past_accepted_token(
 }
 
 // A malformed LABEL assignment (`SCALE x LABEL 'a' 'b'`, an unquoted name, …)
-// breaks out of its clause in one of three shapes: the ERROR stays inside
+// breaks out of its clause in one of four shapes: the ERROR stays inside
 // the SCALE/FORMAT/LABEL clause, led by the LABEL keyword (anonymous, so
 // absent from the tree itself); it is ejected to statement level right after
-// a clause that takes LABEL; or a later assignment in the list breaks and
-// the comma-led tail is ejected after a surviving label clause.
+// a clause that takes LABEL; a later assignment in the list breaks and the
+// comma-led tail is ejected after a surviving label clause; or a NULL label
+// name ejects the whole query into a root ERROR.
 fn diagnose_malformed_label(node: Node, source_tree: &SourceTree) -> Option<ParseDiagnostic> {
     let text = source_tree.get_text(&node);
     let trimmed = text.trim_start();
     let leads_label = find_keyword(trimmed, &["LABEL"]).is_some_and(|(_, off)| off == 0);
+
+    // Root ejection (`SCALE x LABEL NULL 'none'`): the label name vanished
+    // from the tree; a stranded aesthetic_name (the scale's target) and the
+    // value string remain with no clause wrapper. The child pattern, not
+    // the keyword, is the anchor — a SQL alias can put `label` in the text.
+    if node.parent().is_none() {
+        let mut cursor = node.walk();
+        let children: Vec<Node> = node.named_children(&mut cursor).collect();
+        let aesthetic = children.iter().position(|c| c.kind() == "aesthetic_name")?;
+        let value = children.iter().rposition(|c| c.kind() == "string")?;
+        if aesthetic > value {
+            return None;
+        }
+        let (kw, offset) = find_keyword(&text, &["LABEL"])?;
+        let after = text[offset + kw.len()..].trim_start();
+        if after.contains("=>") {
+            return None;
+        }
+        let byte = node.start_byte() + offset;
+        let (line, column) = position_at(&source_tree.source, byte);
+        return Some(ParseDiagnostic {
+            message: "Malformed LABEL assignment (expected `LABEL 'name' => 'value'`)".to_string(),
+            line,
+            column,
+            text: Some(truncate_text(after)),
+        });
+    }
 
     let genuine = match node.parent()?.kind() {
         // An ERROR inside a label clause is by definition a broken assignment.
@@ -1784,6 +1812,24 @@ mod tests {
             d.message
         );
         assert_eq!(d.line, 3);
+    }
+
+    #[test]
+    fn test_label_assignment_null_name_missing_arrow() {
+        // A NULL name ejects the whole query into a root ERROR; the stranded
+        // aesthetic_name and value string still identify the broken LABEL.
+        let diags = collect_diagnostics(
+            "SELECT a FROM t VISUALISE a AS x DRAW point SCALE x LABEL NULL 'none'",
+        );
+        assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
+        let d = &diags[0];
+        assert!(
+            d.message.contains("Malformed LABEL assignment"),
+            "got: {}",
+            d.message
+        );
+        assert_eq!(d.text.as_deref(), Some("NULL 'none'"));
+        assert_eq!(d.column, 52);
     }
 
     #[test]
