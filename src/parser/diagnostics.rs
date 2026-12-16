@@ -97,6 +97,14 @@ fn diagnose_error(node: Node, source_tree: &SourceTree) -> Option<ParseDiagnosti
         return Some(diag);
     }
 
+    if let Some(diag) = diagnose_reanchored_value(node, source_tree) {
+        return Some(diag);
+    }
+
+    if let Some(diag) = diagnose_dangling_scale_keyword(node, source_tree) {
+        return Some(diag);
+    }
+
     if let Some(diag) = diagnose_expression_as_column_name(node, source_tree) {
         return Some(diag);
     }
@@ -374,6 +382,126 @@ fn diagnose_facet_variables(node: Node, source_tree: &SourceTree) -> Option<Pars
         line,
         column,
         text,
+    })
+}
+
+// Recovery can re-anchor a single-value clause on the wrong token: in
+// `DRAW point foo bar` it keeps `bar` as the geom and ejects `point foo`;
+// in `PROJECT TO foo bar` it keeps `bar` as the target and ejects `foo`.
+// The clause then holds an ERROR followed by the re-anchored value node.
+// The combination is invalid whichever token was intended, so name the
+// whole span rather than guess.
+fn diagnose_reanchored_value(node: Node, source_tree: &SourceTree) -> Option<ParseDiagnostic> {
+    // Fire only when the junk leads with a value valid for the clause —
+    // otherwise the generic "Expected a geom type" is already accurate
+    // (`DRAW foo point`).
+    let leads_with_geom = |text: &str| {
+        let first = text
+            .trim_start_matches(|c: char| c == ',' || c.is_whitespace())
+            .split_whitespace()
+            .next();
+        first.is_some_and(|w| crate::parser::builder::parse_geom_type(w.trim_matches(',')).is_ok())
+    };
+    let (clause_keyword, what, span_start, span_end) = match node.parent()?.kind() {
+        kind @ ("draw_clause" | "project_clause") => {
+            let next = node.next_named_sibling()?;
+            let (kw, what) = match (kind, next.kind()) {
+                ("draw_clause", "geom_type") => ("DRAW", "a single geom type"),
+                ("project_clause", "project_type") => ("PROJECT", "a single projection target"),
+                _ => return None,
+            };
+            if kind == "draw_clause" && !leads_with_geom(&source_tree.get_text(&node)) {
+                return None;
+            }
+            (kw, what, node.start_byte(), next.end_byte())
+        }
+        // A second geom after a complete DRAW clause ejects to statement
+        // level (`DRAW point bar`).
+        "query" => {
+            let statement = node.prev_named_sibling()?;
+            if !matches!(
+                statement.kind(),
+                "visualise_statement" | "tabulate_statement"
+            ) {
+                return None;
+            }
+            let clause = last_clause_inner(statement)?;
+            if clause.kind() != "draw_clause" {
+                return None;
+            }
+            let mut cursor = clause.walk();
+            let geom = clause
+                .named_children(&mut cursor)
+                .find(|c| c.kind() == "geom_type")?;
+            if !leads_with_geom(&source_tree.get_text(&node)) {
+                return None;
+            }
+            (
+                "DRAW",
+                "a single geom type",
+                geom.start_byte(),
+                node.end_byte(),
+            )
+        }
+        _ => return None,
+    };
+    let found = truncate_text(source_tree.source[span_start..span_end].trim());
+    let (line, column) = position_at(&source_tree.source, span_start);
+    Some(ParseDiagnostic {
+        message: format!("{clause_keyword} takes {what} (found `{found}`)"),
+        line,
+        column,
+        text: Some(found),
+    })
+}
+
+// A scale subclause keyword left without its value. `SCALE x TYPE`
+// re-anchors the keyword as the scale's aesthetic target inside the
+// clause; `SCALE x FROM` ejects the bare keyword to statement level.
+fn diagnose_dangling_scale_keyword(
+    node: Node,
+    source_tree: &SourceTree,
+) -> Option<ParseDiagnostic> {
+    const SCALE_KEYWORD_VALUES: &[(&str, &str)] = &[
+        ("TYPE", "a scale type (`SCALE x TYPE continuous`)"),
+        ("FROM", "an array (`SCALE x FROM [0, 1]`)"),
+        ("TO", "an array (`SCALE x TO [0, 1]`)"),
+        ("VIA", "a transform (`SCALE x VIA log`)"),
+    ];
+    let find = |text: &str| {
+        SCALE_KEYWORD_VALUES
+            .iter()
+            .find(|(kw, _)| text.eq_ignore_ascii_case(kw))
+    };
+    let ((kw, expectation), byte) = match node.parent()?.kind() {
+        "scale_clause" => {
+            let next = node.next_named_sibling()?;
+            if next.kind() != "aesthetic_name" {
+                return None;
+            }
+            (find(&source_tree.get_text(&next))?, next.start_byte())
+        }
+        "query" => {
+            let statement = node.prev_named_sibling()?;
+            if !matches!(
+                statement.kind(),
+                "visualise_statement" | "tabulate_statement"
+            ) {
+                return None;
+            }
+            if last_clause_inner(statement)?.kind() != "scale_clause" {
+                return None;
+            }
+            (find(source_tree.get_text(&node).trim())?, node.start_byte())
+        }
+        _ => return None,
+    };
+    let (line, column) = position_at(&source_tree.source, byte);
+    Some(ParseDiagnostic {
+        message: format!("`{kw}` must be followed by {expectation}"),
+        line,
+        column,
+        text: None,
     })
 }
 
@@ -1678,6 +1806,86 @@ mod tests {
             "got: {}",
             diags[0].message
         );
+    }
+
+    #[test]
+    fn test_draw_reanchored_geom() {
+        // Recovery keeps `bar` as the geom and ejects `point foo`.
+        let diags = collect_diagnostics("SELECT a FROM t VISUALISE a AS x DRAW point foo bar");
+        assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
+        let d = &diags[0];
+        assert!(
+            d.message
+                .contains("DRAW takes a single geom type (found `point foo bar`)"),
+            "got: {}",
+            d.message
+        );
+        assert_eq!(d.text.as_deref(), Some("point foo bar"));
+    }
+
+    #[test]
+    fn test_draw_second_geom_ejected() {
+        for (query, found) in [
+            ("DRAW point bar", "point bar"),
+            ("DRAW point line", "point line"),
+            ("DRAW point, line", "point, line"),
+        ] {
+            let diags = collect_diagnostics(&format!("SELECT a FROM t VISUALISE a AS x {query}"));
+            assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
+            assert!(
+                diags[0]
+                    .message
+                    .contains(&format!("DRAW takes a single geom type (found `{found}`)")),
+                "got: {}",
+                diags[0].message
+            );
+        }
+    }
+
+    #[test]
+    fn test_draw_junk_before_geom_keeps_generic_message() {
+        // `DRAW foo point`: `foo` is no geom, so the generic expectation
+        // message is already accurate.
+        let diags = collect_diagnostics("SELECT a FROM t VISUALISE a AS x DRAW foo point");
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.message.contains("Expected a geom type")),
+            "got: {diags:?}"
+        );
+    }
+
+    #[test]
+    fn test_project_two_targets() {
+        let diags =
+            collect_diagnostics("SELECT a FROM t VISUALISE a AS x DRAW point PROJECT TO foo bar");
+        assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
+        assert!(
+            diags[0]
+                .message
+                .contains("PROJECT takes a single projection target (found `foo bar`)"),
+            "got: {}",
+            diags[0].message
+        );
+    }
+
+    #[test]
+    fn test_scale_keyword_without_value() {
+        // `TYPE` re-anchors as the aesthetic target; `FROM` ejects.
+        for (query, kw, expectation) in [
+            ("SCALE x TYPE", "TYPE", "a scale type"),
+            ("SCALE x FROM", "FROM", "an array"),
+        ] {
+            let diags = collect_diagnostics(&format!("SELECT a FROM t VISUALISE a AS x {query}"));
+            assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
+            assert!(
+                diags[0]
+                    .message
+                    .contains(&format!("`{kw}` must be followed by {expectation}")),
+                "got: {}",
+                diags[0].message
+            );
+        }
     }
 
     #[test]

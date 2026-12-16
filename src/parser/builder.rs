@@ -956,7 +956,7 @@ fn parse_order_clause(node: &Node, source: &SourceTree) -> Result<SqlExpression>
 }
 
 /// Parse a geom_type node text into a Geom
-fn parse_geom_type(text: &str) -> Result<Geom> {
+pub(crate) fn parse_geom_type(text: &str) -> Result<Geom> {
     match text.to_lowercase().as_str() {
         "point" => Ok(Geom::point()),
         "line" => Ok(Geom::line()),
