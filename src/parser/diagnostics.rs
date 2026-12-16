@@ -75,6 +75,9 @@ fn collect_recursive(
     }
 }
 
+// The probes below run in precedence order: a probe must decline any
+// ERROR a later probe would report better, so adding one means checking
+// what it might steal from the probes after it.
 fn diagnose_error(node: Node, source_tree: &SourceTree) -> Option<ParseDiagnostic> {
     let pos = node.start_position();
     let language = &source_tree.language;
@@ -269,17 +272,7 @@ fn diagnose_malformed_label(node: Node, source_tree: &SourceTree) -> Option<Pars
         "label_clause" => true,
         "scale_clause" | "format_clause" => leads_label,
         "query" => {
-            let statement = node.prev_named_sibling()?;
-            if !matches!(
-                statement.kind(),
-                "visualise_statement" | "tabulate_statement"
-            ) {
-                return None;
-            }
-            let last_inner = last_clause_inner(statement)?;
-            if !matches!(last_inner.kind(), "scale_clause" | "format_clause") {
-                return None;
-            }
+            let last_inner = ejected_tail_clause(node, &["scale_clause", "format_clause"])?;
             // A keyword-led ERROR after the clause, or a comma-led tail when
             // the clause ended inside a label subclause.
             let mut cursor = last_inner.walk();
@@ -310,17 +303,7 @@ fn diagnose_facet_variables(node: Node, source_tree: &SourceTree) -> Option<Pars
         }
         // Whole-tail ejection: the clause itself stays clean and whatever
         // followed it lands at statement level.
-        "query" => {
-            let statement = node.prev_named_sibling()?;
-            if !matches!(
-                statement.kind(),
-                "visualise_statement" | "tabulate_statement"
-            ) {
-                return None;
-            }
-            let last = last_clause_inner(statement)?;
-            ((last.kind() == "facet_clause").then_some(last)?, true)
-        }
+        "query" => (ejected_tail_clause(node, &["facet_clause"])?, true),
         _ => return None,
     };
 
@@ -418,17 +401,7 @@ fn diagnose_reanchored_value(node: Node, source_tree: &SourceTree) -> Option<Par
         // A second geom after a complete DRAW clause ejects to statement
         // level (`DRAW point bar`).
         "query" => {
-            let statement = node.prev_named_sibling()?;
-            if !matches!(
-                statement.kind(),
-                "visualise_statement" | "tabulate_statement"
-            ) {
-                return None;
-            }
-            let clause = last_clause_inner(statement)?;
-            if clause.kind() != "draw_clause" {
-                return None;
-            }
+            let clause = ejected_tail_clause(node, &["draw_clause"])?;
             let mut cursor = clause.walk();
             let geom = clause
                 .named_children(&mut cursor)
@@ -482,16 +455,7 @@ fn diagnose_dangling_scale_keyword(
             (find(&source_tree.get_text(&next))?, next.start_byte())
         }
         "query" => {
-            let statement = node.prev_named_sibling()?;
-            if !matches!(
-                statement.kind(),
-                "visualise_statement" | "tabulate_statement"
-            ) {
-                return None;
-            }
-            if last_clause_inner(statement)?.kind() != "scale_clause" {
-                return None;
-            }
+            ejected_tail_clause(node, &["scale_clause"])?;
             (find(source_tree.get_text(&node).trim())?, node.start_byte())
         }
         _ => return None,
@@ -503,6 +467,20 @@ fn diagnose_dangling_scale_keyword(
         column,
         text: None,
     })
+}
+
+// The inner clause of the statement an ejected ERROR follows, when that
+// clause has one of the given kinds.
+fn ejected_tail_clause<'a>(node: Node<'a>, kinds: &[&str]) -> Option<Node<'a>> {
+    let statement = node.prev_named_sibling()?;
+    if !matches!(
+        statement.kind(),
+        "visualise_statement" | "tabulate_statement"
+    ) {
+        return None;
+    }
+    let inner = last_clause_inner(statement)?;
+    kinds.contains(&inner.kind()).then_some(inner)
 }
 
 // The inner clause node of a statement's last viz/tab clause.
