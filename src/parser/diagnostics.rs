@@ -330,36 +330,48 @@ fn diagnose_missing_arrow(node: Node, source_tree: &SourceTree) -> Option<ParseD
             "TITLE",
             Some("a string or NULL value"),
         ),
-        ("parameter_name", "setting_clause", "SETTING", None),
+        (
+            "parameter_name",
+            "setting_clause",
+            "SETTING",
+            Some("a literal value"),
+        ),
     ];
     // Mid-list shape: the ERROR is the broken assignment's contents. A
     // whole-statement ejection can make the ERROR the root node, so the
     // parent is optional.
     let parent = node.parent();
-    let (name_node, value, subject, value_expectation) = match parent.map(|p| p.kind()) {
+    let (name_node, value, &(_, _, subject, value_expectation)) = match parent.map(|p| p.kind()) {
         Some("title_assignment") => (
             parent?.child_by_field_name("name")?,
             node.named_child(0)?,
-            "TITLE",
-            Some("a string or NULL value"),
+            &ARROW_ASSIGNMENTS[0],
         ),
-        Some("setting_clause") if node.named_child_count() >= 2 => {
-            (node.named_child(0)?, node.named_child(1)?, "SETTING", None)
-        }
+        Some("setting_clause") if node.named_child_count() >= 2 => (
+            node.named_child(0)?,
+            node.named_child(1)?,
+            &ARROW_ASSIGNMENTS[1],
+        ),
+        // The ERROR can also land inside the assignment itself, swallowing
+        // the broken value and whatever followed it.
+        Some("parameter_assignment") => (
+            parent?.child_by_field_name("name")?,
+            node.named_child(0)?,
+            &ARROW_ASSIGNMENTS[1],
+        ),
         _ => {
             // Ejected shape: name and value float among the ERROR's children.
             let mut cursor = node.walk();
             let children: Vec<Node> = node.named_children(&mut cursor).collect();
-            ARROW_ASSIGNMENTS.iter().find_map(
-                |(name_kind, clause_kind, subject, expectation)| {
-                    if children.iter().any(|c| c.kind() == *clause_kind) {
-                        return None;
-                    }
-                    let idx = children.iter().position(|c| c.kind() == *name_kind)?;
-                    let value = children.get(idx + 1)?;
-                    Some((children[idx], *value, *subject, *expectation))
-                },
-            )?
+            ARROW_ASSIGNMENTS.iter().find_map(|entry| {
+                let &(name_kind, clause_kind, _, _) = entry;
+                if children.iter().any(|c| c.kind() == clause_kind) {
+                    return None;
+                }
+                let idx = children.iter().position(|c| c.kind() == name_kind)?;
+                let value = children.get(idx + 1)?;
+                Some((children[idx], *value, entry))
+            })?
         }
     };
 
@@ -1657,6 +1669,54 @@ mod tests {
             "got: {}",
             diags[0].message
         );
+    }
+
+    #[test]
+    fn test_setting_assignment_bare_value() {
+        let diags = collect_diagnostics(
+            "SELECT a FROM t\nVISUALISE a AS x\nDRAW point SETTING size => big",
+        );
+        assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
+        let d = &diags[0];
+        assert!(
+            d.message
+                .contains("SETTING assignment `size` expects a literal value (found `big`)"),
+            "got: {}",
+            d.message
+        );
+        assert_eq!(d.text.as_deref(), Some("big"));
+        assert_eq!(d.line, 2);
+    }
+
+    #[test]
+    fn test_setting_assignment_bare_value_in_list() {
+        // First or later assignment in a comma list: same message, right
+        // name. Recovery shapes differ between single-line and split
+        // layouts; both are covered.
+        for (query, name) in [
+            (
+                "SELECT a FROM t VISUALISE a AS x DRAW point SETTING size => big, opacity => 0.5",
+                "size",
+            ),
+            (
+                "SELECT a FROM t VISUALISE a AS x DRAW point SETTING opacity => 0.5, size => big",
+                "size",
+            ),
+            (
+                "SELECT a FROM t\nVISUALISE a AS x\nDRAW point SETTING size => big, opacity => 0.5",
+                "size",
+            ),
+        ] {
+            let diags = collect_diagnostics(query);
+            assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
+            assert!(
+                diags[0].message.contains(&format!(
+                    "SETTING assignment `{name}` expects a literal value"
+                )),
+                "got: {}",
+                diags[0].message
+            );
+        }
     }
 
     #[test]
