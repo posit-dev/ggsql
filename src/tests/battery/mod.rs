@@ -216,11 +216,12 @@ const NO_CORRELATED_SUBQUERIES: &[(&str, &str)] = &[
     ("doris", "no correlated scalar subqueries"),
 ];
 
-/// Skips for cases whose grid is a recursive CTE: StarRocks has no
-/// recursive CTEs at all; Doris has them but rejects the grid's recursive
-/// child on strict column-type equality.
+/// Skips for cases whose grid is a recursive CTE: StarRocks and
+/// SingleStore have no recursive CTEs at all; Doris has them but rejects
+/// the grid's recursive child on strict column-type equality.
 const NO_RECURSIVE_CTE: &[(&str, &str)] = &[
     ("starrocks", "no recursive CTE support"),
+    ("singlestore", "no recursive CTE support"),
     ("doris", "recursive CTE column-type strictness"),
 ];
 
@@ -318,16 +319,27 @@ pub fn cases() -> Vec<Case> {
             "VISUALISE DRAW smooth MAPPING id AS x, val AS y FROM {table} SETTING method => 'ols'",
             Expect::Runs,
         ),
-        shared(
-            "smooth_lm_date_x",
-            "VISUALISE DRAW smooth MAPPING day AS x, val AS y FROM {table} SETTING method => 'ols'",
-            Expect::Runs,
-        ),
-        shared(
-            "smooth_nw_date_x",
-            "VISUALISE DRAW smooth MAPPING day AS x, val AS y FROM {table}",
-            Expect::Runs,
-        ),
+        Case {
+            name: "smooth_lm_date_x",
+            query: "VISUALISE DRAW smooth MAPPING day AS x, val AS y FROM {table} SETTING method => 'ols'",
+            expect: Expect::Runs,
+            // The temporal grid arithmetic uses MICROSECOND intervals,
+            // which Doris rejects (its time units stop at SECOND).
+            live_skip: &[("doris", "no MICROSECOND interval arithmetic")],
+            ..shared("", "", Expect::Runs)
+        },
+        Case {
+            name: "smooth_nw_date_x",
+            query: "VISUALISE DRAW smooth MAPPING day AS x, val AS y FROM {table}",
+            expect: Expect::Runs,
+            // Doris: MICROSECOND intervals as above. StarRocks: the
+            // Nadaraya-Watson kernel grid is a recursive CTE.
+            live_skip: &[
+                ("doris", "no MICROSECOND interval arithmetic"),
+                ("starrocks", "no recursive CTE support"),
+            ],
+            ..shared("", "", Expect::Runs)
+        },
         shared(
             "ribbon",
             "VISUALISE DRAW ribbon MAPPING id AS x, id AS ymin, val AS ymax FROM {table}",
