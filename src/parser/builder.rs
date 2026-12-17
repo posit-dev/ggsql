@@ -774,8 +774,7 @@ fn build_layer(node: &Node, source: &SourceTree) -> Result<Layer> {
     for child in node.children(&mut cursor) {
         match child.kind() {
             "geom_type" => {
-                let geom_text = source.get_text(&child);
-                geom = parse_geom_type(&geom_text).map_err(|e| child.error_at(e.message()))?;
+                geom = parse_geom_type(&child, source)?;
             }
             "mapping_clause" => {
                 // Parse aesthetic mappings and optional data source
@@ -933,30 +932,37 @@ fn parse_order_clause(node: &Node, source: &SourceTree) -> Result<SqlExpression>
     }
 }
 
-/// Parse a geom_type node text into a Geom
-pub(crate) fn parse_geom_type(text: &str) -> Result<Geom> {
-    match text.to_lowercase().as_str() {
-        "point" => Ok(Geom::point()),
-        "line" => Ok(Geom::line()),
-        "path" => Ok(Geom::path()),
-        "bar" => Ok(Geom::bar()),
-        "area" => Ok(Geom::area()),
-        "tile" => Ok(Geom::tile()),
-        "polygon" => Ok(Geom::polygon()),
-        "ribbon" => Ok(Geom::ribbon()),
-        "histogram" => Ok(Geom::histogram()),
-        "density" => Ok(Geom::density()),
-        "smooth" => Ok(Geom::smooth()),
-        "boxplot" => Ok(Geom::boxplot()),
-        "violin" => Ok(Geom::violin()),
-        "text" => Ok(Geom::text()),
-        "segment" => Ok(Geom::segment()),
-        "arrow" => Ok(Geom::arrow()),
-        "rule" => Ok(Geom::rule()),
-        "range" => Ok(Geom::range()),
-        "spatial" => Ok(Geom::spatial()),
-        _ => Err(GgsqlError::parse(format!("Unknown geom type: {}", text))),
-    }
+/// Drawable geom types, matched case-insensitively.
+pub(crate) const GEOM_TYPES: &[(&str, fn() -> Geom)] = &[
+    ("point", Geom::point),
+    ("line", Geom::line),
+    ("path", Geom::path),
+    ("bar", Geom::bar),
+    ("area", Geom::area),
+    ("tile", Geom::tile),
+    ("polygon", Geom::polygon),
+    ("ribbon", Geom::ribbon),
+    ("histogram", Geom::histogram),
+    ("density", Geom::density),
+    ("smooth", Geom::smooth),
+    ("boxplot", Geom::boxplot),
+    ("violin", Geom::violin),
+    ("text", Geom::text),
+    ("segment", Geom::segment),
+    ("arrow", Geom::arrow),
+    ("rule", Geom::rule),
+    ("range", Geom::range),
+    ("spatial", Geom::spatial),
+];
+
+/// Parse a geom_type node into a Geom
+pub(crate) fn parse_geom_type(node: &Node, source: &SourceTree) -> Result<Geom> {
+    let text = source.get_text(node);
+    GEOM_TYPES
+        .iter()
+        .find(|(name, _)| text.eq_ignore_ascii_case(name))
+        .map(|(_, ctor)| ctor())
+        .ok_or_else(|| node.error_at(format!("Unknown geom type: {}", text)))
 }
 
 // ============================================================================
@@ -981,12 +987,7 @@ fn build_scale(node: &Node, source: &SourceTree) -> Result<Scale> {
         match child.kind() {
             "SCALE" | "SETTING" | "=>" | "," | "FROM" | "TO" | "VIA" | "LABEL" => continue, // Skip keywords
             "scale_type_identifier" => {
-                // Parse scale type: CONTINUOUS, DISCRETE, BINNED, DATE, DATETIME
-                let type_text = source.get_text(&child);
-                scale_type = Some(
-                    parse_scale_type_identifier(&type_text)
-                        .map_err(|e| child.error_at(e.message()))?,
-                );
+                scale_type = Some(parse_scale_type_identifier(&child, source)?);
             }
             "aesthetic_name" => {
                 aesthetic = normalise_aes_name(&source.get_text(&child));
@@ -1065,19 +1066,30 @@ fn build_scale(node: &Node, source: &SourceTree) -> Result<Scale> {
     })
 }
 
-/// Parse scale type identifier (CONTINUOUS, DISCRETE, BINNED, ORDINAL, IDENTITY)
-pub(crate) fn parse_scale_type_identifier(text: &str) -> Result<ScaleType> {
-    match text.to_lowercase().as_str() {
-        "continuous" => Ok(ScaleType::continuous()),
-        "discrete" => Ok(ScaleType::discrete()),
-        "binned" => Ok(ScaleType::binned()),
-        "ordinal" => Ok(ScaleType::ordinal()),
-        "identity" => Ok(ScaleType::identity()),
-        _ => Err(GgsqlError::parse(format!(
-            "Unknown scale type: '{}'. Valid types: continuous, discrete, binned, ordinal, identity",
-            text
-        ))),
-    }
+/// Scale types accepted by SCALE TYPE, matched case-insensitively.
+pub(crate) const SCALE_TYPES: &[(&str, fn() -> ScaleType)] = &[
+    ("continuous", ScaleType::continuous),
+    ("discrete", ScaleType::discrete),
+    ("binned", ScaleType::binned),
+    ("ordinal", ScaleType::ordinal),
+    ("identity", ScaleType::identity),
+];
+
+/// Parse a scale_type_identifier node into a ScaleType
+pub(crate) fn parse_scale_type_identifier(node: &Node, source: &SourceTree) -> Result<ScaleType> {
+    let text = source.get_text(node);
+    SCALE_TYPES
+        .iter()
+        .find(|(name, _)| text.eq_ignore_ascii_case(name))
+        .map(|(_, ctor)| ctor())
+        .ok_or_else(|| {
+            let valid: Vec<&str> = SCALE_TYPES.iter().map(|(name, _)| *name).collect();
+            node.error_at(format!(
+                "Unknown scale type: '{}'. Valid types: {}",
+                text,
+                valid.join(", ")
+            ))
+        })
 }
 
 /// Parse FROM clause: FROM [array]

@@ -399,7 +399,12 @@ fn diagnose_reanchored_value(node: Node, source_tree: &SourceTree) -> Option<Ggs
             .trim_start_matches(|c: char| c == ',' || c.is_whitespace())
             .split_whitespace()
             .next();
-        first.is_some_and(|w| crate::parser::builder::parse_geom_type(w.trim_matches(',')).is_ok())
+        first.is_some_and(|w| {
+            let word = w.trim_matches(',');
+            crate::parser::builder::GEOM_TYPES
+                .iter()
+                .any(|(name, _)| word.eq_ignore_ascii_case(name))
+        })
     };
     let (clause_keyword, what, span_start, span_end) = match node.parent()?.kind() {
         kind @ ("draw_clause" | "project_clause") => {
@@ -876,43 +881,32 @@ fn diagnose_format_target_typo(node: Node, source_tree: &SourceTree) -> Option<G
     )))
 }
 
-// Keyword -> (value label, valid spellings) for diagnose_misspelled_value.
-// Covers the vocabularies the grammar closes over; open ones (the VIA
-// transform name) fail later in the builder instead. Entries mirror
-// parse_geom_type and parse_scale_type_identifier; the tests below check
-// every entry still parses.
-const MISSPELLABLE_VALUES: &[(&str, &str, &[&str])] = &[
-    (
-        "DRAW",
-        "geom type",
-        &[
-            "point",
-            "line",
-            "path",
-            "bar",
-            "area",
-            "tile",
-            "polygon",
-            "ribbon",
-            "histogram",
-            "density",
-            "smooth",
-            "boxplot",
-            "violin",
-            "text",
-            "segment",
-            "arrow",
-            "rule",
-            "range",
-            "spatial",
-        ],
-    ),
-    (
-        "TYPE",
-        "scale type",
-        &["continuous", "discrete", "binned", "ordinal", "identity"],
-    ),
-];
+// Clause keyword -> (value label, valid spellings) for
+// diagnose_misspelled_value. The spellings come from the builder's own
+// tables, so the suggestion vocabulary cannot drift from what parses.
+// Open vocabularies (the VIA transform name) fail later in the builder
+// instead.
+fn misspellable_vocabulary(keyword: &str) -> Option<(&'static str, Vec<&'static str>)> {
+    if keyword.eq_ignore_ascii_case("DRAW") {
+        Some((
+            "geom type",
+            super::builder::GEOM_TYPES
+                .iter()
+                .map(|(name, _)| *name)
+                .collect(),
+        ))
+    } else if keyword.eq_ignore_ascii_case("TYPE") {
+        Some((
+            "scale type",
+            super::builder::SCALE_TYPES
+                .iter()
+                .map(|(name, _)| *name)
+                .collect(),
+        ))
+    } else {
+        None
+    }
+}
 
 // A misspelled keyword value (`DRAW ponit`, `SCALE x TYPE continuos`).
 // Recovery keeps the word as an identifier child of the ERROR or
@@ -927,7 +921,7 @@ fn diagnose_misspelled_value(node: Node, source_tree: &SourceTree) -> Option<Ggs
     // The last vocabulary keyword in the ERROR text marks the clause that
     // was being entered when the parse broke.
     let text = source_tree.get_text(&node);
-    let mut vocab: Option<(&str, &[&str])> = None;
+    let mut vocab: Option<(&str, Vec<&str>)> = None;
     let bytes = text.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
@@ -936,10 +930,7 @@ fn diagnose_misspelled_value(node: Node, source_tree: &SourceTree) -> Option<Ggs
             while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
                 i += 1;
             }
-            if let Some((_, label, names)) = MISSPELLABLE_VALUES
-                .iter()
-                .find(|(kw, _, _)| text[start..i].eq_ignore_ascii_case(kw))
-            {
+            if let Some((label, names)) = misspellable_vocabulary(&text[start..i]) {
                 vocab = Some((label, names));
             }
         } else {
@@ -971,7 +962,7 @@ fn diagnose_misspelled_value(node: Node, source_tree: &SourceTree) -> Option<Ggs
 
     for candidate in candidates {
         let word = source_tree.get_text(&candidate);
-        if let Some(suggestion) = crate::error::suggest(&word, names) {
+        if let Some(suggestion) = crate::error::suggest(&word, &names) {
             return Some(candidate.error_at(format!(
                 "Unknown {label} `{word}`. Did you mean `{suggestion}`?"
             )));
@@ -2209,21 +2200,6 @@ mod tests {
             "got: {}",
             diags[0].message()
         );
-    }
-
-    #[test]
-    fn test_misspellable_vocabularies_parse() {
-        use crate::parser::builder::{parse_geom_type, parse_scale_type_identifier};
-        for (_, label, names) in MISSPELLABLE_VALUES {
-            for name in *names {
-                let ok = match *label {
-                    "geom type" => parse_geom_type(name).is_ok(),
-                    "scale type" => parse_scale_type_identifier(name).is_ok(),
-                    _ => unreachable!(),
-                };
-                assert!(ok, "{label} `{name}` no longer parses");
-            }
-        }
     }
 
     #[test]
