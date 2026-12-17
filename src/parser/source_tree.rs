@@ -37,6 +37,23 @@ impl SourceTree {
         })
     }
 
+    // (row, column) of a byte offset, both 0-based, column in bytes —
+    // matching tree-sitter's Point.
+    pub(crate) fn position_at(&self, byte: usize) -> (usize, usize) {
+        let mut row = 0;
+        let mut row_start = 0;
+        for (i, b) in self.source.bytes().enumerate() {
+            if i >= byte {
+                break;
+            }
+            if b == b'\n' {
+                row += 1;
+                row_start = i + 1;
+            }
+        }
+        (row, byte - row_start)
+    }
+
     // Reject ambiguous double-FROM: `FROM a VISUALISE FROM b …` has two
     // data sources for one statement. Runs in validate() (not new()) so
     // that all error-tree checks have a single entry point; a clean-parse
