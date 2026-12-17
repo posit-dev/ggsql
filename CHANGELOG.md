@@ -49,7 +49,11 @@
 
 ### Fixed
 
-- `TIME` columns from DuckDB and ADBC connections now work with binned scales. 
+- The Jupyter kernel's statement-completeness check (what decides whether the
+  console executes or waits on the continuation prompt) now ignores `--` and
+  `/* */` comments. A comment mentioning `VISUALISE` or containing an
+  unmatched quote no longer leaves a runnable statement stuck on `...` (#648).
+- `TIME` columns from DuckDB and ADBC connections now work with binned scales.
   These backends send microsecond times, which the Vega-Lite writer rejected
   with "Expected Time64(Nanosecond) array, got Time64(Microsecond)" (#635).
 
