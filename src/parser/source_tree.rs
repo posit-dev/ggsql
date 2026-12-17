@@ -69,10 +69,9 @@ impl SourceTree {
         // and `FROM a TABULATE FROM b` in one check.
         let stmt_from = self.find_node(&root, "(single_source_from) @t");
         if let (true, Some(node)) = (has_sql_from, stmt_from) {
-            return Err(error_at(
+            return Err(node.error_at(
                 "Query has two FROM clauses (one before VISUALISE/TABULATE and one after). \
                  Use only one.",
-                &node,
             ));
         }
         Ok(())
@@ -138,10 +137,7 @@ impl SourceTree {
             })
             .filter(|n| self.get_text(n).eq_ignore_ascii_case("from"));
         if let Some(node) = node {
-            return Err(error_at(
-                "TABULATE needs a column selection before FROM — did you mean `TABULATE * FROM ...`?",
-                &node,
-            ));
+            return Err(node.error_at("TABULATE needs a column selection before FROM — did you mean `TABULATE * FROM ...`?"));
         }
         Ok(())
     }
@@ -156,15 +152,13 @@ impl SourceTree {
         for node in self.find_nodes(&root, "(ERROR . (bare_identifier) @kw)") {
             let text = self.get_text(&node);
             if text.eq_ignore_ascii_case("label") {
-                return Err(error_at(
-                    "The LABEL clause is now TITLE — use `TITLE main => '...'`",
-                    &node,
-                ));
+                return Err(
+                    node.error_at("The LABEL clause is now TITLE — use `TITLE main => '...'`")
+                );
             }
             if text.eq_ignore_ascii_case("renaming") {
-                return Err(error_at(
+                return Err(node.error_at(
                     "The RENAMING subclause is now LABEL — use `LABEL 'value' => 'display'`",
-                    &node,
                 ));
             }
         }
@@ -391,14 +385,20 @@ impl SourceTree {
     }
 }
 
-// A parse error located at a node's span. A missing node has zero width, so
-// it produces a point location.
-pub(crate) fn error_at(message: impl Into<String>, node: &Node) -> GgsqlError {
-    GgsqlError::parse_location(
-        message,
-        node.start_position().row..node.end_position().row,
-        node.start_position().column..node.end_position().column,
-    )
+/// A parse error located at a node's span. A missing node has zero width,
+/// so it produces a point location.
+pub(crate) trait NodeErrorExt {
+    fn error_at(&self, message: impl Into<String>) -> GgsqlError;
+}
+
+impl NodeErrorExt for Node<'_> {
+    fn error_at(&self, message: impl Into<String>) -> GgsqlError {
+        GgsqlError::parse_location(
+            message,
+            self.start_position().row..self.end_position().row + 1,
+            self.start_position().column..self.end_position().column,
+        )
+    }
 }
 
 #[cfg(test)]
@@ -433,7 +433,7 @@ mod tests {
             };
             let loc = ctx.location.expect("error should be located");
             // The error spans the dead LABEL keyword.
-            assert_eq!(loc.line, 0..0);
+            assert_eq!(loc.line, 0..1);
             assert_eq!(
                 loc.column.start,
                 query.find("LABEL").expect("LABEL in query")

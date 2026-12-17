@@ -13,7 +13,7 @@ use crate::{GgsqlError, Result, Spec};
 use std::collections::HashMap;
 use tree_sitter::Node;
 
-use super::source_tree::error_at;
+use super::source_tree::NodeErrorExt;
 use super::SourceTree;
 
 // ============================================================================
@@ -31,11 +31,11 @@ use super::SourceTree;
 fn extract_name_value_nodes<'a>(node: &'a Node<'a>, context: &str) -> Result<(Node<'a>, Node<'a>)> {
     let name_node = node
         .child_by_field_name("name")
-        .ok_or_else(|| error_at(format!("Missing 'name' field in {}", context), node))?;
+        .ok_or_else(|| node.error_at(format!("Missing 'name' field in {}", context)))?;
 
     let value_node = node
         .child_by_field_name("value")
-        .ok_or_else(|| error_at(format!("Missing 'value' field in {}", context), node))?;
+        .ok_or_else(|| node.error_at(format!("Missing 'value' field in {}", context)))?;
 
     Ok((name_node, value_node))
 }
@@ -94,7 +94,7 @@ fn process_escape_sequences(s: &str) -> String {
 fn parse_number_node(node: &Node, source: &SourceTree) -> Result<f64> {
     let text = source.get_text(node);
     text.parse::<f64>()
-        .map_err(|e| error_at(format!("Failed to parse number '{}': {}", text, e), node))
+        .map_err(|e| node.error_at(format!("Failed to parse number '{}': {}", text, e)))
 }
 
 /// Parse a boolean node
@@ -124,7 +124,7 @@ fn parse_array_node(node: &Node, source: &SourceTree) -> Result<Vec<ArrayElement
         // array_element is a choice node, so it has exactly one child
         let elem_child = array_element
             .child(0)
-            .ok_or_else(|| error_at("Invalid array_element: missing child", &array_element))?;
+            .ok_or_else(|| array_element.error_at("Invalid array_element: missing child"))?;
 
         let value = match elem_child.kind() {
             "string" => ArrayElement::String(parse_string_node(&elem_child, source)),
@@ -133,10 +133,8 @@ fn parse_array_node(node: &Node, source: &SourceTree) -> Result<Vec<ArrayElement
             "null_literal" => ArrayElement::Null,
             "infinity" => ArrayElement::Number(parse_infinity_node(&elem_child, source)),
             _ => {
-                return Err(error_at(
-                    format!("Invalid array element type: {}", elem_child.kind()),
-                    &elem_child,
-                ));
+                return Err(elem_child
+                    .error_at(format!("Invalid array element type: {}", elem_child.kind())));
             }
         };
         values.push(value);
@@ -166,10 +164,11 @@ fn parse_value_node(node: &Node, source: &SourceTree, context: &str) -> Result<P
         }
         "null_literal" => Ok(ParameterValue::Null),
         "infinity" => Ok(ParameterValue::Number(parse_infinity_node(node, source))),
-        _ => Err(error_at(
-            format!("Unexpected {} value type: {}", context, node.kind()),
-            node,
-        )),
+        _ => Err(node.error_at(format!(
+            "Unexpected {} value type: {}",
+            context,
+            node.kind()
+        ))),
     }
 }
 
@@ -196,10 +195,7 @@ fn parse_literal_value(node: &Node, source: &SourceTree) -> Result<AestheticValu
     // Arrays cannot be used as literal values in aesthetic mappings
     // (null is allowed as a sentinel to remove global mappings)
     if matches!(value, ParameterValue::Array(_)) {
-        return Err(error_at(
-            "Arrays cannot be used as literal values in aesthetic mappings",
-            node,
-        ));
+        return Err(node.error_at("Arrays cannot be used as literal values in aesthetic mappings"));
     }
 
     Ok(AestheticValue::Literal(value))
@@ -215,10 +211,7 @@ pub fn build_ast(source: &SourceTree) -> Result<Vec<Spec>> {
 
     // Check if root is a query node
     if root.kind() != "query" {
-        return Err(error_at(
-            format!("Expected 'query' root node, got '{}'", root.kind()),
-            &root,
-        ));
+        return Err(root.error_at(format!("Expected 'query' root node, got '{}'", root.kind())));
     }
 
     // Extract SQL portion node (if exists)
@@ -276,14 +269,11 @@ pub fn build_ast(source: &SourceTree) -> Result<Vec<Spec>> {
         };
 
         if has_from && last_is_select {
-            return Err(error_at(
-                format!(
-                    "Cannot use {keyword} FROM when the last SQL statement is SELECT. \
+            return Err(stmt_node.error_at(format!(
+                "Cannot use {keyword} FROM when the last SQL statement is SELECT. \
                      Use either 'SELECT ... {keyword}' or remove the SELECT and use \
                      '{keyword} FROM ...'."
-                ),
-                &stmt_node,
-            ));
+            )));
         }
 
         specs.push(spec);
@@ -338,7 +328,7 @@ fn build_visualise_statement(node: &Node, source: &SourceTree) -> Result<Plot> {
         &layer_mappings,
         &layer_geom_types,
     )
-    .map_err(|e| error_at(e, node))?
+    .map_err(|e| node.error_at(e))?
     {
         spec.project = Some(inferred);
     }
@@ -365,7 +355,7 @@ fn build_selection_items(node: &Node, source: &SourceTree) -> Result<Vec<Selecti
     for elem in source.find_nodes(node, "(mapping_element) @elem") {
         let child = elem
             .child(0)
-            .ok_or_else(|| error_at("Invalid mapping_element: missing child", &elem))?;
+            .ok_or_else(|| elem.error_at("Invalid mapping_element: missing child"))?;
         let item = match child.kind() {
             "wildcard_mapping" => SelectionItem::Wildcard,
             "implicit_mapping" | "identifier" => SelectionItem::Column {
@@ -375,7 +365,7 @@ fn build_selection_items(node: &Node, source: &SourceTree) -> Result<Vec<Selecti
             "explicit_mapping" => {
                 let (name_node, value_node) = extract_name_value_nodes(&child, "column selection")?;
                 let value_child = value_node.child(0).ok_or_else(|| {
-                    error_at("Invalid column selection item: missing value", &value_node)
+                    value_node.error_at("Invalid column selection item: missing value")
                 })?;
                 let alias = naming::unquote_ident(&source.get_text(&name_node));
                 match value_child.kind() {
@@ -388,21 +378,17 @@ fn build_selection_items(node: &Node, source: &SourceTree) -> Result<Vec<Selecti
                         alias,
                     },
                     _ => {
-                        return Err(error_at(
-                            format!(
-                                "Invalid column selection value type: {}",
-                                value_child.kind()
-                            ),
-                            &value_child,
-                        ))
+                        return Err(value_child.error_at(format!(
+                            "Invalid column selection value type: {}",
+                            value_child.kind()
+                        )))
                     }
                 }
             }
             _ => {
-                return Err(error_at(
-                    format!("Invalid column selection item: {}", child.kind()),
-                    &child,
-                ))
+                return Err(
+                    child.error_at(format!("Invalid column selection item: {}", child.kind()))
+                )
             }
         };
         items.push(item);
@@ -460,10 +446,10 @@ fn process_tab_clause(node: &Node, source: &SourceTree, table: &mut Table) -> Re
             "facet_clause" => {
                 let facet = build_facet(&child, source)?;
                 if facet.is_grid() {
-                    return Err(error_at("TABULATE FACET does not support BY", &child));
+                    return Err(child.error_at("TABULATE FACET does not support BY"));
                 }
                 if table.facet.is_some() {
-                    return Err(error_at("TABULATE supports a single FACET clause", &child));
+                    return Err(child.error_at("TABULATE supports a single FACET clause"));
                 }
                 table.facet = Some(facet);
             }
@@ -481,7 +467,7 @@ fn process_tab_clause(node: &Node, source: &SourceTree, table: &mut Table) -> Re
 fn build_span_clause(node: &Node, source: &SourceTree, span_idx: usize) -> Result<Spanner> {
     let id_node = node
         .child_by_field_name("id")
-        .ok_or_else(|| error_at("Missing 'id' field in SPAN clause", node))?;
+        .ok_or_else(|| node.error_at("Missing 'id' field in SPAN clause"))?;
     // `id` is unquoted like every other column reference, so it compares
     // equal to a later OVER/TITLE reference. `label` is used only for display.
     let (id, label) = match id_node.kind() {
@@ -491,19 +477,16 @@ fn build_span_clause(node: &Node, source: &SourceTree, span_idx: usize) -> Resul
         ),
         "null_literal" => (naming::anonymous_span_id(span_idx), None),
         _ => {
-            return Err(error_at(
-                format!(
-                    "SPAN id must be an identifier or null, got: {}",
-                    id_node.kind()
-                ),
-                &id_node,
-            ));
+            return Err(id_node.error_at(format!(
+                "SPAN id must be an identifier or null, got: {}",
+                id_node.kind()
+            )));
         }
     };
 
     let columns_node = source
         .find_node(node, "(column_list) @cols")
-        .ok_or_else(|| error_at("Missing columns in SPAN clause", node))?;
+        .ok_or_else(|| node.error_at("Missing columns in SPAN clause"))?;
     let columns = parse_column_list(&columns_node, source)?;
 
     let settings = match source.find_node(node, "(setting_clause) @s") {
@@ -524,7 +507,7 @@ fn build_span_clause(node: &Node, source: &SourceTree, span_idx: usize) -> Resul
 fn build_summarise_clause(node: &Node, source: &SourceTree) -> Result<Summary> {
     let operation_node = node
         .child_by_field_name("operation")
-        .ok_or_else(|| error_at("Missing operation in SUMMARISE clause", node))?;
+        .ok_or_else(|| node.error_at("Missing operation in SUMMARISE clause"))?;
     let operation = match operation_node.kind() {
         "string" => SummaryOperation::Template(parse_string_node(&operation_node, source)),
         _ => SummaryOperation::Stat(naming::unquote_ident(&source.get_text(&operation_node))),
@@ -535,13 +518,10 @@ fn build_summarise_clause(node: &Node, source: &SourceTree) -> Result<Summary> {
             "group" => SummaryScope::Group,
             "grand" => SummaryScope::Grand,
             text => {
-                return Err(error_at(
-                    format!(
-                        "Unknown SUMMARISE scope: '{}'. Valid scopes: group, grand",
-                        text
-                    ),
-                    &scope_node,
-                ))
+                return Err(scope_node.error_at(format!(
+                    "Unknown SUMMARISE scope: '{}'. Valid scopes: group, grand",
+                    text
+                )))
             }
         },
         None => SummaryScope::Group,
@@ -549,7 +529,7 @@ fn build_summarise_clause(node: &Node, source: &SourceTree) -> Result<Summary> {
 
     let columns_node = source
         .find_node(node, "(column_list) @cols")
-        .ok_or_else(|| error_at("Missing columns in SUMMARISE clause", node))?;
+        .ok_or_else(|| node.error_at("Missing columns in SUMMARISE clause"))?;
     let columns = parse_column_list(&columns_node, source)?;
 
     // A repeated column would aggregate twice into the same cell — meaningless
@@ -562,13 +542,10 @@ fn build_summarise_clause(node: &Node, source: &SourceTree) -> Result<Summary> {
         }
     }
     if !duplicates.is_empty() {
-        return Err(error_at(
-            format!(
-                "Duplicate columns in SUMMARISE clause: {}",
-                crate::and_list_quoted(&duplicates, '\'')
-            ),
-            &columns_node,
-        ));
+        return Err(columns_node.error_at(format!(
+            "Duplicate columns in SUMMARISE clause: {}",
+            crate::and_list_quoted(&duplicates, '\'')
+        )));
     }
 
     let settings = match source.find_node(node, "(setting_clause) @s") {
@@ -594,7 +571,7 @@ fn build_format_clause(node: &Node, source: &SourceTree) -> Result<Format> {
         // Grammar guarantees a wildcard when there is no column list;
         // setup_formats expands it to the data's columns.
         None if wildcard => Vec::new(),
-        None => return Err(error_at("Missing columns in FORMAT clause", node)),
+        None => return Err(node.error_at("Missing columns in FORMAT clause")),
     };
 
     let settings = match source.find_node(node, "(setting_clause) @s") {
@@ -630,13 +607,10 @@ fn parse_format_target_identifier(
         "any" => Ok(None),
         "body" => Ok(Some(ColumnSection::Body)),
         "stub" => Ok(Some(ColumnSection::Stub)),
-        text => Err(error_at(
-            format!(
-                "Unknown FORMAT target: '{}'. Valid targets: any, body, stub",
-                text
-            ),
-            &target_node,
-        )),
+        text => Err(target_node.error_at(format!(
+            "Unknown FORMAT target: '{}'. Valid targets: any, body, stub",
+            text
+        ))),
     }
 }
 
@@ -669,14 +643,13 @@ fn process_viz_clause(node: &Node, source: &SourceTree, spec: &mut Plot) -> Resu
                     FacetLayout::Grid { row, column } => row.len() > 1 || column.len() > 1,
                 };
                 if too_many {
-                    return Err(error_at(
+                    return Err(child.error_at(
                         "FACET currently supports a single variable per dimension; \
                          multiple facet variables are not yet supported",
-                        &child,
                     ));
                 }
                 if spec.facet.is_some() {
-                    return Err(error_at("VISUALISE supports a single FACET clause", &child));
+                    return Err(child.error_at("VISUALISE supports a single FACET clause"));
                 }
                 spec.facet = Some(facet);
             }
@@ -724,7 +697,7 @@ fn parse_mapping_element(node: &Node, source: &SourceTree, mappings: &mut Mappin
     // mapping_element is a choice node, so it has exactly one child
     let child = node
         .child(0)
-        .ok_or_else(|| error_at("Invalid mapping_element: missing child", node))?;
+        .ok_or_else(|| node.error_at("Invalid mapping_element: missing child"))?;
 
     match child.kind() {
         "wildcard_mapping" => {
@@ -742,10 +715,10 @@ fn parse_mapping_element(node: &Node, source: &SourceTree, mappings: &mut Mappin
             );
         }
         _ => {
-            return Err(error_at(
-                format!("Invalid mapping_element child type: {}", child.kind()),
-                &child,
-            ));
+            return Err(child.error_at(format!(
+                "Invalid mapping_element child type: {}",
+                child.kind()
+            )));
         }
     }
     Ok(())
@@ -763,7 +736,7 @@ fn parse_explicit_mapping(node: &Node, source: &SourceTree) -> Result<(String, A
     // Parse value (mapping_value has exactly one child: column_reference or literal_value)
     let value_child = value_node
         .child(0)
-        .ok_or_else(|| error_at("Invalid explicit mapping: missing value", &value_node))?;
+        .ok_or_else(|| value_node.error_at("Invalid explicit mapping: missing value"))?;
 
     let value = match value_child.kind() {
         "column_reference" => {
@@ -771,13 +744,10 @@ fn parse_explicit_mapping(node: &Node, source: &SourceTree) -> Result<(String, A
         }
         "literal_value" => parse_literal_value(&value_child, source)?,
         _ => {
-            return Err(error_at(
-                format!(
-                    "Invalid explicit mapping value type: {}",
-                    value_child.kind()
-                ),
-                &value_child,
-            ));
+            return Err(value_child.error_at(format!(
+                "Invalid explicit mapping value type: {}",
+                value_child.kind()
+            )));
         }
     };
 
@@ -805,7 +775,7 @@ fn build_layer(node: &Node, source: &SourceTree) -> Result<Layer> {
         match child.kind() {
             "geom_type" => {
                 let geom_text = source.get_text(&child);
-                geom = parse_geom_type(&geom_text).map_err(|e| error_at(e.message(), &child))?;
+                geom = parse_geom_type(&geom_text).map_err(|e| child.error_at(e.message()))?;
             }
             "mapping_clause" => {
                 // Parse aesthetic mappings and optional data source
@@ -895,7 +865,7 @@ fn parse_setting_clause(node: &Node, source: &SourceTree) -> Result<Parameters> 
         if is_color_aesthetic(&param) {
             if let ParameterValue::String(color) = value {
                 value = ParameterValue::String(
-                    color_to_hex(&color).map_err(|e| error_at(e, &param_node))?,
+                    color_to_hex(&color).map_err(|e| param_node.error_at(e))?,
                 );
             }
         }
@@ -921,10 +891,7 @@ fn parse_parameter_assignment(
     let param_value = if let Some(value_child) = value_node.child(0) {
         parse_value_node(&value_child, source, "parameter")?
     } else {
-        return Err(error_at(
-            "Invalid parameter assignment: empty parameter_value",
-            &value_node,
-        ));
+        return Err(value_node.error_at("Invalid parameter assignment: empty parameter_value"));
     };
 
     Ok((param_name, param_value))
@@ -937,7 +904,7 @@ fn parse_parameter_assignment(
 fn parse_partition_clause(node: &Node, source: &SourceTree) -> Result<Vec<String>> {
     let columns_node = source
         .find_node(node, "(column_list) @cols")
-        .ok_or_else(|| error_at("Missing columns in PARTITION BY clause", node))?;
+        .ok_or_else(|| node.error_at("Missing columns in PARTITION BY clause"))?;
     parse_column_list(&columns_node, source)
 }
 
@@ -951,10 +918,7 @@ fn parse_filter_clause(node: &Node, source: &SourceTree) -> Result<SqlExpression
     if let Some(filter_text) = source.find_text(node, query) {
         Ok(SqlExpression::new(filter_text.trim().to_string()))
     } else {
-        Err(error_at(
-            "Could not find filter expression in filter clause",
-            node,
-        ))
+        Err(node.error_at("Could not find filter expression in filter clause"))
     }
 }
 
@@ -965,10 +929,7 @@ fn parse_order_clause(node: &Node, source: &SourceTree) -> Result<SqlExpression>
     if let Some(order_text) = source.find_text(node, query) {
         Ok(SqlExpression::new(order_text.trim().to_string()))
     } else {
-        Err(error_at(
-            "Could not find order expression in order clause",
-            node,
-        ))
+        Err(node.error_at("Could not find order expression in order clause"))
     }
 }
 
@@ -1024,7 +985,7 @@ fn build_scale(node: &Node, source: &SourceTree) -> Result<Scale> {
                 let type_text = source.get_text(&child);
                 scale_type = Some(
                     parse_scale_type_identifier(&type_text)
-                        .map_err(|e| error_at(e.message(), &child))?,
+                        .map_err(|e| child.error_at(e.message()))?,
                 );
             }
             "aesthetic_name" => {
@@ -1059,7 +1020,7 @@ fn build_scale(node: &Node, source: &SourceTree) -> Result<Scale> {
     }
 
     if aesthetic.is_empty() {
-        return Err(error_at("Scale clause missing aesthetic name", node));
+        return Err(node.error_at("Scale clause missing aesthetic name"));
     }
 
     // Replace colour palettes by their hex codes in output_range
@@ -1075,7 +1036,7 @@ fn build_scale(node: &Node, source: &SourceTree) -> Result<Scale> {
                     }
                 })
                 .collect::<std::result::Result<Vec<_>, _>>()
-                .map_err(|e| error_at(e, node))?;
+                .map_err(|e| node.error_at(e))?;
             output_range = Some(OutputRange::Array(hex_codes));
         }
     }
@@ -1124,7 +1085,7 @@ fn parse_scale_from_clause(node: &Node, source: &SourceTree) -> Result<Vec<Array
     let query = "(array) @arr";
     let array_node = source
         .find_node(node, query)
-        .ok_or_else(|| error_at("FROM clause missing array", node))?;
+        .ok_or_else(|| node.error_at("FROM clause missing array"))?;
     parse_array_node(&array_node, source)
 }
 
@@ -1144,10 +1105,7 @@ fn parse_scale_to_clause(node: &Node, source: &SourceTree) -> Result<OutputRange
         return Ok(OutputRange::Palette(palette_name));
     }
 
-    Err(error_at(
-        "TO clause must contain either an array or identifier",
-        node,
-    ))
+    Err(node.error_at("TO clause must contain either an array or identifier"))
 }
 
 /// Parse VIA clause: VIA identifier
@@ -1155,7 +1113,7 @@ fn parse_scale_via_clause(node: &Node, source: &SourceTree) -> Result<Transform>
     let query = "[(identifier) (bare_identifier) (quoted_identifier)] @id";
     let ident_node = source
         .find_node(node, query)
-        .ok_or_else(|| error_at("VIA clause missing transform identifier", node))?;
+        .ok_or_else(|| node.error_at("VIA clause missing transform identifier"))?;
 
     let transform_name = source.get_text(&ident_node);
     Transform::from_name(&transform_name).ok_or_else(|| {
@@ -1169,7 +1127,7 @@ fn parse_scale_via_clause(node: &Node, source: &SourceTree) -> Result<Transform>
         {
             message.push_str(&format!(" — did you mean `{}`?", near));
         }
-        error_at(message, &ident_node)
+        ident_node.error_at(message)
     })
 }
 
@@ -1202,16 +1160,16 @@ fn parse_label_clause(node: &Node, source: &SourceTree) -> Result<zygos::LabelSp
             "number" => {
                 let text = source.get_text(&name_node);
                 let number = text.parse::<f64>().map_err(|_| {
-                    error_at(format!("Invalid number in LABEL: {}", text), &name_node)
+                    name_node.error_at(format!("Invalid number in LABEL: {}", text))
                 })?;
                 zygos::Value::Number(number)
             }
             "null_literal" => zygos::Value::Null, // null key for labelling null values
             _ => {
-                return Err(error_at(
-                    format!("Invalid 'from' type in LABEL: {}", name_node.kind()),
-                    &name_node,
-                ));
+                return Err(name_node.error_at(format!(
+                    "Invalid 'from' type in LABEL: {}",
+                    name_node.kind()
+                )));
             }
         };
 
@@ -1220,10 +1178,8 @@ fn parse_label_clause(node: &Node, source: &SourceTree) -> Result<zygos::LabelSp
             "string" => Some(parse_string_node(&value_node, source)),
             "null_literal" => None, // NULL suppresses the label
             _ => {
-                return Err(error_at(
-                    format!("Invalid 'to' type in LABEL: {}", value_node.kind()),
-                    &value_node,
-                ));
+                return Err(value_node
+                    .error_at(format!("Invalid 'to' type in LABEL: {}", value_node.kind())));
             }
         };
 
@@ -1291,10 +1247,7 @@ fn build_facet(node: &Node, source: &SourceTree) -> Result<Facet> {
             .skip(i + 1)
             .any(|v| v == var)
         {
-            return Err(error_at(
-                format!("FACET lists '{var}' more than once"),
-                node,
-            ));
+            return Err(node.error_at(format!("FACET lists '{var}' more than once")));
         }
     }
 
@@ -1382,15 +1335,12 @@ fn build_project(node: &Node, source: &SourceTree) -> Result<Projection> {
     let aesthetics = if let Some(aes) = user_aesthetics {
         let expected = coord.position_aesthetic_names().len();
         if aes.len() != expected {
-            return Err(error_at(
-                format!(
-                    "PROJECT {} requires {} aesthetics, got {}",
-                    coord.name(),
-                    expected,
-                    aes.len()
-                ),
-                node,
-            ));
+            return Err(node.error_at(format!(
+                "PROJECT {} requires {} aesthetics, got {}",
+                coord.name(),
+                expected,
+                aes.len()
+            )));
         }
 
         validate_position_aesthetic_names(&aes)?;
@@ -1419,25 +1369,19 @@ fn validate_position_aesthetic_names(names: &[(String, Node)]) -> Result<()> {
     for (name, name_node) in names {
         // Check against material aesthetics
         if MATERIAL_AESTHETICS.contains(&name.as_str()) {
-            return Err(error_at(
-                format!(
-                    "PROJECT aesthetic '{}' conflicts with material aesthetic. \
+            return Err(name_node.error_at(format!(
+                "PROJECT aesthetic '{}' conflicts with material aesthetic. \
                      Choose a different name.",
-                    name
-                ),
-                name_node,
-            ));
+                name
+            )));
         }
         // Check against facet aesthetics
         if USER_FACET_AESTHETICS.contains(&name.as_str()) {
-            return Err(error_at(
-                format!(
-                    "PROJECT aesthetic '{}' conflicts with facet aesthetic. \
+            return Err(name_node.error_at(format!(
+                "PROJECT aesthetic '{}' conflicts with facet aesthetic. \
                      Choose a different name.",
-                    name
-                ),
-                name_node,
-            ));
+                name
+            )));
         }
     }
     Ok(())
@@ -1464,10 +1408,10 @@ fn parse_single_project_property(
             ParameterValue::String(source.get_text(&value_node))
         }
         _ => {
-            return Err(error_at(
-                format!("Invalid project property value type: {}", value_node.kind()),
-                &value_node,
-            ));
+            return Err(value_node.error_at(format!(
+                "Invalid project property value type: {}",
+                value_node.kind()
+            )));
         }
     };
 
@@ -1485,9 +1429,9 @@ fn parse_coord_system(
     match name.as_deref() {
         Some("cartesian") | None => Ok(Coord::cartesian()),
         Some("polar") => Ok(Coord::polar()),
-        Some("crs") => Coord::map("crs", properties).map_err(|e| error_at(e, clause_node)),
+        Some("crs") => Coord::map("crs", properties).map_err(|e| clause_node.error_at(e)),
         Some(n) if NAMED_PROJECTIONS.contains(&n) => {
-            Coord::map(n, properties).map_err(|e| error_at(e, clause_node))
+            Coord::map(n, properties).map_err(|e| clause_node.error_at(e))
         }
         Some(n) => {
             let mut vocabulary: Vec<&str> = vec!["cartesian", "polar", "crs"];
@@ -1500,7 +1444,7 @@ fn parse_coord_system(
             if let Some(near) = crate::error::suggest(n, &vocabulary) {
                 message.push_str(&format!(" — did you mean `{}`?", near));
             }
-            Err(error_at(message, name_node.unwrap_or(clause_node)))
+            Err(name_node.unwrap_or(clause_node).error_at(message))
         }
     }
 }
@@ -1531,14 +1475,11 @@ fn build_titles(node: &Node, source: &SourceTree) -> Result<Titles> {
             "string" => Some(parse_string_node(&value_node, source)),
             "null_literal" => None,
             _ => {
-                return Err(error_at(
-                    format!(
-                        "Title '{}' must have a string or null value, got: {}",
-                        title_type,
-                        value_node.kind()
-                    ),
-                    &value_node,
-                ));
+                return Err(value_node.error_at(format!(
+                    "Title '{}' must have a string or null value, got: {}",
+                    title_type,
+                    value_node.kind()
+                )));
             }
         };
 
@@ -1562,14 +1503,11 @@ fn check_dead_keywords(raw_name: &str, title_type: &str, name_node: &Node) -> Re
         None
     };
     if let Some(new_key) = new_key {
-        return Err(error_at(
-            format!(
-                "`{}` is now `{}` in TITLE clauses",
-                title_type.to_lowercase(),
-                new_key
-            ),
-            name_node,
-        ));
+        return Err(name_node.error_at(format!(
+            "`{}` is now `{}` in TITLE clauses",
+            title_type.to_lowercase(),
+            new_key
+        )));
     }
     Ok(())
 }

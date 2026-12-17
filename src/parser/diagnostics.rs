@@ -1,6 +1,7 @@
 //! Diagnostics for parse errors: turn tree-sitter ERROR/MISSING nodes
 //! into user-facing messages with locations.
 
+use super::source_tree::NodeErrorExt;
 use crate::error::GgsqlError;
 use crate::parser::SourceTree;
 use crate::util::or_list;
@@ -73,13 +74,9 @@ fn diag_point(message: String, line: usize, column: usize) -> GgsqlError {
 fn diag_span(message: String, source_tree: &SourceTree, start: usize, end: usize) -> GgsqlError {
     let (start_line, start_col) = source_tree.position_at(start);
     let (end_line, end_col) = source_tree.position_at(end);
-    if start_line == end_line {
-        GgsqlError::parse_location(message, start_line..start_line, start_col..end_col)
-    } else {
-        // Location carries one column range; a multi-line span keeps only
-        // the lines.
-        GgsqlError::parse_location(message, start_line..end_line + 1, 0..0)
-    }
+    // The column range is meaningful within a line; a multi-line span
+    // renders as lines only.
+    GgsqlError::parse_location(message, start_line..end_line + 1, start_col..end_col)
 }
 
 // The probes below run in precedence order: a probe must decline any
@@ -314,7 +311,8 @@ fn diagnose_malformed_label(node: Node, source_tree: &SourceTree) -> Option<Ggsq
         }
         _ => false,
     };
-    genuine.then(|| label_diagnostic(node, source_tree))
+    genuine
+        .then(|| node.error_at("Malformed LABEL assignment (expected `LABEL 'name' => 'value'`)"))
 }
 
 // Broken variable lists in FACET (`FACET a BY b`): BY out of place or left
@@ -337,17 +335,14 @@ fn diagnose_facet_variables(node: Node, source_tree: &SourceTree) -> Option<Ggsq
         _ => return None,
     };
 
-    let (message, span) = if ejected
+    let diag = if ejected
         && source_tree
             .get_text(&node)
             .trim()
             .eq_ignore_ascii_case("BY")
     {
         // `FACET a BY` — the ejected tail is the keyword itself.
-        (
-            "`BY` must be followed by a facet variable (`FACET a BY b`)".to_string(),
-            (node.start_byte(), node.end_byte()),
-        )
+        node.error_at("`BY` must be followed by a facet variable (`FACET a BY b`)")
     } else {
         // A word BY in a clause with no facet_by node is out of place —
         // either leading the list (`FACET BY a`) or comma'd into it
@@ -364,9 +359,11 @@ fn diagnose_facet_variables(node: Node, source_tree: &SourceTree) -> Option<Ggsq
         };
         if let Some((kw, offset)) = misplaced {
             let start = clause.start_byte() + offset;
-            (
+            diag_span(
                 "`BY` comes between the two FACET variable lists (`FACET a BY b`)".to_string(),
-                (start, start + kw.len()),
+                source_tree,
+                start,
+                start + kw.len(),
             )
         } else if ejected {
             // Junk after a complete facet clause (`FACET WRAP foo 1`, where
@@ -376,18 +373,15 @@ fn diagnose_facet_variables(node: Node, source_tree: &SourceTree) -> Option<Ggsq
                 return None;
             }
             let found = truncate_text(&source_tree.get_text(&node));
-            (
-                format!(
-                    "FACET variables must be column names, separated by commas (found `{found}`)"
-                ),
-                (node.start_byte(), node.end_byte()),
-            )
+            node.error_at(format!(
+                "FACET variables must be column names, separated by commas (found `{found}`)"
+            ))
         } else {
             return None;
         }
     };
 
-    Some(diag_span(message, source_tree, span.0, span.1))
+    Some(diag)
 }
 
 // Recovery can re-anchor a single-value clause on the wrong token: in
@@ -510,15 +504,6 @@ fn last_clause_inner(statement: Node) -> Option<Node> {
         .and_then(|c| c.named_child(0))
 }
 
-fn label_diagnostic(node: Node, source_tree: &SourceTree) -> GgsqlError {
-    diag_span(
-        "Malformed LABEL assignment (expected `LABEL 'name' => 'value'`)".to_string(),
-        source_tree,
-        node.start_byte(),
-        node.end_byte(),
-    )
-}
-
 // An assignment without `=>` (`TITLE main 'x'`, `SETTING size 2`) breaks its
 // clause in one of two shapes. A break in the only or last assignment ejects
 // the whole statement: the ERROR then holds the name and value as direct
@@ -588,22 +573,14 @@ fn diagnose_missing_arrow(node: Node, source_tree: &SourceTree) -> Option<GgsqlE
     let between = &source_tree.source[name_node.end_byte()..value.start_byte()];
     if between.contains("=>") {
         let expectation = value_expectation?;
-        return Some(diag_span(
-            format!("{subject} assignment `{name}` expects {expectation} (found `{found_text}`)"),
-            source_tree,
-            value.start_byte(),
-            value.end_byte(),
-        ));
+        return Some(value.error_at(format!(
+            "{subject} assignment `{name}` expects {expectation} (found `{found_text}`)"
+        )));
     }
 
-    Some(diag_span(
-        format!(
-            "{subject} assignment `{name}` requires `=>` before its value (found `{found_text}`)"
-        ),
-        source_tree,
-        value.start_byte(),
-        value.end_byte(),
-    ))
+    Some(value.error_at(format!(
+        "{subject} assignment `{name}` requires `=>` before its value (found `{found_text}`)"
+    )))
 }
 
 // SQL expressions where the grammar expects a column name — in a mapping
@@ -659,12 +636,7 @@ fn diagnose_expression_as_column_name(node: Node, source_tree: &SourceTree) -> O
             }
             let subject = enclosing_subject(anchor, &LIST_SUBJECTS).unwrap_or(fallback_subject);
             let text = truncate_text(&source_tree.get_text(&anchor));
-            return Some(diag_span(
-                expression_as_column_message(subject, &text),
-                source_tree,
-                anchor.start_byte(),
-                anchor.end_byte(),
-            ));
+            return Some(anchor.error_at(expression_as_column_message(subject, &text)));
         }
     }
 
@@ -679,12 +651,7 @@ fn diagnose_expression_as_column_name(node: Node, source_tree: &SourceTree) -> O
     // subject.
     if !top_level && looks_like_expression(&error_text) {
         if let Some(subject) = enclosing_subject(node, &LIST_SUBJECTS) {
-            return Some(diag_span(
-                expression_as_column_message(subject, &error_text),
-                source_tree,
-                node.start_byte(),
-                node.end_byte(),
-            ));
+            return Some(node.error_at(expression_as_column_message(subject, &error_text)));
         }
     }
 
@@ -702,12 +669,7 @@ fn diagnose_expression_as_column_name(node: Node, source_tree: &SourceTree) -> O
     {
         let anchor = last_list_name(prev?)?;
         let subject = enclosing_subject(anchor, &COLUMN_LIST_CLAUSES)?;
-        return Some(diag_span(
-            expression_as_column_message(subject, &error_text),
-            source_tree,
-            node.start_byte(),
-            node.end_byte(),
-        ));
+        return Some(node.error_at(expression_as_column_message(subject, &error_text)));
     }
 
     None
@@ -884,12 +846,9 @@ fn diagnose_summarise_scope_typo(node: Node, source_tree: &SourceTree) -> Option
     let operation = clause.child_by_field_name("operation")?;
     let word = source_tree.get_text(&operation);
     let suggestion = crate::error::suggest(&word, &["group", "grand"])?;
-    Some(diag_span(
-        format!("Unknown summarise scope `{word}` — did you mean `{suggestion}`?"),
-        source_tree,
-        operation.start_byte(),
-        operation.end_byte(),
-    ))
+    Some(operation.error_at(format!(
+        "Unknown summarise scope `{word}` — did you mean `{suggestion}`?"
+    )))
 }
 
 // A misspelled FORMAT target (`FORMAT BODDY a`). The target vocabulary
@@ -912,12 +871,9 @@ fn diagnose_format_target_typo(node: Node, source_tree: &SourceTree) -> Option<G
     let first = first_descendant(columns, &["identifier"])?;
     let word = source_tree.get_text(&first);
     let suggestion = crate::error::suggest(&word, &["any", "body", "stub"])?;
-    Some(diag_span(
-        format!("Unknown format target `{word}` — did you mean `{suggestion}`?"),
-        source_tree,
-        first.start_byte(),
-        first.end_byte(),
-    ))
+    Some(first.error_at(format!(
+        "Unknown format target `{word}` — did you mean `{suggestion}`?"
+    )))
 }
 
 // Keyword -> (value label, valid spellings) for diagnose_misspelled_value.
@@ -994,14 +950,14 @@ fn diagnose_misspelled_value(node: Node, source_tree: &SourceTree) -> Option<Ggs
 
     // Candidates: identifier children of the ERROR itself, then the first
     // identifier inside the node recovery re-anchored after it.
-    let mut candidates: Vec<(String, usize)> = Vec::new();
+    let mut candidates: Vec<Node> = Vec::new();
     let mut cursor = node.walk();
     for child in node.named_children(&mut cursor) {
         if matches!(
             child.kind(),
             "identifier" | "bare_identifier" | "aesthetic_name"
         ) {
-            candidates.push((source_tree.get_text(&child), child.start_byte()));
+            candidates.push(child);
         }
     }
     if let Some(sibling) = node.next_named_sibling() {
@@ -1009,18 +965,16 @@ fn diagnose_misspelled_value(node: Node, source_tree: &SourceTree) -> Option<Ggs
             sibling,
             &["identifier", "bare_identifier", "aesthetic_name"],
         ) {
-            candidates.push((source_tree.get_text(&found), found.start_byte()));
+            candidates.push(found);
         }
     }
 
-    for (word, byte) in candidates {
+    for candidate in candidates {
+        let word = source_tree.get_text(&candidate);
         if let Some(suggestion) = crate::error::suggest(&word, names) {
-            return Some(diag_span(
-                format!("Unknown {label} `{word}` — did you mean `{suggestion}`?"),
-                source_tree,
-                byte,
-                byte + word.len(),
-            ));
+            return Some(candidate.error_at(format!(
+                "Unknown {label} `{word}` — did you mean `{suggestion}`?"
+            )));
         }
     }
     None
@@ -1075,12 +1029,7 @@ const DANGLING_AS_MESSAGE: &str =
 fn diagnose_dangling_as(node: Node, source_tree: &SourceTree) -> Option<GgsqlError> {
     let text = source_tree.get_text(&node);
     if text.trim().eq_ignore_ascii_case("as") && node.parent()?.kind() == "mapping_clause" {
-        return Some(diag_span(
-            DANGLING_AS_MESSAGE.into(),
-            source_tree,
-            node.start_byte(),
-            node.end_byte(),
-        ));
+        return Some(node.error_at(DANGLING_AS_MESSAGE));
     }
 
     // Only a lone identifier — anything richer isn't the aesthetic name
@@ -1107,12 +1056,7 @@ fn diagnose_dangling_as(node: Node, source_tree: &SourceTree) -> Option<GgsqlErr
     {
         return None;
     }
-    Some(diag_span(
-        DANGLING_AS_MESSAGE.into(),
-        source_tree,
-        as_node.start_byte(),
-        as_node.end_byte(),
-    ))
+    Some(as_node.error_at(DANGLING_AS_MESSAGE))
 }
 
 fn is_bare_word(text: &str) -> bool {
@@ -2820,7 +2764,8 @@ mod tests {
         let diags = collect_diagnostics(source);
         assert_eq!(diags.len(), 1, "got: {diags:?}");
         let start = source.find("ponit").unwrap();
-        assert_eq!(span(&diags[0]), ((0, start), (0, start + "ponit".len())));
+        // Line ranges are exclusive: row 0 spans 0..1.
+        assert_eq!(span(&diags[0]), ((0, start), (1, start + "ponit".len())));
     }
 
     #[test]
