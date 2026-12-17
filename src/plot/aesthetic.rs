@@ -388,7 +388,7 @@ impl AestheticContext {
         let vocabulary = self.known_aesthetic_vocabulary();
         let vocabulary: Vec<&str> = vocabulary.iter().map(String::as_str).collect();
         if let Some(near) = crate::error::suggest(&name, &vocabulary) {
-            message.push_str(&format!(" — did you mean `{near}`?"));
+            message.push_str(&format!(". Did you mean `{near}`?"));
         }
         Some(message)
     }
@@ -855,7 +855,7 @@ mod tests {
             message.contains("unknown aesthetic `colr`"),
             "got: {message}"
         );
-        assert!(message.contains("did you mean `color`?"), "got: {message}");
+        assert!(message.contains("Did you mean `color`?"), "got: {message}");
     }
 
     #[test]

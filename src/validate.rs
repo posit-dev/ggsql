@@ -332,7 +332,7 @@ mod tests {
             message.contains("unknown aesthetic `colr`"),
             "got: {message}"
         );
-        assert!(message.contains("did you mean `color`?"), "got: {message}");
+        assert!(message.contains("Did you mean `color`?"), "got: {message}");
     }
 
     #[test]
@@ -341,7 +341,7 @@ mod tests {
         assert!(!validated.valid());
         let message = &validated.errors()[0].message();
         assert!(message.contains("SCALE colr"), "got: {message}");
-        assert!(message.contains("did you mean `color`?"), "got: {message}");
+        assert!(message.contains("Did you mean `color`?"), "got: {message}");
     }
 
     #[test]

@@ -510,7 +510,7 @@ mod tests {
         assert!(
             errors.iter().any(|e| {
                 e.contains("SCALE colr: unknown aesthetic `colr`")
-                    && e.contains("did you mean `color`?")
+                    && e.contains("Did you mean `color`?")
             }),
             "got: {errors:?}"
         );

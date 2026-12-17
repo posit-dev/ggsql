@@ -847,7 +847,7 @@ fn diagnose_summarise_scope_typo(node: Node, source_tree: &SourceTree) -> Option
     let word = source_tree.get_text(&operation);
     let suggestion = crate::error::suggest(&word, &["group", "grand"])?;
     Some(operation.error_at(format!(
-        "Unknown summarise scope `{word}` — did you mean `{suggestion}`?"
+        "Unknown summarise scope `{word}`. Did you mean `{suggestion}`?"
     )))
 }
 
@@ -872,7 +872,7 @@ fn diagnose_format_target_typo(node: Node, source_tree: &SourceTree) -> Option<G
     let word = source_tree.get_text(&first);
     let suggestion = crate::error::suggest(&word, &["any", "body", "stub"])?;
     Some(first.error_at(format!(
-        "Unknown format target `{word}` — did you mean `{suggestion}`?"
+        "Unknown format target `{word}`. Did you mean `{suggestion}`?"
     )))
 }
 
@@ -973,7 +973,7 @@ fn diagnose_misspelled_value(node: Node, source_tree: &SourceTree) -> Option<Ggs
         let word = source_tree.get_text(&candidate);
         if let Some(suggestion) = crate::error::suggest(&word, names) {
             return Some(candidate.error_at(format!(
-                "Unknown {label} `{word}` — did you mean `{suggestion}`?"
+                "Unknown {label} `{word}`. Did you mean `{suggestion}`?"
             )));
         }
     }
@@ -2066,7 +2066,7 @@ mod tests {
             assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
             assert!(
                 diags[0].contains(&format!(
-                    "Unknown geom type `{word}` — did you mean `point`?"
+                    "Unknown geom type `{word}`. Did you mean `point`?"
                 )),
                 "got: {}",
                 diags[0].message()
@@ -2080,7 +2080,7 @@ mod tests {
         let diags = collect_diagnostics("SELECT a FROM t VISUALISE a AS x SCALE x TYPE continuos");
         assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
         assert!(
-            diags[0].contains("Unknown scale type `continuos` — did you mean `continuous`?"),
+            diags[0].contains("Unknown scale type `continuos`. Did you mean `continuous`?"),
             "got: {}",
             diags[0].message()
         );
@@ -2090,7 +2090,7 @@ mod tests {
     fn test_no_suggestion_for_distant_word() {
         let diags = collect_diagnostics("SELECT a FROM t VISUALISE a AS x DRAW banana");
         assert!(
-            diags.iter().all(|d| !d.contains("did you mean")),
+            diags.iter().all(|d| !d.contains("Did you mean")),
             "got: {diags:?}"
         );
     }
@@ -2100,7 +2100,7 @@ mod tests {
         let diags = collect_diagnostics("SELECT a FROM t TABULATE * SUMMARISE GRANDD MEAN OF a");
         assert_eq!(diags.len(), 1, "got: {diags:?}");
         assert!(
-            diags[0].contains("Unknown summarise scope `GRANDD` — did you mean `grand`?"),
+            diags[0].contains("Unknown summarise scope `GRANDD`. Did you mean `grand`?"),
             "got: {}",
             diags[0].message()
         );
@@ -2123,7 +2123,7 @@ mod tests {
         let diags = collect_diagnostics("SELECT a FROM t TABULATE * FORMAT BODDY a");
         assert_eq!(diags.len(), 1, "got: {diags:?}");
         assert!(
-            diags[0].contains("Unknown format target `BODDY` — did you mean `body`?"),
+            diags[0].contains("Unknown format target `BODDY`. Did you mean `body`?"),
             "got: {}",
             diags[0].message()
         );

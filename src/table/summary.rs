@@ -68,7 +68,7 @@ impl SummaryOperation {
     /// directly, a `Template`'s placeholders one by one.
     pub fn validate(&self) -> Result<(), String> {
         let unknown = |name: &str| match crate::error::suggest(name, SUMMARY_OPERATIONS) {
-            Some(near) => format!("Unknown operation '{name}' — did you mean '{near}'?"),
+            Some(near) => format!("Unknown operation '{name}'. Did you mean '{near}'?"),
             None => format!(
                 "Unknown operation '{}'. Valid operations: {}",
                 name,
@@ -551,7 +551,7 @@ mod tests {
         let err = SummaryOperation::Stat("meen".to_string())
             .validate()
             .unwrap_err();
-        assert_eq!(err, "Unknown operation 'meen' — did you mean 'mean'?");
+        assert_eq!(err, "Unknown operation 'meen'. Did you mean 'mean'?");
     }
 
     #[test]
@@ -560,7 +560,7 @@ mod tests {
             .validate()
             .unwrap_err();
         assert!(err.contains("Valid operations:"), "got: {err}");
-        assert!(!err.contains("did you mean"), "got: {err}");
+        assert!(!err.contains("Did you mean"), "got: {err}");
     }
 
     #[test]

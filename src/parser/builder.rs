@@ -1125,7 +1125,7 @@ fn parse_scale_via_clause(node: &Node, source: &SourceTree) -> Result<Transform>
         if let Some(near) =
             crate::error::suggest(&transform_name, crate::plot::scale::ALL_TRANSFORM_NAMES)
         {
-            message.push_str(&format!(" — did you mean `{}`?", near));
+            message.push_str(&format!(". Did you mean `{}`?", near));
         }
         ident_node.error_at(message)
     })
@@ -1442,7 +1442,7 @@ fn parse_coord_system(
                 crate::and_list_quoted(&vocabulary, '\'')
             );
             if let Some(near) = crate::error::suggest(n, &vocabulary) {
-                message.push_str(&format!(" — did you mean `{}`?", near));
+                message.push_str(&format!(". Did you mean `{}`?", near));
             }
             Err(name_node.unwrap_or(clause_node).error_at(message))
         }
@@ -2158,7 +2158,7 @@ mod tests {
         assert!(result.is_err());
         let err = result.unwrap_err();
         assert!(err.contains("Unknown coord type: 'mercattor'"));
-        assert!(err.contains("did you mean `mercator`?"));
+        assert!(err.contains("Did you mean `mercator`?"));
     }
 
     #[test]
@@ -2173,7 +2173,7 @@ mod tests {
         assert!(result.is_err());
         let err = result.unwrap_err();
         assert!(err.contains("Valid coord types are:"));
-        assert!(!err.contains("did you mean"));
+        assert!(!err.contains("Did you mean"));
     }
 
     #[test]
@@ -2189,7 +2189,7 @@ mod tests {
         assert!(result.is_err());
         let err = result.unwrap_err();
         assert!(err.contains("Unknown transform: 'sqrtt'"));
-        assert!(err.contains("did you mean `sqrt`?"));
+        assert!(err.contains("Did you mean `sqrt`?"));
     }
 
     // ========================================

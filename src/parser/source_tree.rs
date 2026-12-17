@@ -137,7 +137,7 @@ impl SourceTree {
             })
             .filter(|n| self.get_text(n).eq_ignore_ascii_case("from"));
         if let Some(node) = node {
-            return Err(node.error_at("TABULATE needs a column selection before FROM — did you mean `TABULATE * FROM ...`?"));
+            return Err(node.error_at("TABULATE needs a column selection before FROM. Did you mean `TABULATE * FROM ...`?"));
         }
         Ok(())
     }
