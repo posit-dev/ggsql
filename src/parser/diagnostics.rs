@@ -140,9 +140,14 @@ fn diagnose_error(node: Node, source_tree: &SourceTree) -> Option<ParseDiagnosti
         return Some(diag);
     }
 
+    if let Some(diag) = diagnose_clause_keyword_debris(node, source_tree) {
+        return Some(diag);
+    }
+
+    let exclude = family_exclusions(node).unwrap_or(&[]);
     let state = find_state_before(node, language);
     let mut expected = state
-        .map(|state| collect_expected_symbols(language, state))
+        .map(|state| collect_expected_symbols(language, state, exclude))
         .unwrap_or_default();
     let mut found = truncate_text(trim_absorbed_keywords(node, &node_text));
     let mut column = pos.column;
@@ -152,7 +157,7 @@ fn diagnose_error(node: Node, source_tree: &SourceTree) -> Option<ParseDiagnosti
     // mistake is what follows (`[0, foo]` in a numeric SCALE FROM array).
     if expected.is_empty() {
         if let Some((rest, offset, syms)) =
-            state.and_then(|s| look_past_accepted_token(language, s, &error_text))
+            state.and_then(|s| look_past_accepted_token(language, s, &error_text, exclude))
         {
             expected = syms;
             found = rest;
@@ -215,6 +220,7 @@ fn look_past_accepted_token(
     language: &Language,
     state: u16,
     text: &str,
+    exclude: &[&str],
 ) -> Option<(String, usize, Vec<String>)> {
     // next_state is only safe for symbols valid in this state, so iterate
     // the state's lookahead set rather than the whole symbol space.
@@ -240,7 +246,7 @@ fn look_past_accepted_token(
     let (len, next) = best?;
     let rest = text[len..].trim_start();
     let offset = text.len() - rest.len();
-    let expected = collect_expected_symbols(language, next);
+    let expected = collect_expected_symbols(language, next, exclude);
     (!expected.is_empty() && !rest.is_empty()).then(|| (rest.to_string(), offset, expected))
 }
 
@@ -734,6 +740,24 @@ fn clause_family(kind: &str) -> Option<(&'static str, &'static str, &'static [&'
         "tabulate_statement" => Some(("TABULATE", "VISUALISE", &VISUALISE_ONLY_CLAUSES)),
         _ => None,
     }
+}
+
+// Clause keywords exclusive to the other statement family, for filtering
+// the expected list: statement-level parse states merge both families'
+// clause starters. Inside a statement the enclosing statement names the
+// family; at statement level the ERROR continues the statement before it.
+fn family_exclusions(node: Node) -> Option<&'static [&'static str]> {
+    let mut current = node.parent();
+    while let Some(ancestor) = current {
+        if let Some((_, _, wrong)) = clause_family(ancestor.kind()) {
+            return Some(wrong);
+        }
+        current = ancestor.parent();
+    }
+    if node.parent()?.kind() == "query" {
+        return clause_family(node.prev_named_sibling()?.kind()).map(|(_, _, wrong)| wrong);
+    }
+    None
 }
 
 // A clause from the wrong statement family (`DRAW` after TABULATE, `SPAN`
@@ -1412,7 +1436,9 @@ fn diagnose_missing(node: Node, language: &Language) -> Option<ParseDiagnostic> 
     // initial state), so recover the state from its siblings instead; when
     // that fails, omit the parenthetical rather than list nonsense.
     let expected = find_state_before(node, language)
-        .map(|state| collect_expected_symbols(language, state))
+        .map(|state| {
+            collect_expected_symbols(language, state, family_exclusions(node).unwrap_or(&[]))
+        })
         .unwrap_or_default();
 
     let message = if expected.is_empty() {
@@ -1590,7 +1616,7 @@ fn is_useful_state(state: u16) -> bool {
     state != 0 && state != 65535
 }
 
-fn collect_expected_symbols(language: &Language, state: u16) -> Vec<String> {
+fn collect_expected_symbols(language: &Language, state: u16, exclude: &[&str]) -> Vec<String> {
     let mut lookahead = match language.lookahead_iterator(state) {
         Some(la) => la,
         None => return Vec::new(),
@@ -1601,7 +1627,7 @@ fn collect_expected_symbols(language: &Language, state: u16) -> Vec<String> {
 
     while lookahead.next().is_some() {
         if let Some(friendly) = symbol_display(lookahead.current_symbol_name()) {
-            if seen.insert(friendly.to_string()) {
+            if !exclude.contains(&friendly) && seen.insert(friendly.to_string()) {
                 names.push(friendly.to_string());
             }
         }
@@ -1682,55 +1708,124 @@ fn symbol_display(symbol_name: &str) -> Option<&'static str> {
         .map(|(_, name)| *name)
 }
 
-// Special-case messages for a bare clause keyword at end of input, where
-// the generic machinery produces noise.
-fn diagnose_incomplete_clause(node: Node, source_tree: &SourceTree) -> Option<ParseDiagnostic> {
-    const INCOMPLETE_CLAUSES: [(&str, &str); 12] = [
-        (
-            "DRAW",
-            "{} requires a geom type (point, line, bar, area, ...)",
-        ),
-        (
-            "PLACE",
-            "{} requires a geom type (point, line, bar, area, ...)",
-        ),
-        ("SCALE", "{} requires an aesthetic name (x, y, color, ...)"),
-        ("FACET", "{} requires variable names"),
-        (
-            "PROJECT",
-            "{} requires TO followed by a coordinate type (cartesian, polar)",
-        ),
-        ("TITLE", "{} requires assignments (main => '...')"),
-        (
-            "FORMAT",
-            "{} may take a target (e.g. BODY) and requires column names",
-        ),
-        (
-            "SUMMARISE",
-            "{} requires an operation (e.g. mean) followed by OF and column names",
-        ),
-        (
-            "SUMMARIZE",
-            "{} requires an operation (e.g. mean) followed by OF and column names",
-        ),
-        ("SPAN", "{} requires a spanner name"),
-        ("MAPPING", "{} requires mappings (column AS aesthetic)"),
-        ("REMAPPING", "{} requires mappings (column AS aesthetic)"),
-    ];
-    let error_text = truncate_text(&source_tree.get_text(&node));
-    let upper = error_text.trim().to_uppercase();
-    let remaining = source_tree.source[node.start_byte()..].trim();
+// (keyword, clause kind, message template) for clause keywords the parser
+// could not build a clause around.
+const INCOMPLETE_CLAUSES: [(&str, &str, &str); 12] = [
+    (
+        "DRAW",
+        "draw_clause",
+        "{} requires a geom type (point, line, bar, area, ...)",
+    ),
+    (
+        "PLACE",
+        "place_clause",
+        "{} requires a geom type (point, line, bar, area, ...)",
+    ),
+    (
+        "SCALE",
+        "scale_clause",
+        "{} requires an aesthetic name (x, y, color, ...)",
+    ),
+    ("FACET", "facet_clause", "{} requires variable names"),
+    (
+        "PROJECT",
+        "project_clause",
+        "{} requires TO followed by a coordinate type (cartesian, polar)",
+    ),
+    (
+        "TITLE",
+        "title_clause",
+        "{} requires assignments (main => '...')",
+    ),
+    (
+        "FORMAT",
+        "format_clause",
+        "{} may take a target (e.g. BODY) and requires column names",
+    ),
+    (
+        "SUMMARISE",
+        "summarise_clause",
+        "{} requires an operation (e.g. mean) followed by OF and column names",
+    ),
+    (
+        "SUMMARIZE",
+        "summarise_clause",
+        "{} requires an operation (e.g. mean) followed by OF and column names",
+    ),
+    ("SPAN", "span_clause", "{} requires a spanner name"),
+    (
+        "MAPPING",
+        "mapping_clause",
+        "{} requires mappings (column AS aesthetic)",
+    ),
+    (
+        "REMAPPING",
+        "remapping_clause",
+        "{} requires mappings (column AS aesthetic)",
+    ),
+];
 
-    let (_, template) = INCOMPLETE_CLAUSES
+// A bare clause keyword at end of input (`VISUALISE a AS x SCALE`).
+fn diagnose_incomplete_clause(node: Node, source_tree: &SourceTree) -> Option<ParseDiagnostic> {
+    let remaining = source_tree.source[node.start_byte()..].trim();
+    let (keyword, _, template) = INCOMPLETE_CLAUSES
         .iter()
-        .find(|(keyword, _)| remaining.eq_ignore_ascii_case(keyword))?;
+        .find(|(keyword, _, _)| remaining.eq_ignore_ascii_case(keyword))?;
     let pos = node.start_position();
     Some(ParseDiagnostic {
-        message: template.replace("{}", &upper),
+        message: template.replace("{}", &keyword.to_uppercase()),
         line: pos.row,
         column: pos.column,
-        text: Some(error_text),
+        text: Some(truncate_text(&source_tree.get_text(&node))),
     })
+}
+
+// A clause keyword left as anonymous debris inside an ERROR: recovery never
+// built a clause around it (`SUMMARISE GRAND MEAN a`, missing OF, swallows
+// the whole query). Runs late — a keyword inside a misspelling's ERROR
+// (`DRAW ponit`) belongs to the misspelling diagnostic.
+fn diagnose_clause_keyword_debris(node: Node, source_tree: &SourceTree) -> Option<ParseDiagnostic> {
+    let text = source_tree.get_text(&node);
+    // A stranded keyword has no named node of its own; an occurrence covered
+    // by one — an identifier, a string, or the clause that formed around
+    // it — is text, not debris.
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if !(bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+            i += 1;
+        }
+        let word = &text[start..i];
+        let Some((_, kind, template)) = INCOMPLETE_CLAUSES
+            .iter()
+            .find(|(kw, _, _)| word.eq_ignore_ascii_case(kw))
+        else {
+            continue;
+        };
+        let (abs_start, abs_end) = (node.start_byte() + start, node.start_byte() + i);
+        let Some(cover) = node.named_descendant_for_byte_range(abs_start, abs_end) else {
+            continue;
+        };
+        if cover.kind() == *kind
+            || cover.kind() == "string"
+            || (cover.start_byte() == abs_start && cover.end_byte() == abs_end)
+        {
+            continue;
+        }
+        let (line, column) = position_at(&source_tree.source, abs_start);
+        return Some(ParseDiagnostic {
+            message: template.replace("{}", &word.to_uppercase()),
+            line,
+            column,
+            text: Some(word.to_string()),
+        });
+    }
+    None
 }
 
 // User-facing wording for a MISSING node. Where the grandparent names the
@@ -2150,6 +2245,76 @@ mod tests {
         assert!(
             diags.iter().all(|d| !d.message.contains("format target")),
             "got: {diags:?}"
+        );
+    }
+
+    #[test]
+    fn test_expected_list_excludes_visualise_only_clauses_in_tabulate() {
+        let diags = collect_diagnostics("SELECT a FROM t TABULATE a TITLE main => 'x' foo");
+        assert_eq!(diags.len(), 1, "got: {diags:?}");
+        let msg = &diags[0].message;
+        assert!(msg.starts_with("Expected"), "got: {msg}");
+        for keyword in ["DRAW", "PLACE", "SCALE", "PROJECT"] {
+            assert!(!msg.contains(keyword), "got: {msg}");
+        }
+    }
+
+    #[test]
+    fn test_expected_list_excludes_tabulate_only_clauses_in_visualise() {
+        let diags = collect_diagnostics("SELECT a FROM t VISUALISE a AS x DRAW point foo");
+        assert_eq!(diags.len(), 1, "got: {diags:?}");
+        let msg = &diags[0].message;
+        assert!(msg.starts_with("Expected"), "got: {msg}");
+        for keyword in ["SPAN", "FORMAT", "SUMMARISE"] {
+            assert!(!msg.contains(keyword), "got: {msg}");
+        }
+    }
+
+    // A missing OF breaks the SUMMARISE clause so badly that recovery
+    // swallows the whole query; the stranded keyword names the mistake.
+    #[test]
+    fn test_clause_keyword_debris_names_the_unformed_clause() {
+        let diags = collect_diagnostics("SELECT a FROM t TABULATE a SUMMARISE GRAND MEAN a");
+        assert_eq!(diags.len(), 1, "got: {diags:?}");
+        assert!(
+            diags[0].message.contains("SUMMARISE requires an operation"),
+            "got: {}",
+            diags[0].message
+        );
+        assert_eq!(diags[0].text.as_deref(), Some("SUMMARISE"));
+    }
+
+    #[test]
+    fn test_clause_keyword_debris_with_partial_clause_contents() {
+        let diags = collect_diagnostics("SELECT a FROM t TABULATE a TITLE x");
+        assert_eq!(diags.len(), 1, "got: {diags:?}");
+        assert!(
+            diags[0].message.contains("TITLE requires assignments"),
+            "got: {}",
+            diags[0].message
+        );
+    }
+
+    // Keywords covered by a named node are text, not debris: `title` is a
+    // column name here, so the report stays on the unformed SUMMARISE.
+    #[test]
+    fn test_clause_keyword_debris_skips_covered_keywords() {
+        let diags = collect_diagnostics("SELECT a FROM t TABULATE a SUMMARISE GRAND MEAN title");
+        assert!(
+            diags[0].message.contains("SUMMARISE requires an operation"),
+            "got: {}",
+            diags[0].message
+        );
+    }
+
+    // Same for keywords in the SQL portion: `span` is a column name.
+    #[test]
+    fn test_clause_keyword_debris_skips_sql_keywords() {
+        let diags = collect_diagnostics("SELECT span FROM t TABULATE a SUMMARISE GRAND MEAN a");
+        assert!(
+            diags[0].message.contains("SUMMARISE requires an operation"),
+            "got: {}",
+            diags[0].message
         );
     }
 
