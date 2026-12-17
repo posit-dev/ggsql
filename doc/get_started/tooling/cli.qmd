@@ -118,7 +118,7 @@ Beyond `duckdb://` and `sqlite://`, ggsql speaks directly to the databases below
 | `clickhouse://` | | Spatial not supported |
 | `chdb://` | | Embedded ClickHouse engine, in-process via `dbc install chdb`; spatial not supported |
 | `trino://` | | In-memory cache added automatically (no temp tables) |
-| `presto://` | | Uses the Trino dialect; Presto ADBC driver (`dbc install presto`) |
+| `presto://` | | Uses the Trino dialect; Presto ADBC driver (`dbc install presto`). Plaintext connections only — TLS parameters are rejected (the driver picks TLS from the URI scheme, and ggsql rewrites `presto://` to `http://`; use `adbc://presto?uri=presto://…:8443/…&ssl_ca=…` for TLS) |
 | `oracle://` | | Spatial not supported |
 | `exasol://` | | |
 | `monetdb://` | | |

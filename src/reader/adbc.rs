@@ -347,6 +347,27 @@ impl AdbcReader<ManagedDriver> {
                      Use an odbc:// connection string instead."
                 ))
             })?;
+            // Presto is plaintext-only through its scheme: the URI rewrite
+            // to http:// (DriverUri::SchemeAsHttp) happens before the
+            // driver sees the URI, so TLS parameters would be silently
+            // ignored while the user believes the connection is encrypted.
+            // Refuse loudly instead.
+            if scheme == "presto" {
+                const TLS_PARAMS: &[&str] = &["ssl_ca", "ssl_cert", "ssl_key", "ssl_skip_verify"];
+                if let Some((key, _)) = conn
+                    .params
+                    .iter()
+                    .find(|(key, _)| TLS_PARAMS.contains(&key.as_str()))
+                {
+                    return Err(GgsqlError::ReaderError(format!(
+                        "TLS is not supported for presto:// connections yet: the '{key}' \
+                         parameter would be silently ignored because ggsql rewrites the URI \
+                         to plain http:// (the Presto ADBC driver picks TLS from the scheme). \
+                         Remove it to connect unencrypted, or use the raw transport: \
+                         adbc://presto?uri=presto://host:8443/catalog/schema&{key}=..."
+                    )));
+                }
+            }
             let driver = load_driver_for_scheme(scheme)?;
             // The URI handed to the driver must not carry stmt.* or ggsql
             // params — drivers parse their own URI query string and reject
@@ -926,6 +947,19 @@ mod tests {
                 "bigquery.dataset_id=ds2".to_string()
             )
         );
+    }
+
+    /// TLS params on presto:// fail loudly before any driver loading: the
+    /// http:// rewrite would silently drop them.
+    #[test]
+    fn presto_tls_params_are_rejected() {
+        let err =
+            match AdbcReader::from_connection_string("presto://u@h:8443/cat/sch?ssl_ca=/ca.pem") {
+                Err(e) => e.to_string(),
+                Ok(_) => panic!("presto:// with ssl_ca should be rejected"),
+            };
+        assert!(err.contains("TLS is not supported"), "got: {err}");
+        assert!(err.contains("ssl_ca"), "got: {err}");
     }
 
     #[test]
