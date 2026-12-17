@@ -8,7 +8,10 @@ use std::sync::OnceLock;
 // Primitive type aliases (must match ODBC spec sizes)
 // ============================================================================
 
-pub type SqlChar = u8;
+/// Wide character type for the `W` ODBC entry points. Two bytes (UTF-16)
+/// on Windows and on unixODBC's default build, so `u16` is portable across
+/// the driver managers ggsql loads.
+pub type SqlWChar = u16;
 pub type SqlSmallInt = i16;
 pub type SqlUSmallInt = u16;
 pub type SqlInteger = i32;
@@ -122,7 +125,7 @@ pub const SQL_WLONGVARCHAR: SqlSmallInt = -10;
 // C data types (for SQLBindCol / SQLBindParameter / SQLGetData)
 // ============================================================================
 
-pub const SQL_C_CHAR: SqlSmallInt = 1;
+pub const SQL_C_WCHAR: SqlSmallInt = -8;
 pub const SQL_C_SLONG: SqlSmallInt = -16;
 pub const SQL_C_SSHORT: SqlSmallInt = -15;
 pub const SQL_C_STINYINT: SqlSmallInt = -26;
@@ -221,20 +224,20 @@ odbc_functions! {
     fn SQLAllocHandle(handle_type: SqlSmallInt, input_handle: SqlHandle, output_handle: *mut SqlHandle) -> SqlReturn;
     fn SQLFreeHandle(handle_type: SqlSmallInt, handle: SqlHandle) -> SqlReturn;
     fn SQLSetEnvAttr(env: SqlHEnv, attribute: SqlInteger, value: SqlPointer, string_length: SqlInteger) -> SqlReturn;
-    fn SQLDriverConnect(
+    fn SQLDriverConnectW(
         dbc: SqlHDbc, hwnd: SqlHWnd,
-        in_conn_str: *const SqlChar, in_len: SqlSmallInt,
-        out_conn_str: *mut SqlChar, out_max: SqlSmallInt, out_len: *mut SqlSmallInt,
+        in_conn_str: *const SqlWChar, in_len: SqlSmallInt,
+        out_conn_str: *mut SqlWChar, out_max: SqlSmallInt, out_len: *mut SqlSmallInt,
         driver_completion: SqlUSmallInt
     ) -> SqlReturn;
     fn SQLDisconnect(dbc: SqlHDbc) -> SqlReturn;
-    fn SQLExecDirect(stmt: SqlHStmt, text: *const SqlChar, text_length: SqlInteger) -> SqlReturn;
-    fn SQLPrepare(stmt: SqlHStmt, text: *const SqlChar, text_length: SqlInteger) -> SqlReturn;
+    fn SQLExecDirectW(stmt: SqlHStmt, text: *const SqlWChar, text_length: SqlInteger) -> SqlReturn;
+    fn SQLPrepareW(stmt: SqlHStmt, text: *const SqlWChar, text_length: SqlInteger) -> SqlReturn;
     fn SQLExecute(stmt: SqlHStmt) -> SqlReturn;
     fn SQLNumResultCols(stmt: SqlHStmt, column_count: *mut SqlSmallInt) -> SqlReturn;
-    fn SQLDescribeCol(
+    fn SQLDescribeColW(
         stmt: SqlHStmt, col_number: SqlUSmallInt,
-        col_name: *mut SqlChar, buf_len: SqlSmallInt, name_len: *mut SqlSmallInt,
+        col_name: *mut SqlWChar, buf_len: SqlSmallInt, name_len: *mut SqlSmallInt,
         data_type: *mut SqlSmallInt, col_size: *mut SqlULen,
         decimal_digits: *mut SqlSmallInt, nullable: *mut SqlSmallInt
     ) -> SqlReturn;
@@ -250,33 +253,33 @@ odbc_functions! {
         parameter_value: SqlPointer, buffer_length: SqlLen,
         str_len_or_ind: *mut SqlLen
     ) -> SqlReturn;
-    fn SQLGetDiagRec(
+    fn SQLGetDiagRecW(
         handle_type: SqlSmallInt, handle: SqlHandle, rec_number: SqlSmallInt,
-        sql_state: *mut SqlChar, native_error: *mut SqlInteger,
-        message_text: *mut SqlChar, buffer_length: SqlSmallInt,
+        sql_state: *mut SqlWChar, native_error: *mut SqlInteger,
+        message_text: *mut SqlWChar, buffer_length: SqlSmallInt,
         text_length: *mut SqlSmallInt
     ) -> SqlReturn;
     fn SQLFreeStmt(stmt: SqlHStmt, option: SqlUSmallInt) -> SqlReturn;
     fn SQLRowCount(stmt: SqlHStmt, row_count: *mut SqlLen) -> SqlReturn;
     fn SQLSetStmtAttr(stmt: SqlHStmt, attribute: SqlInteger, value: SqlPointer, string_length: SqlInteger) -> SqlReturn;
-    fn SQLGetInfo(
+    fn SQLGetInfoW(
         dbc: SqlHDbc, info_type: SqlUSmallInt,
         info_value: SqlPointer, buffer_length: SqlSmallInt,
         string_length: *mut SqlSmallInt
     ) -> SqlReturn;
-    fn SQLTables(
+    fn SQLTablesW(
         stmt: SqlHStmt,
-        catalog: *const SqlChar, catalog_len: SqlSmallInt,
-        schema: *const SqlChar, schema_len: SqlSmallInt,
-        table: *const SqlChar, table_len: SqlSmallInt,
-        table_type: *const SqlChar, table_type_len: SqlSmallInt
+        catalog: *const SqlWChar, catalog_len: SqlSmallInt,
+        schema: *const SqlWChar, schema_len: SqlSmallInt,
+        table: *const SqlWChar, table_len: SqlSmallInt,
+        table_type: *const SqlWChar, table_type_len: SqlSmallInt
     ) -> SqlReturn;
-    fn SQLColumns(
+    fn SQLColumnsW(
         stmt: SqlHStmt,
-        catalog: *const SqlChar, catalog_len: SqlSmallInt,
-        schema: *const SqlChar, schema_len: SqlSmallInt,
-        table: *const SqlChar, table_len: SqlSmallInt,
-        column: *const SqlChar, column_len: SqlSmallInt
+        catalog: *const SqlWChar, catalog_len: SqlSmallInt,
+        schema: *const SqlWChar, schema_len: SqlSmallInt,
+        table: *const SqlWChar, table_len: SqlSmallInt,
+        column: *const SqlWChar, column_len: SqlSmallInt
     ) -> SqlReturn;
     fn SQLSetConnectAttr(dbc: SqlHDbc, attribute: SqlInteger, value: SqlPointer, string_length: SqlInteger) -> SqlReturn;
     fn SQLEndTran(handle_type: SqlSmallInt, handle: SqlHandle, completion_type: SqlSmallInt) -> SqlReturn;
