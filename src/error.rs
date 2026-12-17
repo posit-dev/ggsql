@@ -1,5 +1,5 @@
 /// A span within a query string (0-based, half-open). A point location is a
-/// zero-width span.
+/// zero-width span. Columns count bytes, matching tree-sitter's `Point`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Location {
     pub line: std::ops::Range<usize>,
@@ -7,14 +7,6 @@ pub struct Location {
 }
 
 impl Location {
-    /// A point location (zero-width span).
-    pub fn point(line: usize, column: usize) -> Self {
-        Self {
-            line: line..line,
-            column: column..column,
-        }
-    }
-
     /// A span location.
     pub fn span(lines: std::ops::Range<usize>, columns: std::ops::Range<usize>) -> Self {
         Self {

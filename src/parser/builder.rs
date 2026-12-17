@@ -932,8 +932,10 @@ fn parse_order_clause(node: &Node, source: &SourceTree) -> Result<SqlExpression>
     }
 }
 
+type GeomEntry = (&'static str, fn() -> Geom);
+
 /// Drawable geom types, matched case-insensitively.
-pub(crate) const GEOM_TYPES: &[(&str, fn() -> Geom)] = &[
+pub(crate) const GEOM_TYPES: &[GeomEntry] = &[
     ("point", Geom::point),
     ("line", Geom::line),
     ("path", Geom::path),
@@ -1066,8 +1068,10 @@ fn build_scale(node: &Node, source: &SourceTree) -> Result<Scale> {
     })
 }
 
+type ScaleTypeEntry = (&'static str, fn() -> ScaleType);
+
 /// Scale types accepted by SCALE TYPE, matched case-insensitively.
-pub(crate) const SCALE_TYPES: &[(&str, fn() -> ScaleType)] = &[
+pub(crate) const SCALE_TYPES: &[ScaleTypeEntry] = &[
     ("continuous", ScaleType::continuous),
     ("discrete", ScaleType::discrete),
     ("binned", ScaleType::binned),

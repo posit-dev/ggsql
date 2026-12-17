@@ -46,7 +46,7 @@ fn collect_recursive(
             return;
         }
         // diagnose_error produced nothing — recurse to find nested MISSING
-        // nodes if diagnose_error produced nothing.
+        // nodes.
     }
 
     if let Some(diag) = diagnose_empty_value(node, source_tree) {
@@ -1418,29 +1418,29 @@ fn clause_entry_state(kind: &str, language: &Language) -> Option<u16> {
 // each clause kind can be read off a clean parse: parse one snippet
 // containing every clause and record the parse_state of each clause's
 // first named child.
+const CLAUSE_ENTRY_KINDS: [&str; 9] = [
+    "draw_clause",
+    "place_clause",
+    "scale_clause",
+    "scale_from_clause",
+    "scale_to_clause",
+    "scale_via_clause",
+    "facet_clause",
+    "project_clause",
+    "title_clause",
+];
+const ENTRY_STATE_SNIPPET: &str = "SELECT a FROM t\nVISUALISE a AS x\nDRAW point\nPLACE point\nSCALE x FROM [0, 1] TO [0, 1] VIA a\nFACET a\nPROJECT TO cartesian\nTITLE main => 't'";
+
 fn harvest_clause_entry_states(
     language: &Language,
 ) -> std::collections::HashMap<&'static str, u16> {
-    const KINDS: [&str; 9] = [
-        "draw_clause",
-        "place_clause",
-        "scale_clause",
-        "scale_from_clause",
-        "scale_to_clause",
-        "scale_via_clause",
-        "facet_clause",
-        "project_clause",
-        "title_clause",
-    ];
-    const SNIPPET: &str = "SELECT a FROM t\nVISUALISE a AS x\nDRAW point\nPLACE point\nSCALE x FROM [0, 1] TO [0, 1] VIA a\nFACET a\nPROJECT TO cartesian\nTITLE main => 't'";
-
     let mut map = std::collections::HashMap::new();
     let mut parser = tree_sitter::Parser::new();
     if parser.set_language(language).is_err() {
         return map;
     }
-    if let Some(tree) = parser.parse(SNIPPET, None) {
-        for kind in KINDS {
+    if let Some(tree) = parser.parse(ENTRY_STATE_SNIPPET, None) {
+        for kind in CLAUSE_ENTRY_KINDS {
             if let Some(state) = entry_state_of(tree.root_node(), kind) {
                 map.insert(kind, state);
             }
@@ -3124,6 +3124,17 @@ mod tests {
             "got: {}",
             diags[0].message()
         );
+    }
+
+    // The replay fallback degrades silently if grammar changes break the
+    // harvest snippet; keep that loud.
+    #[test]
+    fn test_clause_entry_states_all_harvested() {
+        let tree = SourceTree::new("SELECT a FROM t VISUALISE a AS x DRAW point").unwrap();
+        let states = harvest_clause_entry_states(&tree.language);
+        for kind in CLAUSE_ENTRY_KINDS {
+            assert!(states.contains_key(kind), "no entry state for {kind}");
+        }
     }
 
     #[test]

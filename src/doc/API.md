@@ -401,8 +401,8 @@ pub struct Location {
 }
 ```
 
-Constructed with `Location::point(line, column)` or
-`Location::span(lines, columns)`. `Display` renders 1-based
+Constructed with `Location::span(lines, columns)` (equal starts and ends
+give a point). Columns count bytes. `Display` renders 1-based
 (`line 2, column 5`; `lines 2-4`; `line 2, columns 5-9`).
 
 ---

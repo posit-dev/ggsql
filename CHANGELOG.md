@@ -33,6 +33,22 @@
     - `Coord::map()` returns `Result<Self, String>` instead of `Self`
     - Facet `resolve_properties()` no longer returns a `Result`
     - `VISUALISE` without layers is now an error
+- Parse errors have been rewritten to be diagnostically useful: they carry a
+  source location (`Parse error: ... (at line 2, column 5)`) and name what
+  belongs at the error position, with targeted messages for common mistakes —
+  a missing comma, a misspelled geom, scale type or transform (with a
+  suggestion), a malformed `LABEL` assignment, a misplaced `FACET BY` —
+  instead of a generic "Parse tree contains errors".
+    - **Breaking** `GgsqlError::ParseError` now carries an `ErrorContext`
+      (holding the source `Location`) alongside the message; construct errors
+      via `GgsqlError::parse` / `validation` / `reader` / `writer` /
+      `internal`, and read the message via `message()`
+    - **Breaking** `Diagnostics::errors()` returns `&[GgsqlError]`; the
+      `ValidationError` struct is removed and `ValidationWarning` no longer
+      has a `location` field
+    - **Breaking** `Location`'s `line` and `column` are now `Range<usize>`
+      spans (byte-based columns); `SourceTree::validate()` returns
+      `Vec<GgsqlError>` instead of `Result<()>`
 - The plot renderer dependency (the backend of the `png`, `jpeg`, `tiff`,
   `webp`, `svg`, `pdf` and `hep` writers) has been updated to hephaestus
   0.6.1. Rendered output is unchanged except that Cartesian axis titles now
