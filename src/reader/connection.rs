@@ -1228,10 +1228,7 @@ mod tests {
         let err = build_reader("postgres://u:p@localhost/db?reader=native")
             .err()
             .expect("reader=native without a native reader must fail");
-        assert!(
-            err.to_string().contains("reader=native"),
-            "unexpected error: {err}"
-        );
+        assert!(err.contains("reader=native"), "unexpected error: {err}");
     }
 
     #[cfg(all(feature = "duckdb", feature = "sqlite"))]

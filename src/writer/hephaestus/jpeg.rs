@@ -190,7 +190,7 @@ mod option_tests {
         assert_eq!(writer(&["quality=1"]).unwrap().quality, 1);
         assert_eq!(writer(&["quality=100"]).unwrap().quality, 100);
         for bad in ["quality=0", "quality=101", "quality=-5"] {
-            let err = writer(&[bad]).unwrap_err().to_string();
+            let err = writer(&[bad]).unwrap_err();
             assert!(
                 err.contains("'quality' expects a number from 1 to 100"),
                 "{bad}: {err}"
@@ -205,7 +205,7 @@ mod option_tests {
             "background=transparent",
             "background=#00000000",
         ] {
-            let err = writer(&[spelling]).unwrap_err().to_string();
+            let err = writer(&[spelling]).unwrap_err();
             assert!(
                 err.contains("jpeg has no alpha channel"),
                 "{spelling}: {err}"

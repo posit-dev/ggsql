@@ -1146,7 +1146,7 @@ mod tests {
             &crate::reader::AnsiDialect,
         );
         assert!(result.is_err());
-        let err_msg = result.unwrap_err().to_string();
+        let err_msg = result.unwrap_err();
         assert!(err_msg.contains("exactly 2 x-direction parameters"));
     }
 
@@ -1168,7 +1168,7 @@ mod tests {
             &crate::reader::AnsiDialect,
         );
         assert!(result.is_err());
-        let err_msg = result.unwrap_err().to_string();
+        let err_msg = result.unwrap_err();
         assert!(err_msg.contains("Cannot use xmin/xmax with discrete x"));
     }
 

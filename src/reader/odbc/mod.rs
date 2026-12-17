@@ -2055,7 +2055,7 @@ mod tests {
                 ))
             },
         );
-        assert!(result.unwrap_err().to_string().contains("no token"));
+        assert!(result.unwrap_err().contains("no token"));
     }
 
     #[test]

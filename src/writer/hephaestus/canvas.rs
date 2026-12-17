@@ -317,13 +317,13 @@ pub(super) fn assert_canvas_semantics<W: crate::writer::Writer + Canvased + std:
         ("background=nope", "'background' expects a CSS color"),
     ];
     for (option, expected) in cases {
-        let err = build(&[option]).unwrap_err().to_string();
+        let err = build(&[option]).unwrap_err();
         assert!(err.contains(expected), "{option}: {err}");
     }
 
     // And an unknown key is reported rather than ignored, with the shared keys
     // leading the list so the nearest miss is the first thing read.
-    let err = build(&["with=1600"]).unwrap_err().to_string();
+    let err = build(&["with=1600"]).unwrap_err();
     assert!(err.contains("unknown writer option 'with'"), "{err}");
     assert!(err.contains("supported options: width, height"), "{err}");
 }

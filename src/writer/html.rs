@@ -723,8 +723,7 @@ mod render_tests {
     #[test]
     fn from_options_rejects_bad_values_and_unknown_keys() {
         let err = HtmlWriter::from_options(&WriterOptions::parse(["css_mode=banana"]).unwrap())
-            .unwrap_err()
-            .to_string();
+            .unwrap_err();
         assert!(err.contains("expects 'inline' or 'class'"), "{err}");
         assert!(HtmlWriter::from_options(&WriterOptions::parse(["widdth=3"]).unwrap()).is_err());
     }

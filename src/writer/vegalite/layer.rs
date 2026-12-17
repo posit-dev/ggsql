@@ -4259,7 +4259,7 @@ mod tests {
         );
         let result = context.get_extent("y");
         assert!(result.is_err());
-        assert!(result.unwrap_err().to_string().contains("no scale found"));
+        assert!(result.unwrap_err().contains("no scale found"));
 
         // Test error case: scale with no range
         let scales = vec![Scale {

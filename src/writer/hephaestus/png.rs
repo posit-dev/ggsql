@@ -186,7 +186,7 @@ mod option_tests {
             let w = writer(&[&format!("compression={value}")]).unwrap();
             assert_eq!(w.compression, expected, "compression={value}");
         }
-        let err = writer(&["compression=furlongs"]).unwrap_err().to_string();
+        let err = writer(&["compression=furlongs"]).unwrap_err();
         assert!(err.contains("'compression' expects"), "{err}");
     }
 }

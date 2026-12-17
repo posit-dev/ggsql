@@ -659,7 +659,7 @@ mod tests {
         let scales = vec![discrete_scale_with_n("pos2", 2)];
         let result = resolve_projection_properties(&mut proj, &scales);
         assert!(result.is_err());
-        let err = result.unwrap_err().to_string();
+        let err = result.unwrap_err();
         assert!(
             err.contains("more than 2"),
             "error should mention 'more than 2': {err}"
@@ -673,7 +673,7 @@ mod tests {
         let scales = vec![scale_with_type("pos2", false)];
         let result = resolve_projection_properties(&mut proj, &scales);
         assert!(result.is_err());
-        let err = result.unwrap_err().to_string();
+        let err = result.unwrap_err();
         assert!(
             err.contains("discrete"),
             "error should mention discrete: {err}"

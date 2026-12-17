@@ -319,7 +319,7 @@ mod option_tests {
         assert!(writer(&["lossy=yes"]).unwrap().lossy);
         assert!(writer(&["embed-fonts=1"]).unwrap().embed_fonts);
         assert!(writer(&["embed_fonts=on"]).unwrap().embed_fonts);
-        let err = writer(&["lossy=sometimes"]).unwrap_err().to_string();
+        let err = writer(&["lossy=sometimes"]).unwrap_err();
         assert!(err.contains("'lossy' expects true or false"), "{err}");
     }
 
@@ -327,7 +327,7 @@ mod option_tests {
     fn images_are_not_an_option_to_ask_for() {
         // Nothing ggsql builds registers an image, so the setting provably
         // cannot take effect and is not offered.
-        let err = writer(&["embed-images=true"]).unwrap_err().to_string();
+        let err = writer(&["embed-images=true"]).unwrap_err();
         assert!(err.contains("unknown writer option"), "{err}");
         assert!(!writer(&[]).unwrap().options().embed_images);
     }

@@ -143,7 +143,7 @@ mod option_tests {
         // rather than a silently ignored request for a smaller file.
         for absent in ["quality=80", "compression=fast"] {
             let options = WriterOptions::parse([absent]).unwrap();
-            let err = WebpWriter::from_options(&options).unwrap_err().to_string();
+            let err = WebpWriter::from_options(&options).unwrap_err();
             assert!(err.contains("unknown writer option"), "{absent}: {err}");
         }
     }

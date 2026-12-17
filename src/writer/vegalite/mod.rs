@@ -1961,8 +1961,8 @@ mod tests {
         let result = writer.write_plot(&spec, &wrap_data(df));
         assert!(result.is_err());
         let err = result.unwrap_err();
-        assert!(err.to_string().contains("nonexistent"));
-        assert!(err.to_string().contains("does not exist"));
+        assert!(err.contains("nonexistent"));
+        assert!(err.contains("does not exist"));
     }
 
     #[test]

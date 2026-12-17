@@ -235,7 +235,7 @@ mod option_tests {
             ("units=in", "sized in logical pixels"),
             ("dpi=300", "belongs to the display"),
         ] {
-            let err = viewer(&[option]).unwrap_err().to_string();
+            let err = viewer(&[option]).unwrap_err();
             assert!(err.contains(expected), "{option}: {err}");
             assert!(err.contains("the plot viewer takes no"), "{option}: {err}");
         }
@@ -249,10 +249,10 @@ mod option_tests {
             ("background=nope", "'background' expects a CSS color"),
         ];
         for (option, expected) in cases {
-            let err = viewer(&[option]).unwrap_err().to_string();
+            let err = viewer(&[option]).unwrap_err();
             assert!(err.contains(expected), "{option}: {err}");
         }
-        let err = viewer(&["compression=fast"]).unwrap_err().to_string();
+        let err = viewer(&["compression=fast"]).unwrap_err();
         assert!(err.contains("unknown writer option 'compression'"), "{err}");
         assert!(err.contains("width, height, background, title"), "{err}");
     }

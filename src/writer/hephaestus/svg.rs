@@ -264,7 +264,7 @@ mod option_tests {
     fn text_takes_the_two_modes() {
         assert_eq!(writer(&["text=text"]).unwrap().text, TextMode::Text);
         assert_eq!(writer(&["text=outline"]).unwrap().text, TextMode::Outline);
-        let err = writer(&["text=fancy"]).unwrap_err().to_string();
+        let err = writer(&["text=fancy"]).unwrap_err();
         assert!(err.contains("'text' expects 'text' or 'outline'"), "{err}");
     }
 
@@ -284,7 +284,7 @@ mod option_tests {
             let w = writer(&[&format!("{key}=fig1-")]).unwrap();
             assert_eq!(w.id_prefix.as_deref(), Some("fig1-"), "{key}");
         }
-        let err = writer(&["embed-fonts=maybe"]).unwrap_err().to_string();
+        let err = writer(&["embed-fonts=maybe"]).unwrap_err();
         assert!(err.contains("'embed_fonts' expects true or false"), "{err}");
     }
 

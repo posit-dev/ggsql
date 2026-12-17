@@ -1589,8 +1589,9 @@ mod assembly_tests {
         ];
 
         let error = layout(cells).validate().unwrap_err();
-        assert!(matches!(error, GgsqlError::ValidationError(msg)
-            if msg.contains("row 0, column 0") && msg.contains("body cell and a body cell")));
+        assert!(matches!(error, GgsqlError::ValidationError(_)));
+        assert!(error.contains("row 0, column 0"));
+        assert!(error.contains("body cell and a body cell"));
     }
 
     #[test]
@@ -1605,7 +1606,7 @@ mod assembly_tests {
         ];
 
         let error = layout(cells).validate().unwrap_err();
-        assert!(matches!(error, GgsqlError::ValidationError(msg)
-            if msg.contains("column label cell and a spanner cell")));
+        assert!(matches!(error, GgsqlError::ValidationError(_)));
+        assert!(error.contains("column label cell and a spanner cell"));
     }
 }

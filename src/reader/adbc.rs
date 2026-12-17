@@ -806,7 +806,7 @@ mod tests {
                 .err()
                 .expect("schemes without ADBC info must fail");
             assert!(
-                err.to_string().contains("No known ADBC driver"),
+                err.contains("No known ADBC driver"),
                 "{uri}: unexpected error: {err}"
             );
         }
@@ -966,7 +966,7 @@ mod tests {
         let err = AdbcReader::<ManagedDriver>::from_connection_string("adbc://nosuchdriver?uri=x")
             .err()
             .expect("load must fail");
-        assert!(err.to_string().contains("nosuchdriver"), "got: {err}");
+        assert!(err.contains("nosuchdriver"), "got: {err}");
     }
 
     #[test]

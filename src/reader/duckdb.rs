@@ -665,7 +665,7 @@ mod tests {
         // Second registration with same name should fail (when replace=false)
         let result = reader.register("dup_table", df2, false);
         assert!(result.is_err());
-        let err = result.unwrap_err().to_string();
+        let err = result.unwrap_err();
         assert!(err.contains("already exists"));
     }
 
@@ -677,7 +677,7 @@ mod tests {
         // Empty name
         let result = reader.register("", df.clone(), false);
         assert!(result.is_err());
-        assert!(result.unwrap_err().to_string().contains("cannot be empty"));
+        assert!(result.unwrap_err().contains("cannot be empty"));
 
         // Name with double quote should succeed (quote_ident escapes it)
         let result = reader.register("bad\"name", df.clone(), false);
@@ -747,7 +747,7 @@ mod tests {
         // Should fail - we didn't register this via register()
         let result = reader.unregister("user_table");
         assert!(result.is_err());
-        let err = result.unwrap_err().to_string();
+        let err = result.unwrap_err();
         assert!(err.contains("was not registered via this reader"));
     }
 

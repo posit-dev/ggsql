@@ -1995,7 +1995,7 @@ mod tests {
     #[test]
     fn test_tabulate_summarise_reports_all_duplicate_columns() {
         let result = parse_test_specs("TABULATE * FROM sales SUMMARISE mean OF foo, bar, foo, bar");
-        let error = result.unwrap_err().to_string();
+        let error = result.unwrap_err();
 
         assert!(
             error.contains("Duplicate columns in SUMMARISE clause: 'foo' and 'bar'"),
@@ -2134,7 +2134,7 @@ mod tests {
         let result = parse_test_query(query);
         assert!(result.is_err());
         let err = result.unwrap_err();
-        assert!(err.to_string().contains("requires 2 aesthetics, got 1"));
+        assert!(err.contains("requires 2 aesthetics, got 1"));
     }
 
     #[test]
@@ -2204,7 +2204,7 @@ mod tests {
         // A named projection + target is rejected at coord construction
         let result = parse_test_query(query);
         assert!(result.is_err());
-        let err = result.unwrap_err().to_string();
+        let err = result.unwrap_err();
         assert!(err.contains("Cannot combine a named projection"));
     }
 
@@ -2218,7 +2218,7 @@ mod tests {
 
         let result = parse_test_query(query);
         assert!(result.is_err());
-        let err = result.unwrap_err().to_string();
+        let err = result.unwrap_err();
         assert!(err.contains("Unknown coord type: 'mercattor'"));
         assert!(err.contains("did you mean `mercator`?"));
     }
@@ -2233,7 +2233,7 @@ mod tests {
 
         let result = parse_test_query(query);
         assert!(result.is_err());
-        let err = result.unwrap_err().to_string();
+        let err = result.unwrap_err();
         assert!(err.contains("Valid coord types are:"));
         assert!(!err.contains("did you mean"));
     }
@@ -2249,7 +2249,7 @@ mod tests {
 
         let result = parse_test_query(query);
         assert!(result.is_err());
-        let err = result.unwrap_err().to_string();
+        let err = result.unwrap_err();
         assert!(err.contains("Unknown transform: 'sqrtt'"));
         assert!(err.contains("did you mean `sqrt`?"));
     }
@@ -2549,7 +2549,7 @@ mod tests {
         assert!(result.is_err());
 
         let err = result.unwrap_err();
-        assert!(err.to_string().contains("Cannot use VISUALISE FROM"));
+        assert!(err.contains("Cannot use VISUALISE FROM"));
     }
 
     #[test]
@@ -4286,11 +4286,7 @@ mod tests {
         let err =
             parse_test_specs("SELECT a FROM t VISUALISE a AS x DRAW point TITLE title => 'hi'")
                 .unwrap_err();
-        assert!(
-            err.to_string().contains("`title` is now `main`"),
-            "got: {}",
-            err
-        );
+        assert!(err.contains("`title` is now `main`"), "got: {}", err);
     }
 
     #[test]
@@ -4298,11 +4294,7 @@ mod tests {
         let err =
             parse_test_specs("SELECT a FROM t VISUALISE a AS x DRAW point TITLE subtitle => 's'")
                 .unwrap_err();
-        assert!(
-            err.to_string().contains("`subtitle` is now `sub`"),
-            "got: {}",
-            err
-        );
+        assert!(err.contains("`subtitle` is now `sub`"), "got: {}", err);
     }
 
     #[test]
@@ -4515,7 +4507,7 @@ mod tests {
 
         let result = parse_test_query(query);
         assert!(result.is_err());
-        let err = result.unwrap_err().to_string();
+        let err = result.unwrap_err();
         assert!(err.contains("Conflicting"));
     }
 
@@ -4744,7 +4736,7 @@ mod tests {
 
         let result = parse_test_query(query);
         assert!(result.is_err());
-        let msg = result.unwrap_err().to_string();
+        let msg = result.unwrap_err();
         assert!(
             msg.contains("single variable per dimension"),
             "Unexpected error: {}",
