@@ -81,12 +81,10 @@ jobs:
           # redshift — the parent's ADBC driver against the member's
           # container, exercising the shared dialect end-to-end.
           - { backend: timescaledb, driver: postgresql }
-          # CockroachDB, YugabyteDB and QuestDB legs go over ODBC, not the
-          # ADBC driver: the pgx-based PostgreSQL driver reads every result
-          # through COPY ... TO STDOUT (FORMAT binary), which CockroachDB
-          # and YugabyteDB don't implement, and its startup type-introspection
-          # query fails on QuestDB. psqlODBC is installed below like in the
-          # odbc leg, and the start scripts export ?reader=odbc URIs.
+          # CockroachDB, YugabyteDB and QuestDB are ODBC-only backends (no
+          # ADBC entry at all — see the registry note): psqlODBC is
+          # installed below like in the odbc leg and the start scripts pass
+          # Driver={PostgreSQL Unicode} in the URI.
           - { backend: cockroachdb, driver: "" }
           - { backend: yugabytedb, driver: "" }
           - { backend: questdb, driver: "" }

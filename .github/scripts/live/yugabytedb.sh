@@ -12,6 +12,6 @@ docker run -d --name db \
 # throwaway postgres container's psql is the reliable readiness check.
 wait_for yugabytedb docker run --rm --network host postgres:17 \
   psql postgres://yugabyte@localhost:5433/yugabyte -c "SELECT 1"
-# Over ODBC: same pgx binary-COPY limitation as the cockroachdb leg (see
-# the workflow matrix note).
-export_uri yugabytedb "yugabytedb://yugabyte@localhost:5433/yugabyte?reader=odbc&Driver={PostgreSQL Unicode}"
+# ODBC-only backend (see the registry note): no reader= forcing needed,
+# dispatch falls through to psqlODBC on its own.
+export_uri yugabytedb "yugabytedb://yugabyte@localhost:5433/yugabyte?Driver={PostgreSQL Unicode}"

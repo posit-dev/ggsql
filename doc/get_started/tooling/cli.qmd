@@ -95,9 +95,9 @@ Beyond `duckdb://` and `sqlite://`, ggsql speaks directly to the databases below
 | `aurora://` | | Uses the PostgreSQL dialect and ADBC driver |
 | `timescaledb://` | `timescale://` | Uses the PostgreSQL dialect and ADBC driver |
 | `greenplum://` | | Uses the PostgreSQL dialect and ADBC driver |
-| `cockroachdb://` | | Uses the PostgreSQL dialect and ADBC driver |
-| `yugabytedb://` | `yugabyte://` | Uses the PostgreSQL dialect and ADBC driver |
-| `questdb://` | | Uses the PostgreSQL dialect and ADBC driver |
+| `cockroachdb://` | | Uses the PostgreSQL dialect; ODBC only (the PostgreSQL ADBC driver's binary-COPY reads are unimplemented) |
+| `yugabytedb://` | `yugabyte://` | Uses the PostgreSQL dialect; ODBC only (same binary-COPY limitation as CockroachDB) |
+| `questdb://` | | Uses the PostgreSQL dialect; ODBC only (the PostgreSQL ADBC driver's startup introspection fails) |
 | `mysql://` | | |
 | `mariadb://` | | Uses the MariaDB ADBC driver (`dbc install mariadb`) |
 | `tidb://` | | Uses the MySQL dialect and ADBC driver |

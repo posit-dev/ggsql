@@ -382,18 +382,23 @@ pub static REGISTRY: &[DatabaseEntry] = &[
             true
         )
     ),
+    // CockroachDB, YugabyteDB and QuestDB are ODBC-only: the pgx-based
+    // PostgreSQL ADBC driver reads every result through COPY ... TO STDOUT
+    // (FORMAT binary), which CockroachDB and YugabyteDB don't implement
+    // (cockroachdb/cockroach#97180), and its startup type-introspection
+    // query fails on QuestDB's pgwire implementation. Crucially the driver
+    // *connects* fine, so an adbc entry would produce a silently broken
+    // default path that fails at query time; with none, dispatch falls
+    // through to ODBC with an actionable error. QuestDB gets a dedicated
+    // driver eventually (in the works at the Foundry); CockroachDB's ADBC
+    // path returns if binary COPY lands.
     entry!(
         "cockroachdb",
         &[],
         "CockroachDB",
         &[Has("cockroach")],
         &PostgresDialect,
-        adbc!(
-            "adbc_driver_postgresql",
-            "postgresql",
-            SchemeAsPostgres,
-            true
-        )
+        None
     ),
     entry!(
         "yugabytedb",
@@ -401,12 +406,7 @@ pub static REGISTRY: &[DatabaseEntry] = &[
         "YugabyteDB",
         &[Has("yugabyte")],
         &PostgresDialect,
-        adbc!(
-            "adbc_driver_postgresql",
-            "postgresql",
-            SchemeAsPostgres,
-            true
-        )
+        None
     ),
     entry!(
         "questdb",
@@ -414,12 +414,7 @@ pub static REGISTRY: &[DatabaseEntry] = &[
         "QuestDB",
         &[Has("questdb")],
         &PostgresDialect,
-        adbc!(
-            "adbc_driver_postgresql",
-            "postgresql",
-            SchemeAsPostgres,
-            true
-        )
+        None
     ),
     entry!(
         "postgres",

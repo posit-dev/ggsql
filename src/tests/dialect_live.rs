@@ -73,14 +73,15 @@
 //! - `GGSQL_TEST_URI_TIMESCALEDB` e.g. `timescaledb://postgres:postgres@localhost:5432/ggsql`
 //! - `GGSQL_TEST_URI_GREENPLUM`   e.g. `greenplum://gpadmin:gpadmin@localhost:5432/ggsql`
 //!   (no CI leg: no maintained container)
-//! - `GGSQL_TEST_URI_COCKROACHDB` e.g. `cockroachdb://root@localhost:26257/defaultdb`
-//!   (CI runs it over ODBC: the pgx-based ADBC driver reads results via
-//!   binary COPY TO, which CockroachDB doesn't implement)
-//! - `GGSQL_TEST_URI_YUGABYTEDB`  e.g. `yugabytedb://yugabyte:yugabyte@localhost:5433/yugabyte`
-//!   (CI runs it over ODBC for the same binary-COPY reason as CockroachDB)
-//! - `GGSQL_TEST_URI_QUESTDB`     e.g. `questdb://admin:quest@localhost:8812/qdb`
-//!   (CI runs it over ODBC: the pgx-based driver's startup
-//!   type-introspection query fails on QuestDB's pgwire implementation)
+//! - `GGSQL_TEST_URI_COCKROACHDB` e.g. `cockroachdb://root@localhost:26257/defaultdb?Driver=...`
+//!   (ODBC-only backend: the pgx-based ADBC driver reads results via
+//!   binary COPY TO, which CockroachDB doesn't implement, so the registry
+//!   carries no ADBC entry and dispatch falls through to ODBC)
+//! - `GGSQL_TEST_URI_YUGABYTEDB`  e.g. `yugabytedb://yugabyte@localhost:5433/yugabyte?Driver=...`
+//!   (ODBC-only for the same binary-COPY reason as CockroachDB)
+//! - `GGSQL_TEST_URI_QUESTDB`     e.g. `questdb://admin:quest@localhost:8812/qdb?Driver=...`
+//!   (ODBC-only: the pgx-based driver's startup type-introspection query
+//!   fails on QuestDB's pgwire implementation)
 //! - `GGSQL_TEST_URI_TIDB`        e.g. `tidb://root@localhost:4000/test`
 //! - `GGSQL_TEST_URI_SINGLESTORE` e.g. `singlestore://root:x@localhost:3306/ggsql`
 //!   (own Foundry `singlestore` driver)
