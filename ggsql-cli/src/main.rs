@@ -706,7 +706,13 @@ fn cmd_validate(query: String, _reader: Option<String>) {
     } else {
         println!("✗ Validation errors:");
         for err in resolved.errors() {
-            println!("  - {}", err.message());
+            match err {
+                ggsql::GgsqlError::ParseError(_, ctx) => match &ctx.location {
+                    Some(loc) => println!("  - {} (at {})", err.message(), loc),
+                    None => println!("  - {}", err.message()),
+                },
+                _ => println!("  - {}", err.message()),
+            }
         }
     }
     if !resolved.warnings().is_empty() {
