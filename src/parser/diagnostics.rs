@@ -128,6 +128,14 @@ fn diagnose_error(node: Node, source_tree: &SourceTree) -> Option<ParseDiagnosti
         return Some(diag);
     }
 
+    if let Some(diag) = diagnose_summarise_scope_typo(node, source_tree) {
+        return Some(diag);
+    }
+
+    if let Some(diag) = diagnose_format_target_typo(node, source_tree) {
+        return Some(diag);
+    }
+
     if let Some(diag) = diagnose_misspelled_value(node, source_tree) {
         return Some(diag);
     }
@@ -857,6 +865,56 @@ fn diagnose_missing_comma(node: Node, source_tree: &SourceTree) -> Option<ParseD
         i = j + 1;
     }
     None
+}
+
+// A misspelled SUMMARISE scope (`SUMMARISE GRANDD MEAN OF a`). The scope
+// sits where the open-vocabulary operation goes, so recovery accepts the
+// typo as the operation and ejects the real one into an ERROR. Report the
+// typo, not the ejected victim.
+fn diagnose_summarise_scope_typo(node: Node, source_tree: &SourceTree) -> Option<ParseDiagnostic> {
+    let clause = node.parent()?;
+    if clause.kind() != "summarise_clause" {
+        return None;
+    }
+    let operation = clause.child_by_field_name("operation")?;
+    let word = source_tree.get_text(&operation);
+    let suggestion = crate::error::suggest(&word, &["group", "grand"])?;
+    let (line, column) = position_at(&source_tree.source, operation.start_byte());
+    Some(ParseDiagnostic {
+        message: format!("Unknown summarise scope `{word}` — did you mean `{suggestion}`?"),
+        line,
+        column,
+        text: Some(word),
+    })
+}
+
+// A misspelled FORMAT target (`FORMAT BODDY a`). The target vocabulary
+// overlaps the column-list grammar, so recovery swallows the typo as the
+// first column and ejects the real column list to statement level.
+fn diagnose_format_target_typo(node: Node, source_tree: &SourceTree) -> Option<ParseDiagnostic> {
+    let clause = ejected_tail_clause(node, &["format_clause"])?;
+    // A clause that has its target broke somewhere else.
+    let mut cursor = clause.walk();
+    if clause
+        .named_children(&mut cursor)
+        .any(|c| c.kind() == "format_target_identifier")
+    {
+        return None;
+    }
+    let mut cursor = clause.walk();
+    let columns = clause
+        .named_children(&mut cursor)
+        .find(|c| c.kind() == "column_list")?;
+    let first = first_descendant(columns, &["identifier"])?;
+    let word = source_tree.get_text(&first);
+    let suggestion = crate::error::suggest(&word, &["any", "body", "stub"])?;
+    let (line, column) = position_at(&source_tree.source, first.start_byte());
+    Some(ParseDiagnostic {
+        message: format!("Unknown format target `{word}` — did you mean `{suggestion}`?"),
+        line,
+        column,
+        text: Some(word),
+    })
 }
 
 // Keyword -> (value label, valid spellings) for diagnose_misspelled_value.
@@ -2041,6 +2099,56 @@ mod tests {
         let diags = collect_diagnostics("SELECT a FROM t VISUALISE a AS x DRAW banana");
         assert!(
             diags.iter().all(|d| !d.message.contains("did you mean")),
+            "got: {diags:?}"
+        );
+    }
+
+    #[test]
+    fn test_misspelled_summarise_scope() {
+        let diags = collect_diagnostics("SELECT a FROM t TABULATE * SUMMARISE GRANDD MEAN OF a");
+        assert_eq!(diags.len(), 1, "got: {diags:?}");
+        assert!(
+            diags[0]
+                .message
+                .contains("Unknown summarise scope `GRANDD` — did you mean `grand`?"),
+            "got: {}",
+            diags[0].message
+        );
+        assert_eq!(diags[0].text.as_deref(), Some("GRANDD"));
+    }
+
+    // A SUMMARISE error with a valid scope is a different mistake: the probe
+    // must leave it to the other diagnostics.
+    #[test]
+    fn test_summarise_scope_probe_declines_other_summarise_errors() {
+        let diags = collect_diagnostics("SELECT a FROM t TABULATE * SUMMARISE GRAND MEAN a");
+        assert!(
+            diags.iter().all(|d| !d.message.contains("summarise scope")),
+            "got: {diags:?}"
+        );
+    }
+
+    #[test]
+    fn test_misspelled_format_target() {
+        let diags = collect_diagnostics("SELECT a FROM t TABULATE * FORMAT BODDY a");
+        assert_eq!(diags.len(), 1, "got: {diags:?}");
+        assert!(
+            diags[0]
+                .message
+                .contains("Unknown format target `BODDY` — did you mean `body`?"),
+            "got: {}",
+            diags[0].message
+        );
+        assert_eq!(diags[0].text.as_deref(), Some("BODDY"));
+    }
+
+    // Two columns without a comma: the first is no target near-miss, so the
+    // probe declines.
+    #[test]
+    fn test_format_target_probe_declines_unrelated_format_errors() {
+        let diags = collect_diagnostics("SELECT a, b FROM t TABULATE * FORMAT a b");
+        assert!(
+            diags.iter().all(|d| !d.message.contains("format target")),
             "got: {diags:?}"
         );
     }
