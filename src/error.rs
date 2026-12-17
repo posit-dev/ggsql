@@ -88,6 +88,11 @@ impl GgsqlError {
         )
     }
 
+    /// A validation error.
+    pub fn validation(message: impl Into<String>) -> Self {
+        GgsqlError::ValidationError(message.into())
+    }
+
     /// Whether the error message contains `needle` — a test assertion helper.
     #[cfg(test)]
     pub(crate) fn contains(&self, needle: &str) -> bool {

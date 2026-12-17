@@ -71,7 +71,7 @@ fn validate_layers(
         // Re-validate mappings now that wildcards are expanded
         layer
             .validate_mapping(aesthetic_context, false)
-            .map_err(|e| GgsqlError::ValidationError(format!("Layer {}: {}", idx + 1, e)))?;
+            .map_err(|e| GgsqlError::validation(format!("Layer {}: {}", idx + 1, e)))?;
 
         // SETTING validity and REMAPPING target/source validity were checked
         // by Layer::validate in the validate step; what remains here needs
@@ -89,7 +89,7 @@ fn validate_layers(
                     continue;
                 }
                 if !schema_columns.contains(col_name) {
-                    return Err(GgsqlError::ValidationError(format!(
+                    return Err(GgsqlError::validation(format!(
                         "Layer {}: aesthetic '{}' references non-existent column '{}'",
                         idx + 1,
                         aesthetic_context.map_internal_to_user(aesthetic),
@@ -102,7 +102,7 @@ fn validate_layers(
         // Validate partition_by columns exist in schema
         for col in &layer.partition_by {
             if !schema_columns.contains(col.as_str()) {
-                return Err(GgsqlError::ValidationError(format!(
+                return Err(GgsqlError::validation(format!(
                     "Layer {}: PARTITION BY references non-existent column '{}'",
                     idx + 1,
                     col
@@ -1027,7 +1027,7 @@ pub(crate) fn prepare_plot_data(
     // Validate all layers have a data source (explicit source or global data)
     for (idx, layer) in specs[0].layers.iter().enumerate() {
         if layer.source.is_none() && !has_global_table {
-            return Err(GgsqlError::ValidationError(format!(
+            return Err(GgsqlError::validation(format!(
                 "Layer {} has no data source. Either provide a SQL query before VISUALISE or use FROM in the layer.",
                 idx + 1
             )));

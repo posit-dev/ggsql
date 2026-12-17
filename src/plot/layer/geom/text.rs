@@ -119,7 +119,7 @@ impl GeomTrait for Text {
         // Use format.rs helper to do the formatting
         let label_col_name = naming::aesthetic_column("label");
         crate::format::format_dataframe_column(&df, &label_col_name, format_template)
-            .map_err(crate::GgsqlError::ValidationError)
+            .map_err(crate::GgsqlError::validation)
     }
 }
 

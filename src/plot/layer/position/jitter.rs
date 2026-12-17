@@ -536,7 +536,7 @@ fn apply_jitter(df: DataFrame, layer: &Layer, spec: &Plot) -> Result<DataFrame> 
         } else {
             "density"
         };
-        return Err(GgsqlError::ValidationError(format!(
+        return Err(GgsqlError::validation(format!(
             "Jitter distribution '{}' requires exactly one continuous axis",
             dist_name
         )));

@@ -59,9 +59,9 @@ pub(super) fn setup_rows(
         let rows = vec![TableRow::body(); df.height()];
         return Ok((df, rows));
     };
-    let df = super::facet::drop_null_rows(facet, &df).map_err(GgsqlError::ValidationError)?;
-    let keys = super::facet::setup_groups(facet, &df).map_err(GgsqlError::ValidationError)?;
-    let (df, keys) = super::facet::reorder_rows(&df, keys).map_err(GgsqlError::ValidationError)?;
+    let df = super::facet::drop_null_rows(facet, &df).map_err(GgsqlError::validation)?;
+    let keys = super::facet::setup_groups(facet, &df).map_err(GgsqlError::validation)?;
+    let (df, keys) = super::facet::reorder_rows(&df, keys).map_err(GgsqlError::validation)?;
     // A separated facet collapses to a single grouping level: renumber the
     // keys to single ids (rows are group-contiguous after the reorder, so
     // the id is the chunk index) and nothing downstream sees the multi-rank
@@ -387,7 +387,7 @@ fn weave_group_labels(
         .iter()
         .map(|name| {
             df.column(name).map_err(|_| {
-                GgsqlError::ValidationError(format!(
+                GgsqlError::validation(format!(
                     "TABULATE FACET: no column '{name}' in the query result"
                 ))
             })
@@ -523,7 +523,7 @@ mod tests {
         let column_names = df.get_column_names();
         let spans = table
             .setup_spanners(&titles_map, &column_names)
-            .map_err(GgsqlError::ValidationError)?;
+            .map_err(GgsqlError::validation)?;
         let formats = setup_formats(df, &table.formats, &spans)?;
         let columns = setup_columns(df, &spans, &titles_map, &formats, None);
         let df = apply_formatting(df, &formats)?;
@@ -548,7 +548,7 @@ mod tests {
         let column_names = df.get_column_names();
         let spans = table
             .setup_spanners(&titles_map, &column_names)
-            .map_err(GgsqlError::ValidationError)?;
+            .map_err(GgsqlError::validation)?;
         let formats = setup_formats(&df, &table.formats, &spans)?;
         let summaries = setup_summaries(&mut df, &formats, &table.summaries)?;
         let columns = setup_columns(&df, &spans, &titles_map, &formats, facet);

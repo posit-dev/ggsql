@@ -571,7 +571,7 @@ fn generate_discrete_position_expressions(
 ) -> Result<(String, String)> {
     // Validate: discrete scales cannot use min/max
     if min.is_some() || max.is_some() {
-        return Err(GgsqlError::ValidationError(format!(
+        return Err(GgsqlError::validation(format!(
             "Cannot use {}min/{}max with discrete {} aesthetic. Use {} + {} instead.",
             display_name, display_name, display_name, display_name, size_name
         )));
@@ -579,7 +579,7 @@ fn generate_discrete_position_expressions(
 
     match center {
         Some(c) => Ok((c.to_string(), size.unwrap_or("1.0").to_string())),
-        None => Err(GgsqlError::ValidationError(format!(
+        None => Err(GgsqlError::validation(format!(
             "Discrete {} requires {}.",
             display_name, display_name
         ))),
@@ -633,7 +633,7 @@ fn generate_continuous_position_expressions(
             Ok((format!("({} - {})", max_col, s), max_col.to_string()))
         }
         // Invalid: wrong number of parameters or invalid combination
-        _ => Err(GgsqlError::ValidationError(format!(
+        _ => Err(GgsqlError::validation(format!(
             "Tile requires exactly 2 {}-direction parameters from {{{}, {}min, {}max, {}}}.",
             display_name, display_name, display_name, display_name, size_name
         ))),

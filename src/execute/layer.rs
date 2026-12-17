@@ -935,7 +935,7 @@ pub fn resolve_orientations(
         // exactly (validate_mapping accepts either slot, since detection has
         // not run yet). Mappings are still in user orientation here.
         validate_required_positions(layer, aesthetic_ctx, is_transposed(layer))
-            .map_err(|e| GgsqlError::ValidationError(format!("Layer {}: {}", layer_idx + 1, e)))?;
+            .map_err(|e| GgsqlError::validation(format!("Layer {}: {}", layer_idx + 1, e)))?;
         if is_transposed(layer) {
             flip_position_aesthetics(&mut layer.mappings.aesthetics);
             // Also flip column names in type_info to match the flipped mappings

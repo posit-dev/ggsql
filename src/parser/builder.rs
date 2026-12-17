@@ -1044,7 +1044,7 @@ fn build_scale(node: &Node, source: &SourceTree) -> Result<Scale> {
     // Validate facet aesthetics cannot have output ranges (TO clause)
     // Note: This check uses user-facing names since we're in the parser, before transformation
     if is_user_facet_aesthetic(&aesthetic) && output_range.is_some() {
-        return Err(GgsqlError::ValidationError(format!(
+        return Err(GgsqlError::validation(format!(
             "SCALE {}: facet variables cannot have output ranges (TO clause)",
             aesthetic
         )));

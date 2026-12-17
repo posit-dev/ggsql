@@ -289,7 +289,7 @@ pub(crate) fn validate_layer_columns(
                     .unwrap_or_else(|| ctx.map_internal_to_user(stripped).to_string());
                 let display_aes = ctx.map_internal_to_user(aesthetic);
                 if !layer.geom.stat_consumed_aesthetics().is_empty() {
-                    return Err(GgsqlError::ValidationError(format!(
+                    return Err(GgsqlError::validation(format!(
                         "Layer {} ({}): aesthetic '{}' mapped to column '{}' was dropped by the \
                          stat transformation. Only grouping columns survive the stat, and '{}' \
                          is not discrete.\n\
@@ -303,7 +303,7 @@ pub(crate) fn validate_layer_columns(
                         display_aes,
                     )));
                 }
-                return Err(GgsqlError::ValidationError(format!(
+                return Err(GgsqlError::validation(format!(
                     "Column '{}' referenced in aesthetic '{}' (layer {}{}) does not exist.\nAvailable columns: {}",
                     display_col,
                     display_aes,
@@ -318,7 +318,7 @@ pub(crate) fn validate_layer_columns(
     // Check partition_by columns
     for col in &layer.partition_by {
         if !available_columns.contains(col) {
-            return Err(GgsqlError::ValidationError(format!(
+            return Err(GgsqlError::validation(format!(
                 "Column '{}' referenced in PARTITION BY (layer {}{}) does not exist.\nAvailable columns: {}",
                 col,
                 layer_idx + 1,

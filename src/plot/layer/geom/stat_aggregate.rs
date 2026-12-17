@@ -752,7 +752,7 @@ pub fn apply(
         aesthetic_ctx,
         crate::plot::layer::orientation::is_transposed_params(parameters),
     )
-    .map_err(GgsqlError::ValidationError)?;
+    .map_err(GgsqlError::validation)?;
 
     // Walk mappings. Three buckets:
     //   - aggregated: (internal_aes, raw_col, fns of length n) — each emits one column per row
@@ -858,7 +858,7 @@ pub fn apply(
 
     let missing = unsupported_functions(&aggregated, dialect);
     if !missing.is_empty() {
-        return Err(GgsqlError::ValidationError(format!(
+        return Err(GgsqlError::validation(format!(
             "aggregate function(s) {} are not supported by this database backend",
             crate::or_list_quoted(&missing, '\''),
         )));

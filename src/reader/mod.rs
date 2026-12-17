@@ -1042,8 +1042,8 @@ pub(crate) fn ensure_spatial_supported(dialect: &dyn SqlDialect) -> Result<()> {
     if dialect.supports_spatial() {
         Ok(())
     } else {
-        Err(GgsqlError::ValidationError(
-            "Spatial operations are not supported by this database backend".into(),
+        Err(GgsqlError::validation(
+            "Spatial operations are not supported by this database backend",
         ))
     }
 }
@@ -2003,8 +2003,8 @@ pub fn execute_with_reader(reader: &dyn Reader, query: &str) -> Result<ResolvedS
         Some(Spec::Table(_)) => true,
         Some(Spec::Plot(_)) => false,
         None => {
-            return Err(GgsqlError::ValidationError(
-                "No VISUALISE or TABULATE statement found in query".to_string(),
+            return Err(GgsqlError::validation(
+                "No VISUALISE or TABULATE statement found in query",
             ))
         }
     };

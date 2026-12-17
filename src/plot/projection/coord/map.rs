@@ -797,7 +797,7 @@ fn detect_source_srid(
                     let crs = format!("EPSG:{srid}");
                     if let Some(ref prev) = detected {
                         if *prev != crs {
-                            return Err(crate::GgsqlError::ValidationError(format!(
+                            return Err(crate::GgsqlError::validation(format!(
                                 "Spatial layers have conflicting CRS: '{}' vs '{}'. \
                                  Set PROJECT source to specify which CRS the data is in.",
                                 prev, crs
@@ -881,7 +881,7 @@ pub(crate) fn resolve_map_projection(
     match execute_query(&probe_sql) {
         Err(e) => {
             let msg = e.to_string();
-            return Err(crate::GgsqlError::ValidationError(format!(
+            return Err(crate::GgsqlError::validation(format!(
                 "Invalid target CRS '{}': {}",
                 target,
                 msg.split(':').next_back().unwrap_or(&msg).trim()
@@ -891,7 +891,7 @@ pub(crate) fn resolve_map_projection(
             if df.height() > 0 && df.column("g").is_ok() {
                 let val = crate::array_util::value_to_string(df.column("g").unwrap(), 0);
                 if val == "null" || val.is_empty() {
-                    return Err(crate::GgsqlError::ValidationError(format!(
+                    return Err(crate::GgsqlError::validation(format!(
                         "Unsupported target CRS '{}': this backend cannot transform to \
                          arbitrary PROJ strings. Use a numeric EPSG code instead.",
                         target,

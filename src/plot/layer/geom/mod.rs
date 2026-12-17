@@ -313,7 +313,7 @@ pub trait GeomTrait: std::fmt::Debug + std::fmt::Display + Send + Sync {
         _parameters: &mut std::collections::HashMap<String, ParameterValue>,
     ) -> Result<String> {
         if needs_projection(projection) {
-            return Err(crate::GgsqlError::ValidationError(format!(
+            return Err(crate::GgsqlError::validation(format!(
                 "Layer '{}' is not supported under '{}' projection.",
                 self.geom_type(),
                 projection.coord.name()

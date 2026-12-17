@@ -360,7 +360,7 @@ pub fn resolve_scale_types_and_transforms(
                 if let Ok(common_dtype) = coerce_dtypes(&all_dtypes) {
                     // Validate dtype compatibility
                     scale_type.validate_dtype(&common_dtype).map_err(|e| {
-                        GgsqlError::ValidationError(format!("Scale '{}': {}", display_aes, e))
+                        GgsqlError::validation(format!("Scale '{}': {}", display_aes, e))
                     })?;
 
                     // Resolve transform if not set
@@ -399,7 +399,7 @@ pub fn resolve_scale_types_and_transforms(
         let common_dtype = match coerce_dtypes(&all_dtypes) {
             Ok(dt) => dt,
             Err(e) => {
-                return Err(GgsqlError::ValidationError(format!(
+                return Err(GgsqlError::validation(format!(
                     "Scale '{}': {}",
                     scale.aesthetic, e
                 )));
@@ -574,7 +574,7 @@ pub fn apply_pre_stat_resolve(spec: &mut Plot, layer_schemas: &[Schema]) -> Resu
         let display_aes = aesthetic_ctx.map_internal_to_user(&scale.aesthetic);
         scale_type
             .resolve(scale, &context, &scale.aesthetic.clone())
-            .map_err(|e| GgsqlError::ValidationError(format!("Scale '{}': {}", display_aes, e)))?;
+            .map_err(|e| GgsqlError::validation(format!("Scale '{}': {}", display_aes, e)))?;
     }
 
     Ok(())
@@ -719,7 +719,7 @@ pub fn coerce_column_to_type(
                             match str_arr.value(i).to_lowercase().as_str() {
                                 "true" | "yes" | "1" => Ok(Some(true)),
                                 "false" | "no" | "0" => Ok(Some(false)),
-                                s => Err(GgsqlError::ValidationError(format!(
+                                s => Err(GgsqlError::validation(format!(
                                     "Column '{}' row {}: Cannot coerce string '{}' to boolean",
                                     column_name, idx, s
                                 ))),
@@ -744,7 +744,7 @@ pub fn coerce_column_to_type(
                 new_bool_array(bool_vec)
             }
             _ => {
-                return Err(GgsqlError::ValidationError(format!(
+                return Err(GgsqlError::validation(format!(
                     "Cannot coerce column '{}' of type {:?} to boolean",
                     column_name, dtype
                 )));
@@ -752,7 +752,7 @@ pub fn coerce_column_to_type(
         },
 
         ArrayElementType::Number => cast_array(column, &DataType::Float64).map_err(|e| {
-            GgsqlError::ValidationError(format!(
+            GgsqlError::validation(format!(
                 "Cannot coerce column '{}' to number: {}",
                 column_name, e
             ))
@@ -788,7 +788,7 @@ pub fn coerce_column_to_type(
                                     });
                                 parsed
                                     .ok_or_else(|| {
-                                        GgsqlError::ValidationError(format!(
+                                        GgsqlError::validation(format!(
                                             "Column '{}' row {}: Cannot coerce string '{}' to date (expected YYYY-MM-DD)",
                                             column_name, idx, s
                                         ))
@@ -801,7 +801,7 @@ pub fn coerce_column_to_type(
                 cast_array(&i32_arr, &DataType::Date32)?
             }
             _ => {
-                return Err(GgsqlError::ValidationError(format!(
+                return Err(GgsqlError::validation(format!(
                     "Cannot coerce column '{}' of type {:?} to date",
                     column_name, dtype
                 )));
@@ -816,7 +816,7 @@ pub fn coerce_column_to_type(
             DataType::Timestamp(_, _) | DataType::Date64 => {
                 cast_array(column, &DataType::Timestamp(TimeUnit::Microsecond, None)).map_err(
                     |e| {
-                        GgsqlError::ValidationError(format!(
+                        GgsqlError::validation(format!(
                             "Cannot coerce column '{}' from {:?} to datetime: {}",
                             column_name, dtype, e
                         ))
@@ -829,7 +829,7 @@ pub fn coerce_column_to_type(
             DataType::Date32 => {
                 cast_array(column, &DataType::Timestamp(TimeUnit::Microsecond, None)).map_err(
                     |e| {
-                        GgsqlError::ValidationError(format!(
+                        GgsqlError::validation(format!(
                             "Cannot coerce column '{}' from date to datetime: {}",
                             column_name, e
                         ))
@@ -851,7 +851,7 @@ pub fn coerce_column_to_type(
                                     _ => None,
                                 })
                                 .ok_or_else(|| {
-                                    GgsqlError::ValidationError(format!(
+                                    GgsqlError::validation(format!(
                                         "Column '{}' row {}: Cannot coerce string '{}' to datetime",
                                         column_name, idx, s
                                     ))
@@ -864,7 +864,7 @@ pub fn coerce_column_to_type(
                 cast_array(&i64_arr, &DataType::Timestamp(TimeUnit::Microsecond, None))?
             }
             _ => {
-                return Err(GgsqlError::ValidationError(format!(
+                return Err(GgsqlError::validation(format!(
                     "Cannot coerce column '{}' of type {:?} to datetime",
                     column_name, dtype
                 )));
@@ -878,7 +878,7 @@ pub fn coerce_column_to_type(
             // unit.
             DataType::Time32(_) | DataType::Time64(_) => {
                 cast_array(column, &DataType::Time64(TimeUnit::Nanosecond)).map_err(|e| {
-                    GgsqlError::ValidationError(format!(
+                    GgsqlError::validation(format!(
                         "Cannot coerce column '{}' from {:?} to time: {}",
                         column_name, dtype, e
                     ))
@@ -899,7 +899,7 @@ pub fn coerce_column_to_type(
                                         _ => None,
                                     })
                                     .ok_or_else(|| {
-                                        GgsqlError::ValidationError(format!(
+                                        GgsqlError::validation(format!(
                                             "Column '{}' row {}: Cannot coerce string '{}' to time (expected HH:MM:SS)",
                                             column_name, idx, s
                                         ))
@@ -912,7 +912,7 @@ pub fn coerce_column_to_type(
                 cast_array(&i64_arr, &DataType::Time64(TimeUnit::Nanosecond))?
             }
             _ => {
-                return Err(GgsqlError::ValidationError(format!(
+                return Err(GgsqlError::validation(format!(
                     "Cannot coerce column '{}' of type {:?} to time",
                     column_name, dtype
                 )));
@@ -920,7 +920,7 @@ pub fn coerce_column_to_type(
         },
 
         ArrayElementType::String => cast_array(column, &DataType::Utf8).map_err(|e| {
-            GgsqlError::ValidationError(format!(
+            GgsqlError::validation(format!(
                 "Cannot coerce column '{}' to string: {}",
                 column_name, e
             ))
@@ -929,7 +929,7 @@ pub fn coerce_column_to_type(
 
     // Replace the column in the DataFrame
     df.with_column(column_name, new_array)
-        .map_err(|e| GgsqlError::ValidationError(format!("Failed to replace column: {}", e)))
+        .map_err(|e| GgsqlError::validation(format!("Failed to replace column: {}", e)))
 }
 
 /// Coerce columns mapped to an aesthetic in all relevant DataFrames.
@@ -1160,9 +1160,7 @@ pub fn resolve_scales(spec: &mut Plot, data_map: &mut HashMap<String, DataFrame>
             // Use unified resolve method (includes resolve_output_range)
             let display_aes = aesthetic_ctx.map_internal_to_user(&aesthetic);
             st.resolve(&mut spec.scales[idx], &context, &aesthetic)
-                .map_err(|e| {
-                    GgsqlError::ValidationError(format!("Scale '{}': {}", display_aes, e))
-                })?;
+                .map_err(|e| GgsqlError::validation(format!("Scale '{}': {}", display_aes, e)))?;
         }
     }
 
@@ -1297,7 +1295,7 @@ fn resolve_panel_scales(
                 let display_aes = aesthetic_ctx.map_internal_to_user(aesthetic);
                 st.resolve(&mut panel_scale, &context, aesthetic)
                     .map_err(|e| {
-                        GgsqlError::ValidationError(format!("Scale '{}': {}", display_aes, e))
+                        GgsqlError::validation(format!("Scale '{}': {}", display_aes, e))
                     })?;
 
                 // Keep the panel's categories in the *global* domain order, so
@@ -1667,7 +1665,7 @@ pub fn apply_oob_to_column_numeric(
 
     // Try to cast column to f64 for comparison
     let f64_col = cast_array(col, &DataType::Float64).map_err(|_| {
-        GgsqlError::ValidationError(format!(
+        GgsqlError::validation(format!(
             "Cannot apply oob to non-numeric column '{}'",
             col_name
         ))

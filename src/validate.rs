@@ -102,7 +102,7 @@ impl Diagnostics {
             .map(|e| e.message())
             .collect::<Vec<_>>()
             .join("\n");
-        Err(GgsqlError::ValidationError(message))
+        Err(GgsqlError::validation(message))
     }
 
     /// Merge another step's diagnostics into this one.
@@ -198,13 +198,12 @@ pub fn validate_plot(source_tree: &SourceTree, plot: &Plot) -> Diagnostics {
             .map(|(i, _)| i)
             .collect();
         if unsourced.len() == plot.layers.len() {
-            diagnostics.push_error(GgsqlError::ValidationError(
-                "no data source: add a SQL query before VISUALISE (or a FROM to each layer)"
-                    .to_string(),
+            diagnostics.push_error(GgsqlError::validation(
+                "no data source: add a SQL query before VISUALISE (or a FROM to each layer)",
             ));
         } else if !unsourced.is_empty() {
             let indices: Vec<usize> = unsourced.into_iter().map(|i| i + 1).collect();
-            diagnostics.push_error(GgsqlError::ValidationError(format!(
+            diagnostics.push_error(GgsqlError::validation(format!(
                 "Layer {}: no data source: add a FROM to the layer, or a SQL query before VISUALISE",
                 crate::and_list(&indices)
             )));
@@ -213,7 +212,7 @@ pub fn validate_plot(source_tree: &SourceTree, plot: &Plot) -> Diagnostics {
 
     // Layers, facet, scales.
     for message in plot.validate() {
-        diagnostics.push_error(GgsqlError::ValidationError(message));
+        diagnostics.push_error(GgsqlError::validation(message));
     }
 
     diagnostics
@@ -228,14 +227,14 @@ pub fn validate_table(source_tree: &SourceTree, table: &Table) -> Diagnostics {
     // SQL.
     let sql_part = source_tree.extract_sql().unwrap_or_default();
     if sql_part.trim().is_empty() {
-        diagnostics.push_error(GgsqlError::ValidationError(
-            "TABULATE has no data source: add a FROM, or a SQL query before it".to_string(),
+        diagnostics.push_error(GgsqlError::validation(
+            "TABULATE has no data source: add a FROM, or a SQL query before it",
         ));
     }
 
     // Settings, spanner ids, boundaries, operations.
     for message in table.validate() {
-        diagnostics.push_error(GgsqlError::ValidationError(message));
+        diagnostics.push_error(GgsqlError::validation(message));
     }
 
     diagnostics

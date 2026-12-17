@@ -1186,8 +1186,8 @@ impl Writer for VegaLiteWriter {
     fn validate_plot(&self, spec: &Plot) -> Result<()> {
         // Check that we have at least one layer
         if spec.layers.is_empty() {
-            return Err(GgsqlError::ValidationError(
-                "VegaLiteWriter requires at least one layer".to_string(),
+            return Err(GgsqlError::validation(
+                "VegaLiteWriter requires at least one layer",
             ));
         }
 
@@ -1198,9 +1198,7 @@ impl Writer for VegaLiteWriter {
             // check otherwise
             layer
                 .validate_mapping(&spec.get_aesthetic_context(), true)
-                .map_err(|e| {
-                    GgsqlError::ValidationError(format!("Layer validation failed: {}", e))
-                })?;
+                .map_err(|e| GgsqlError::validation(format!("Layer validation failed: {}", e)))?;
             // Note: validate_settings() is already called during execution, before
             // internal parameters like "orientation" are set, so we don't call it here.
         }
