@@ -368,6 +368,12 @@ pub enum GgsqlError {
 
 | Method | Signature | Description |
 | ------ | --------- | ----------- |
+| `parse` | `fn parse(message) -> Self` | A parse error with no known location |
+| `parse_location` | `fn parse_location(message, lines, columns) -> Self` | A parse error at a span (0-based, half-open ranges) |
+| `validation` | `fn validation(message) -> Self` | A validation error |
+| `reader` | `fn reader(message) -> Self` | A reader error |
+| `writer` | `fn writer(message) -> Self` | A writer error |
+| `internal` | `fn internal(message) -> Self` | An internal error |
 | `message` | `fn message(&self) -> &str` | The message, without the variant's display prefix |
 
 `ErrorContext` is `#[non_exhaustive]` — growable without breaking changes

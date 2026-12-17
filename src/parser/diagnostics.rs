@@ -1,5 +1,31 @@
 //! Diagnostics for parse errors: turn tree-sitter ERROR/MISSING nodes
 //! into user-facing messages with locations.
+//!
+//! `collect` walks the tree in source order, skipping the SQL portion
+//! (whose errors are the reader's domain), and hands each ERROR node to
+//! `diagnose_error`. That is a chain of probes in precedence order: each
+//! recognises one mistake shape (a misplaced FACET BY, a missing comma, a
+//! misspelled geom type) and must decline anything a later probe reports
+//! better. The fallback derives "Expected X but found Y" from the parser's
+//! own state tables. Probes are declared below in dispatch order, each
+//! followed by its private helpers; shared helpers and the state machinery
+//! come last.
+//!
+//! Everything here matches recovery artefacts, not grammar productions:
+//! which children survive an ERROR, and where the (anonymous) clause
+//! keywords land, is tree-sitter's recovery behaviour, not something the
+//! grammar guarantees. Probes therefore lean on child patterns and source
+//! text more than on node kinds, and a grammar change can silently reroute
+//! a mistake to a different probe or to the fallback. The tests in this
+//! file pin one message per mistake shape — when the grammar moves, expect
+//! to update probes and tests together.
+//!
+//! The fallback's expected lists and the MISSING-node parentheticals come
+//! from `find_state_before`, which replays siblings through
+//! `Language::next_state` from a clause-entry state harvested off a clean
+//! parse of a fixed snippet. If the grammar breaks that snippet the
+//! harvest silently empties; `test_clause_entry_states_all_harvested`
+//! keeps that loud.
 
 use super::source_tree::NodeErrorExt;
 use crate::error::GgsqlError;

@@ -40,7 +40,7 @@ src/
 - `mod.rs` exposes `parse_query()` which builds a `Vec<Spec>` from a query string — one `Spec` per `VISUALISE`/`TABULATE` statement, in source order (`Spec::Table` for `TABULATE`, including its `TITLE`/`SPAN`/`FORMAT` clauses).
 - `source_tree.rs` is the parse-once wrapper: holds the tree-sitter `Tree`, source text, and language; offers a declarative query API (`find_node`, `find_text`, …) plus lazy `extract_sql()` / `extract_spec()` extractors (the latter covers both `VISUALISE` and `TABULATE`). It also handles the `VISUALISE FROM <source>` shorthand by injecting `SELECT * FROM <source>`.
 - `builder.rs` walks the CST and produces typed `Spec` values (`Plot`, boxed for size, or `Table`). This is where new grammar nodes become `Plot`/`Table` fields.
-- `diagnostics.rs` turns ERROR/MISSING nodes into user-facing parse messages with locations. It covers the spec side only; `SourceTree::validate()` returns what it finds (up to three).
+- `diagnostics.rs` turns ERROR/MISSING nodes into user-facing parse messages with locations. It covers the spec side only; `SourceTree::validate()` returns what it finds (up to three). Its `diagnose_error` probes run in precedence order — a probe must decline any ERROR a later probe reports better — and are declared in dispatch order.
 - `sql.rs` extracts structure from SQL fragments over the parse tree.
 
 Grammar lives in [`/tree-sitter-ggsql/`](../tree-sitter-ggsql/) — when adding syntax, edit `grammar.js`, regenerate, then teach `builder.rs` about the new nodes.
