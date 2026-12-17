@@ -88,6 +88,12 @@ impl GgsqlError {
         )
     }
 
+    /// Whether the error message contains `needle` — a test assertion helper.
+    #[cfg(test)]
+    pub(crate) fn contains(&self, needle: &str) -> bool {
+        self.message().contains(needle)
+    }
+
     /// The error message, without the variant's display prefix.
     pub fn message(&self) -> &str {
         match self {

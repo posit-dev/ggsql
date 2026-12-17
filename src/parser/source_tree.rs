@@ -85,13 +85,6 @@ impl SourceTree {
         crate::parser::diagnostics::collect(self)
             .into_iter()
             .take(3)
-            .map(|diag| {
-                GgsqlError::parse_location(
-                    diag.message,
-                    diag.line..diag.line,
-                    diag.column..diag.column,
-                )
-            })
             .collect()
     }
 
@@ -513,7 +506,7 @@ mod tests {
             .unwrap()
             .validate();
         assert_eq!(errors.len(), 2, "got: {errors:?}");
-        assert!(errors[0].message().contains("VISUALISE mappings"));
+        assert!(errors[0].contains("VISUALISE mappings"));
     }
 
     #[test]

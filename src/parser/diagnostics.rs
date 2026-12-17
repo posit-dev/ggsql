@@ -1,25 +1,14 @@
 //! Diagnostics for parse errors: turn tree-sitter ERROR/MISSING nodes
 //! into user-facing messages with locations.
 
+use crate::error::GgsqlError;
 use crate::parser::SourceTree;
 use crate::util::or_list;
 use tree_sitter::{Language, Node};
 
-/// A single parse diagnostic: a message, its 0-based position, and the
-/// offending source text (when the error spans actual text — a MISSING
-/// node has none). The position is where the parser detected the break,
-/// which for missing text is the gap's end, not necessarily the mistake.
-#[derive(Debug, Clone)]
-pub struct ParseDiagnostic {
-    pub message: String,
-    pub line: usize,
-    pub column: usize,
-    pub text: Option<String>,
-}
-
 /// Collect diagnostics for parse errors in the spec (VISUALISE/TABULATE)
 /// side of the tree, in source order.
-pub fn collect(source_tree: &SourceTree) -> Vec<ParseDiagnostic> {
+pub fn collect(source_tree: &SourceTree) -> Vec<GgsqlError> {
     let root = source_tree.tree.root_node();
     if !root.has_error() {
         return Vec::new();
@@ -33,7 +22,7 @@ pub fn collect(source_tree: &SourceTree) -> Vec<ParseDiagnostic> {
 fn collect_recursive(
     cursor: &mut tree_sitter::TreeCursor,
     source_tree: &SourceTree,
-    diagnostics: &mut Vec<ParseDiagnostic>,
+    diagnostics: &mut Vec<GgsqlError>,
 ) {
     let node = cursor.node();
 
@@ -75,10 +64,15 @@ fn collect_recursive(
     }
 }
 
+/// A parse error at a point position.
+fn diag_at(message: String, line: usize, column: usize) -> GgsqlError {
+    GgsqlError::parse_location(message, line..line, column..column)
+}
+
 // The probes below run in precedence order: a probe must decline any
 // ERROR a later probe would report better, so adding one means checking
 // what it might steal from the probes after it.
-fn diagnose_error(node: Node, source_tree: &SourceTree) -> Option<ParseDiagnostic> {
+fn diagnose_error(node: Node, source_tree: &SourceTree) -> Option<GgsqlError> {
     let pos = node.start_position();
     let language = &source_tree.language;
     let node_text = source_tree.get_text(&node);
@@ -171,12 +165,7 @@ fn diagnose_error(node: Node, source_tree: &SourceTree) -> Option<ParseDiagnosti
         format!("Expected {} but found `{}`", or_list(&expected), found)
     };
 
-    Some(ParseDiagnostic {
-        message,
-        line: pos.row,
-        column,
-        text: Some(found),
-    })
+    Some(diag_at(message, pos.row, column))
 }
 
 // Clause keywords are anonymous tokens: when recovery absorbs one into an
@@ -257,7 +246,7 @@ fn look_past_accepted_token(
 // a clause that takes LABEL; a later assignment in the list breaks and the
 // comma-led tail is ejected after a surviving label clause; or a NULL label
 // name ejects the whole query into a root ERROR.
-fn diagnose_malformed_label(node: Node, source_tree: &SourceTree) -> Option<ParseDiagnostic> {
+fn diagnose_malformed_label(node: Node, source_tree: &SourceTree) -> Option<GgsqlError> {
     let text = source_tree.get_text(&node);
     let trimmed = text.trim_start();
     let leads_label = find_keyword(trimmed, &["LABEL"]).is_some_and(|(_, off)| off == 0);
@@ -281,12 +270,14 @@ fn diagnose_malformed_label(node: Node, source_tree: &SourceTree) -> Option<Pars
         }
         let byte = node.start_byte() + offset;
         let (line, column) = position_at(&source_tree.source, byte);
-        return Some(ParseDiagnostic {
-            message: "Malformed LABEL assignment (expected `LABEL 'name' => 'value'`)".to_string(),
+        return Some(diag_at(
+            format!(
+                "Malformed LABEL assignment (expected `LABEL 'name' => 'value'`, found `{}`)",
+                truncate_text(after)
+            ),
             line,
             column,
-            text: Some(truncate_text(after)),
-        });
+        ));
     }
 
     let genuine = match node.parent()?.kind() {
@@ -306,14 +297,14 @@ fn diagnose_malformed_label(node: Node, source_tree: &SourceTree) -> Option<Pars
         }
         _ => false,
     };
-    genuine.then(|| label_diagnostic(node, &text))
+    genuine.then(|| label_diagnostic(node))
 }
 
 // Broken variable lists in FACET (`FACET a BY b`): BY out of place or left
 // dangling. A misplaced BY parses as a column name and the real variables
 // break around it; a dangling BY ejects to statement level. The keyword is
 // anonymous in error trees, so both checks read the source text.
-fn diagnose_facet_variables(node: Node, source_tree: &SourceTree) -> Option<ParseDiagnostic> {
+fn diagnose_facet_variables(node: Node, source_tree: &SourceTree) -> Option<GgsqlError> {
     let (clause, ejected) = match node.parent()?.kind() {
         "facet_clause" => (node.parent()?, false),
         "column_list" => {
@@ -329,7 +320,7 @@ fn diagnose_facet_variables(node: Node, source_tree: &SourceTree) -> Option<Pars
         _ => return None,
     };
 
-    let (message, byte, text) = if ejected
+    let (message, byte) = if ejected
         && source_tree
             .get_text(&node)
             .trim()
@@ -339,7 +330,6 @@ fn diagnose_facet_variables(node: Node, source_tree: &SourceTree) -> Option<Pars
         (
             "`BY` must be followed by a facet variable (`FACET a BY b`)".to_string(),
             node.start_byte(),
-            None,
         )
     } else {
         // A word BY in a clause with no facet_by node is out of place —
@@ -359,7 +349,6 @@ fn diagnose_facet_variables(node: Node, source_tree: &SourceTree) -> Option<Pars
             (
                 "`BY` comes between the two FACET variable lists (`FACET a BY b`)".to_string(),
                 clause.start_byte() + offset,
-                None,
             )
         } else if ejected {
             // Junk after a complete facet clause (`FACET WRAP foo 1`, where
@@ -374,7 +363,6 @@ fn diagnose_facet_variables(node: Node, source_tree: &SourceTree) -> Option<Pars
                     "FACET variables must be column names, separated by commas (found `{found}`)"
                 ),
                 node.start_byte(),
-                Some(found),
             )
         } else {
             return None;
@@ -382,12 +370,7 @@ fn diagnose_facet_variables(node: Node, source_tree: &SourceTree) -> Option<Pars
     };
 
     let (line, column) = position_at(&source_tree.source, byte);
-    Some(ParseDiagnostic {
-        message,
-        line,
-        column,
-        text,
-    })
+    Some(diag_at(message, line, column))
 }
 
 // Recovery can re-anchor a single-value clause on the wrong token: in
@@ -396,7 +379,7 @@ fn diagnose_facet_variables(node: Node, source_tree: &SourceTree) -> Option<Pars
 // The clause then holds an ERROR followed by the re-anchored value node.
 // The combination is invalid whichever token was intended, so name the
 // whole span rather than guess.
-fn diagnose_reanchored_value(node: Node, source_tree: &SourceTree) -> Option<ParseDiagnostic> {
+fn diagnose_reanchored_value(node: Node, source_tree: &SourceTree) -> Option<GgsqlError> {
     // Fire only when the junk leads with a value valid for the clause —
     // otherwise the generic "Expected a geom type" is already accurate
     // (`DRAW foo point`).
@@ -442,21 +425,17 @@ fn diagnose_reanchored_value(node: Node, source_tree: &SourceTree) -> Option<Par
     };
     let found = truncate_text(source_tree.source[span_start..span_end].trim());
     let (line, column) = position_at(&source_tree.source, span_start);
-    Some(ParseDiagnostic {
-        message: format!("{clause_keyword} takes {what} (found `{found}`)"),
+    Some(diag_at(
+        format!("{clause_keyword} takes {what} (found `{found}`)"),
         line,
         column,
-        text: Some(found),
-    })
+    ))
 }
 
 // A scale subclause keyword left without its value. `SCALE x TYPE`
 // re-anchors the keyword as the scale's aesthetic target inside the
 // clause; `SCALE x FROM` ejects the bare keyword to statement level.
-fn diagnose_dangling_scale_keyword(
-    node: Node,
-    source_tree: &SourceTree,
-) -> Option<ParseDiagnostic> {
+fn diagnose_dangling_scale_keyword(node: Node, source_tree: &SourceTree) -> Option<GgsqlError> {
     const SCALE_KEYWORD_VALUES: &[(&str, &str)] = &[
         ("TYPE", "a scale type (`SCALE x TYPE continuous`)"),
         ("FROM", "an array (`SCALE x FROM [0, 1]`)"),
@@ -483,12 +462,11 @@ fn diagnose_dangling_scale_keyword(
         _ => return None,
     };
     let (line, column) = position_at(&source_tree.source, byte);
-    Some(ParseDiagnostic {
-        message: format!("`{kw}` must be followed by {expectation}"),
+    Some(diag_at(
+        format!("`{kw}` must be followed by {expectation}"),
         line,
         column,
-        text: None,
-    })
+    ))
 }
 
 // The inner clause of the statement an ejected ERROR follows, when that
@@ -515,14 +493,13 @@ fn last_clause_inner(statement: Node) -> Option<Node> {
         .and_then(|c| c.named_child(0))
 }
 
-fn label_diagnostic(node: Node, text: &str) -> ParseDiagnostic {
+fn label_diagnostic(node: Node) -> GgsqlError {
     let pos = node.start_position();
-    ParseDiagnostic {
-        message: "Malformed LABEL assignment (expected `LABEL 'name' => 'value'`)".to_string(),
-        line: pos.row,
-        column: pos.column,
-        text: Some(truncate_text(text)),
-    }
+    diag_at(
+        "Malformed LABEL assignment (expected `LABEL 'name' => 'value'`)".to_string(),
+        pos.row,
+        pos.column,
+    )
 }
 
 // An assignment without `=>` (`TITLE main 'x'`, `SETTING size 2`) breaks its
@@ -531,7 +508,7 @@ fn label_diagnostic(node: Node, text: &str) -> ParseDiagnostic {
 // children with no clause wrapper. A break before another assignment stays
 // inside the clause: the ERROR sits in the assignment or clause itself.
 // Anchored at the value, where the `=>` is missing.
-fn diagnose_missing_arrow(node: Node, source_tree: &SourceTree) -> Option<ParseDiagnostic> {
+fn diagnose_missing_arrow(node: Node, source_tree: &SourceTree) -> Option<GgsqlError> {
     // Name node kind, its clause wrapper, the subject phrase, and — when the
     // value grammar is closed — what a broken value should be told to be.
     const ARROW_ASSIGNMENTS: [(&str, &str, &str, Option<&str>); 2] = [
@@ -595,24 +572,20 @@ fn diagnose_missing_arrow(node: Node, source_tree: &SourceTree) -> Option<ParseD
     let between = &source_tree.source[name_node.end_byte()..value.start_byte()];
     if between.contains("=>") {
         let expectation = value_expectation?;
-        return Some(ParseDiagnostic {
-            message: format!(
-                "{subject} assignment `{name}` expects {expectation} (found `{found_text}`)"
-            ),
-            line: pos.row,
-            column: pos.column,
-            text: Some(found_text),
-        });
+        return Some(diag_at(
+            format!("{subject} assignment `{name}` expects {expectation} (found `{found_text}`)"),
+            pos.row,
+            pos.column,
+        ));
     }
 
-    Some(ParseDiagnostic {
-        message: format!(
+    Some(diag_at(
+        format!(
             "{subject} assignment `{name}` requires `=>` before its value (found `{found_text}`)"
         ),
-        line: pos.row,
-        column: pos.column,
-        text: Some(found_text),
-    })
+        pos.row,
+        pos.column,
+    ))
 }
 
 // SQL expressions where the grammar expects a column name — in a mapping
@@ -620,10 +593,7 @@ fn diagnose_missing_arrow(node: Node, source_tree: &SourceTree) -> Option<ParseD
 // REMAPPING) or a column list (FORMAT, SPAN, SUMMARISE, FACET,
 // PARTITION BY). The parse breaks in one of several shapes, described at
 // each block below; anything else falls through to the generic message.
-fn diagnose_expression_as_column_name(
-    node: Node,
-    source_tree: &SourceTree,
-) -> Option<ParseDiagnostic> {
+fn diagnose_expression_as_column_name(node: Node, source_tree: &SourceTree) -> Option<GgsqlError> {
     const SPEC_STATEMENTS: [(&str, &str, &str); 2] = [
         (
             "visualise_statement",
@@ -672,12 +642,11 @@ fn diagnose_expression_as_column_name(
             let subject = enclosing_subject(anchor, &LIST_SUBJECTS).unwrap_or(fallback_subject);
             let pos = anchor.start_position();
             let text = truncate_text(&source_tree.get_text(&anchor));
-            return Some(ParseDiagnostic {
-                message: expression_as_column_message(subject, &text),
-                line: pos.row,
-                column: pos.column,
-                text: Some(text),
-            });
+            return Some(diag_at(
+                expression_as_column_message(subject, &text),
+                pos.row,
+                pos.column,
+            ));
         }
     }
 
@@ -693,12 +662,11 @@ fn diagnose_expression_as_column_name(
     if !top_level && looks_like_expression(&error_text) {
         if let Some(subject) = enclosing_subject(node, &LIST_SUBJECTS) {
             let pos = node.start_position();
-            return Some(ParseDiagnostic {
-                message: expression_as_column_message(subject, &error_text),
-                line: pos.row,
-                column: pos.column,
-                text: Some(error_text),
-            });
+            return Some(diag_at(
+                expression_as_column_message(subject, &error_text),
+                pos.row,
+                pos.column,
+            ));
         }
     }
 
@@ -717,12 +685,11 @@ fn diagnose_expression_as_column_name(
         let anchor = last_list_name(prev?)?;
         let subject = enclosing_subject(anchor, &COLUMN_LIST_CLAUSES)?;
         let pos = node.start_position();
-        return Some(ParseDiagnostic {
-            message: expression_as_column_message(subject, &error_text),
-            line: pos.row,
-            column: pos.column,
-            text: Some(error_text),
-        });
+        return Some(diag_at(
+            expression_as_column_message(subject, &error_text),
+            pos.row,
+            pos.column,
+        ));
     }
 
     None
@@ -766,10 +733,7 @@ fn family_exclusions(node: Node) -> Option<&'static [&'static str]> {
 // in-statement ERROR where recovery swallowed completed subtrees and the
 // keyword sits somewhere inside (`SUMMARISE mean OF a`, `PROJECT TO
 // polar`).
-fn diagnose_cross_statement_clause(
-    node: Node,
-    source_tree: &SourceTree,
-) -> Option<ParseDiagnostic> {
+fn diagnose_cross_statement_clause(node: Node, source_tree: &SourceTree) -> Option<GgsqlError> {
     let parent = node.parent()?;
     let text = source_tree.get_text(&node);
     let (this, other, wrong, search, base, leading_only) = match parent.kind() {
@@ -789,8 +753,8 @@ fn diagnose_cross_statement_clause(
     let (word, offset) =
         find_keyword(search, wrong).filter(|(_, offset)| !leading_only || *offset == 0)?;
     let (line, column) = position_at(&source_tree.source, node.start_byte() + base + offset);
-    Some(ParseDiagnostic {
-        message: format!(
+    Some(diag_at(
+        format!(
             "{} is a {} clause — it isn't valid in a {} statement",
             word.to_uppercase(),
             other,
@@ -798,8 +762,7 @@ fn diagnose_cross_statement_clause(
         ),
         line,
         column,
-        text: Some(truncate_text(text[base + offset..].trim())),
-    })
+    ))
 }
 
 // An ERROR whose surroundings parse cleanly once a single comma is inserted
@@ -807,7 +770,7 @@ fn diagnose_cross_statement_clause(
 // assignments back to back, …). Try each whitespace gap between the
 // neighbouring siblings and reparse; the clean reparse is what makes the
 // report trustworthy, so no per-list table is needed.
-fn diagnose_missing_comma(node: Node, source_tree: &SourceTree) -> Option<ParseDiagnostic> {
+fn diagnose_missing_comma(node: Node, source_tree: &SourceTree) -> Option<GgsqlError> {
     const MAX_REGION: usize = 200;
 
     let source = &source_tree.source;
@@ -877,12 +840,11 @@ fn diagnose_missing_comma(node: Node, source_tree: &SourceTree) -> Option<ParseD
                 };
                 if !comma_in_sql && !tree.root().has_error() {
                     let (line, column) = position_at(source, start + j);
-                    return Some(ParseDiagnostic {
-                        message: format!("Missing `,` between `{left}` and `{right}`"),
+                    return Some(diag_at(
+                        format!("Missing `,` between `{left}` and `{right}`"),
                         line,
                         column,
-                        text: None,
-                    });
+                    ));
                 }
             }
         }
@@ -895,7 +857,7 @@ fn diagnose_missing_comma(node: Node, source_tree: &SourceTree) -> Option<ParseD
 // sits where the open-vocabulary operation goes, so recovery accepts the
 // typo as the operation and ejects the real one into an ERROR. Report the
 // typo, not the ejected victim.
-fn diagnose_summarise_scope_typo(node: Node, source_tree: &SourceTree) -> Option<ParseDiagnostic> {
+fn diagnose_summarise_scope_typo(node: Node, source_tree: &SourceTree) -> Option<GgsqlError> {
     let clause = node.parent()?;
     if clause.kind() != "summarise_clause" {
         return None;
@@ -904,18 +866,17 @@ fn diagnose_summarise_scope_typo(node: Node, source_tree: &SourceTree) -> Option
     let word = source_tree.get_text(&operation);
     let suggestion = crate::error::suggest(&word, &["group", "grand"])?;
     let (line, column) = position_at(&source_tree.source, operation.start_byte());
-    Some(ParseDiagnostic {
-        message: format!("Unknown summarise scope `{word}` — did you mean `{suggestion}`?"),
+    Some(diag_at(
+        format!("Unknown summarise scope `{word}` — did you mean `{suggestion}`?"),
         line,
         column,
-        text: Some(word),
-    })
+    ))
 }
 
 // A misspelled FORMAT target (`FORMAT BODDY a`). The target vocabulary
 // overlaps the column-list grammar, so recovery swallows the typo as the
 // first column and ejects the real column list to statement level.
-fn diagnose_format_target_typo(node: Node, source_tree: &SourceTree) -> Option<ParseDiagnostic> {
+fn diagnose_format_target_typo(node: Node, source_tree: &SourceTree) -> Option<GgsqlError> {
     let clause = ejected_tail_clause(node, &["format_clause"])?;
     // A clause that has its target broke somewhere else.
     let mut cursor = clause.walk();
@@ -933,12 +894,11 @@ fn diagnose_format_target_typo(node: Node, source_tree: &SourceTree) -> Option<P
     let word = source_tree.get_text(&first);
     let suggestion = crate::error::suggest(&word, &["any", "body", "stub"])?;
     let (line, column) = position_at(&source_tree.source, first.start_byte());
-    Some(ParseDiagnostic {
-        message: format!("Unknown format target `{word}` — did you mean `{suggestion}`?"),
+    Some(diag_at(
+        format!("Unknown format target `{word}` — did you mean `{suggestion}`?"),
         line,
         column,
-        text: Some(word),
-    })
+    ))
 }
 
 // Keyword -> (value label, valid spellings) for diagnose_misspelled_value.
@@ -983,7 +943,7 @@ const MISSPELLABLE_VALUES: &[(&str, &str, &[&str])] = &[
 // Recovery keeps the word as an identifier child of the ERROR or
 // re-anchors it as the node right after; the last clause keyword in the
 // ERROR text names the vocabulary the value belongs to.
-fn diagnose_misspelled_value(node: Node, source_tree: &SourceTree) -> Option<ParseDiagnostic> {
+fn diagnose_misspelled_value(node: Node, source_tree: &SourceTree) -> Option<GgsqlError> {
     let parent = node.parent()?.kind();
     if !(parent == "query" || parent.ends_with("_clause") || parent.ends_with("_statement")) {
         return None;
@@ -1037,12 +997,11 @@ fn diagnose_misspelled_value(node: Node, source_tree: &SourceTree) -> Option<Par
     for (word, byte) in candidates {
         if let Some(suggestion) = crate::error::suggest(&word, names) {
             let (line, column) = position_at(&source_tree.source, byte);
-            return Some(ParseDiagnostic {
-                message: format!("Unknown {label} `{word}` — did you mean `{suggestion}`?"),
+            return Some(diag_at(
+                format!("Unknown {label} `{word}` — did you mean `{suggestion}`?"),
                 line,
                 column,
-                text: Some(word),
-            });
+            ));
         }
     }
     None
@@ -1111,16 +1070,11 @@ const DANGLING_AS_MESSAGE: &str =
 // clause can't close without a mapping list and wraps the AS itself), or
 // the AS ended up as the last implicit mapping of the preceding statement
 // and the ERROR holds the aesthetic name after it.
-fn diagnose_dangling_as(node: Node, source_tree: &SourceTree) -> Option<ParseDiagnostic> {
+fn diagnose_dangling_as(node: Node, source_tree: &SourceTree) -> Option<GgsqlError> {
     let text = source_tree.get_text(&node);
     if text.trim().eq_ignore_ascii_case("as") && node.parent()?.kind() == "mapping_clause" {
         let pos = node.start_position();
-        return Some(ParseDiagnostic {
-            message: DANGLING_AS_MESSAGE.into(),
-            line: pos.row,
-            column: pos.column,
-            text: Some(text.trim().to_string()),
-        });
+        return Some(diag_at(DANGLING_AS_MESSAGE.into(), pos.row, pos.column));
     }
 
     // Only a lone identifier — anything richer isn't the aesthetic name
@@ -1148,12 +1102,7 @@ fn diagnose_dangling_as(node: Node, source_tree: &SourceTree) -> Option<ParseDia
         return None;
     }
     let pos = as_node.start_position();
-    Some(ParseDiagnostic {
-        message: DANGLING_AS_MESSAGE.into(),
-        line: pos.row,
-        column: pos.column,
-        text: Some(source_tree.get_text(&as_node)),
-    })
+    Some(diag_at(DANGLING_AS_MESSAGE.into(), pos.row, pos.column))
 }
 
 fn is_bare_word(text: &str) -> bool {
@@ -1164,7 +1113,7 @@ fn is_bare_word(text: &str) -> bool {
 // single_source_from (shared by VISUALISE and TABULATE) or a layer's FROM
 // in a MAPPING clause. Joins, comma lists and aliases break the parse in
 // one of the shapes described at each block below.
-fn diagnose_from_source(node: Node, source_tree: &SourceTree) -> Option<ParseDiagnostic> {
+fn diagnose_from_source(node: Node, source_tree: &SourceTree) -> Option<GgsqlError> {
     // Junk inside the source construct: the ERROR sits under
     // single_source_from — before the recovered `source` field (`FROM a
     // JOIN b ON ...`, `FROM a, b`, `FROM a b`) or within its dotted name
@@ -1230,12 +1179,11 @@ fn diagnose_from_source(node: Node, source_tree: &SourceTree) -> Option<ParseDia
             if !from.has_error() && from.end_byte() == node.end_byte() {
                 let pos = from.end_position();
                 let found = truncate_text(source_tree.source[from.end_byte()..].trim());
-                return Some(ParseDiagnostic {
-                    message: from_message(from_subject(from), &found),
-                    line: pos.row,
-                    column: pos.column,
-                    text: Some(found),
-                });
+                return Some(diag_at(
+                    from_message(from_subject(from), &found),
+                    pos.row,
+                    pos.column,
+                ));
             }
         }
     }
@@ -1277,18 +1225,13 @@ fn from_source_diagnostic(
     construct_end: usize,
     subject: &str,
     source_tree: &SourceTree,
-) -> ParseDiagnostic {
+) -> GgsqlError {
     let pos = node.start_position();
     // Span to the end of the recovered construct, so the found text shows
     // everything the user wrote after FROM, not just where the parse broke.
     let end = node.end_byte().max(construct_end);
     let found = truncate_text(&source_tree.source[node.start_byte()..end]);
-    ParseDiagnostic {
-        message: from_message(subject, &found),
-        line: pos.row,
-        column: pos.column,
-        text: Some(found),
-    }
+    diag_at(from_message(subject, &found), pos.row, pos.column)
 }
 
 // The column_list clauses, with the subject phrase for each. The trailing
@@ -1401,7 +1344,7 @@ fn expression_as_column_message(subject: &str, found: &str) -> String {
 // parser as a zero-width value node whose MISSING token is not reachable
 // through the child API, so detect it from the assignment parent. A typed
 // `NULL` is four bytes wide and never matches.
-fn diagnose_empty_value(node: Node, source_tree: &SourceTree) -> Option<ParseDiagnostic> {
+fn diagnose_empty_value(node: Node, source_tree: &SourceTree) -> Option<GgsqlError> {
     let clause = match node.kind() {
         "title_assignment" => "TITLE assignment",
         "label_assignment" => "LABEL assignment",
@@ -1420,15 +1363,10 @@ fn diagnose_empty_value(node: Node, source_tree: &SourceTree) -> Option<ParseDia
         Some(name) => format!("{clause} `{name}` requires a value"),
         None => format!("{clause} requires a value"),
     };
-    Some(ParseDiagnostic {
-        message,
-        line: pos.row,
-        column: pos.column,
-        text: None,
-    })
+    Some(diag_at(message, pos.row, pos.column))
 }
 
-fn diagnose_missing(node: Node, language: &Language) -> Option<ParseDiagnostic> {
+fn diagnose_missing(node: Node, language: &Language) -> Option<GgsqlError> {
     let pos = node.start_position();
     let kind_display = friendly_kind(node);
 
@@ -1447,12 +1385,7 @@ fn diagnose_missing(node: Node, language: &Language) -> Option<ParseDiagnostic> 
         format!("Missing {} (expected {})", kind_display, or_list(&expected))
     };
 
-    Some(ParseDiagnostic {
-        message,
-        line: pos.row,
-        column: pos.column,
-        text: None,
-    })
+    Some(diag_at(message, pos.row, pos.column))
 }
 
 // Walk backwards through siblings to find the parse state just before the
@@ -1766,25 +1699,24 @@ const INCOMPLETE_CLAUSES: [(&str, &str, &str); 12] = [
 ];
 
 // A bare clause keyword at end of input (`VISUALISE a AS x SCALE`).
-fn diagnose_incomplete_clause(node: Node, source_tree: &SourceTree) -> Option<ParseDiagnostic> {
+fn diagnose_incomplete_clause(node: Node, source_tree: &SourceTree) -> Option<GgsqlError> {
     let remaining = source_tree.source[node.start_byte()..].trim();
     let (keyword, _, template) = INCOMPLETE_CLAUSES
         .iter()
         .find(|(keyword, _, _)| remaining.eq_ignore_ascii_case(keyword))?;
     let pos = node.start_position();
-    Some(ParseDiagnostic {
-        message: template.replace("{}", &keyword.to_uppercase()),
-        line: pos.row,
-        column: pos.column,
-        text: Some(truncate_text(&source_tree.get_text(&node))),
-    })
+    Some(diag_at(
+        template.replace("{}", &keyword.to_uppercase()),
+        pos.row,
+        pos.column,
+    ))
 }
 
 // A clause keyword left as anonymous debris inside an ERROR: recovery never
 // built a clause around it (`SUMMARISE GRAND MEAN a`, missing OF, swallows
 // the whole query). Runs late — a keyword inside a misspelling's ERROR
 // (`DRAW ponit`) belongs to the misspelling diagnostic.
-fn diagnose_clause_keyword_debris(node: Node, source_tree: &SourceTree) -> Option<ParseDiagnostic> {
+fn diagnose_clause_keyword_debris(node: Node, source_tree: &SourceTree) -> Option<GgsqlError> {
     let text = source_tree.get_text(&node);
     // A stranded keyword has no named node of its own; an occurrence covered
     // by one — an identifier, a string, or the clause that formed around
@@ -1818,12 +1750,11 @@ fn diagnose_clause_keyword_debris(node: Node, source_tree: &SourceTree) -> Optio
             continue;
         }
         let (line, column) = position_at(&source_tree.source, abs_start);
-        return Some(ParseDiagnostic {
-            message: template.replace("{}", &word.to_uppercase()),
+        return Some(diag_at(
+            template.replace("{}", &word.to_uppercase()),
             line,
             column,
-            text: Some(word.to_string()),
-        });
+        ));
     }
     None
 }
@@ -1867,9 +1798,19 @@ fn truncate_text(text: &str) -> String {
 mod tests {
     use super::*;
 
-    fn collect_diagnostics(source: &str) -> Vec<ParseDiagnostic> {
+    fn collect_diagnostics(source: &str) -> Vec<GgsqlError> {
         let tree = SourceTree::new(source).unwrap();
         collect(&tree)
+    }
+
+    fn position(diag: &GgsqlError) -> (usize, usize) {
+        match diag {
+            GgsqlError::ParseError(_, ctx) => {
+                let loc = ctx.location.as_ref().expect("a located parse error");
+                (loc.line.start, loc.column.start)
+            }
+            _ => panic!("expected a parse error"),
+        }
     }
 
     #[test]
@@ -1887,11 +1828,9 @@ mod tests {
             collect_diagnostics("SELECT * FROM t VISUALISE a AS x DRAW point TITLE main =>");
         assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
         assert!(
-            diags[0]
-                .message
-                .contains("TITLE assignment `main` requires a value"),
+            diags[0].contains("TITLE assignment `main` requires a value"),
             "got: {}",
-            diags[0].message
+            diags[0].message()
         );
     }
 
@@ -1902,9 +1841,9 @@ mod tests {
         );
         assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
         assert!(
-            diags[0].message.contains("TITLE assignment `main`"),
+            diags[0].contains("TITLE assignment `main`"),
             "got: {}",
-            diags[0].message
+            diags[0].message()
         );
     }
 
@@ -1914,11 +1853,9 @@ mod tests {
             collect_diagnostics("SELECT * FROM t VISUALISE a AS x DRAW point SCALE x LABEL 'a' =>");
         assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
         assert!(
-            diags[0]
-                .message
-                .contains("LABEL assignment `'a'` requires a value"),
+            diags[0].contains("LABEL assignment `'a'` requires a value"),
             "got: {}",
-            diags[0].message
+            diags[0].message()
         );
     }
 
@@ -1928,9 +1865,9 @@ mod tests {
             collect_diagnostics("SELECT * FROM t VISUALISE a AS x DRAW point SETTING size =>");
         assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
         assert!(
-            diags[0].message.contains("SETTING `size` requires a value"),
+            diags[0].contains("SETTING `size` requires a value"),
             "got: {}",
-            diags[0].message
+            diags[0].message()
         );
     }
 
@@ -1945,10 +1882,10 @@ mod tests {
     fn test_missing_geom_type() {
         let diags = collect_diagnostics("SELECT * FROM t VISUALISE DRAW");
         assert!(!diags.is_empty(), "should produce diagnostics");
-        let msg = &diags[0].message;
         assert!(
-            msg.contains("geom"),
-            "expected message about geom type, got: {msg}"
+            diags[0].contains("geom"),
+            "expected message about geom type, got: {}",
+            diags[0].message()
         );
     }
 
@@ -1975,7 +1912,7 @@ mod tests {
         ] {
             let diags = collect_diagnostics(query);
             assert_eq!(diags.len(), 1, "{query}: expected one diagnostic");
-            let msg = &diags[0].message;
+            let msg = diags[0].message();
             assert!(
                 msg.contains("Missing `,`") && msg.contains(left) && msg.contains(right),
                 "{query}: expected a missing-comma message naming `{left}` and `{right}`, got: {msg}"
@@ -1989,7 +1926,7 @@ mod tests {
         // BY, so no missing-comma report.
         let diags = collect_diagnostics("SELECT a, b FROM t VISUALISE a AS x FACET BY a, b");
         assert!(
-            !diags.iter().any(|d| d.message.contains("Missing `,`")),
+            !diags.iter().any(|d| d.contains("Missing `,`")),
             "should not report a missing comma, got: {diags:?}"
         );
     }
@@ -2004,10 +1941,10 @@ mod tests {
         ] {
             let diags = collect_diagnostics(query);
             assert_eq!(diags.len(), 1, "{query}: expected one diagnostic");
-            let msg = &diags[0].message;
             assert!(
-                msg.contains("`BY` comes between"),
-                "{query}: expected a misplaced-BY message, got: {msg}"
+                diags[0].contains("`BY` comes between"),
+                "{query}: expected a misplaced-BY message, got: {}",
+                diags[0].message()
             );
         }
     }
@@ -2016,9 +1953,7 @@ mod tests {
     fn test_dangling_facet_by() {
         let diags = collect_diagnostics("SELECT a, b FROM t VISUALISE a AS x FACET a BY");
         assert!(
-            diags
-                .iter()
-                .any(|d| d.message.contains("`BY` must be followed")),
+            diags.iter().any(|d| d.contains("`BY` must be followed")),
             "expected a dangling-BY message, got: {diags:?}"
         );
     }
@@ -2029,7 +1964,7 @@ mod tests {
         // the facet-variable diagnostics.
         let diags = collect_diagnostics("SELECT a, b FROM t VISUALISE a AS x FACET a BY b foo");
         assert!(
-            !diags.iter().any(|d| d.message.contains("BY")),
+            !diags.iter().any(|d| d.contains("BY")),
             "should not blame BY, got: {diags:?}"
         );
     }
@@ -2042,13 +1977,11 @@ mod tests {
         assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
         let d = &diags[0];
         assert!(
-            d.message.contains(
-                "FACET variables must be column names, separated by commas (found `foo 1`)"
-            ),
+            d.contains("FACET variables must be column names, separated by commas (found `foo 1`)"),
             "got: {}",
-            d.message
+            d.message()
         );
-        assert_eq!(d.text.as_deref(), Some("foo 1"));
+        assert!(d.contains("foo 1"));
     }
 
     #[test]
@@ -2059,7 +1992,7 @@ mod tests {
         assert!(
             diags
                 .iter()
-                .any(|d| d.message.contains("Missing `,` between `a` and `b`")),
+                .any(|d| d.contains("Missing `,` between `a` and `b`")),
             "got: {diags:?}"
         );
     }
@@ -2072,9 +2005,9 @@ mod tests {
             collect_diagnostics("SELECT a FROM t VISUALISE a AS x SCALE x TO foo FROM [0, 1]");
         assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
         assert!(
-            diags[0].message.ends_with("found `foo`"),
+            diags[0].message().ends_with("found `foo`"),
             "got: {}",
-            diags[0].message
+            diags[0].message()
         );
     }
 
@@ -2085,12 +2018,11 @@ mod tests {
         assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
         let d = &diags[0];
         assert!(
-            d.message
-                .contains("DRAW takes a single geom type (found `point foo bar`)"),
+            d.contains("DRAW takes a single geom type (found `point foo bar`)"),
             "got: {}",
-            d.message
+            d.message()
         );
-        assert_eq!(d.text.as_deref(), Some("point foo bar"));
+        assert!(d.contains("point foo bar"));
     }
 
     #[test]
@@ -2103,11 +2035,9 @@ mod tests {
             let diags = collect_diagnostics(&format!("SELECT a FROM t VISUALISE a AS x {query}"));
             assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
             assert!(
-                diags[0]
-                    .message
-                    .contains(&format!("DRAW takes a single geom type (found `{found}`)")),
+                diags[0].contains(&format!("DRAW takes a single geom type (found `{found}`)")),
                 "got: {}",
-                diags[0].message
+                diags[0].message()
             );
         }
     }
@@ -2118,9 +2048,7 @@ mod tests {
         // message is already accurate.
         let diags = collect_diagnostics("SELECT a FROM t VISUALISE a AS x DRAW foo point");
         assert!(
-            diags
-                .iter()
-                .any(|d| d.message.contains("Expected a geom type")),
+            diags.iter().any(|d| d.contains("Expected a geom type")),
             "got: {diags:?}"
         );
     }
@@ -2131,11 +2059,9 @@ mod tests {
             collect_diagnostics("SELECT a FROM t VISUALISE a AS x DRAW point PROJECT TO foo bar");
         assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
         assert!(
-            diags[0]
-                .message
-                .contains("PROJECT takes a single projection target (found `foo bar`)"),
+            diags[0].contains("PROJECT takes a single projection target (found `foo bar`)"),
             "got: {}",
-            diags[0].message
+            diags[0].message()
         );
     }
 
@@ -2149,11 +2075,9 @@ mod tests {
             let diags = collect_diagnostics(&format!("SELECT a FROM t VISUALISE a AS x {query}"));
             assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
             assert!(
-                diags[0]
-                    .message
-                    .contains(&format!("`{kw}` must be followed by {expectation}")),
+                diags[0].contains(&format!("`{kw}` must be followed by {expectation}")),
                 "got: {}",
-                diags[0].message
+                diags[0].message()
             );
         }
     }
@@ -2166,13 +2090,13 @@ mod tests {
             let diags = collect_diagnostics(&format!("SELECT a FROM t VISUALISE a AS x {query}"));
             assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
             assert!(
-                diags[0].message.contains(&format!(
+                diags[0].contains(&format!(
                     "Unknown geom type `{word}` — did you mean `point`?"
                 )),
                 "got: {}",
-                diags[0].message
+                diags[0].message()
             );
-            assert_eq!(diags[0].text.as_deref(), Some(word));
+            assert!(diags[0].contains(word));
         }
     }
 
@@ -2181,11 +2105,9 @@ mod tests {
         let diags = collect_diagnostics("SELECT a FROM t VISUALISE a AS x SCALE x TYPE continuos");
         assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
         assert!(
-            diags[0]
-                .message
-                .contains("Unknown scale type `continuos` — did you mean `continuous`?"),
+            diags[0].contains("Unknown scale type `continuos` — did you mean `continuous`?"),
             "got: {}",
-            diags[0].message
+            diags[0].message()
         );
     }
 
@@ -2193,7 +2115,7 @@ mod tests {
     fn test_no_suggestion_for_distant_word() {
         let diags = collect_diagnostics("SELECT a FROM t VISUALISE a AS x DRAW banana");
         assert!(
-            diags.iter().all(|d| !d.message.contains("did you mean")),
+            diags.iter().all(|d| !d.contains("did you mean")),
             "got: {diags:?}"
         );
     }
@@ -2203,13 +2125,11 @@ mod tests {
         let diags = collect_diagnostics("SELECT a FROM t TABULATE * SUMMARISE GRANDD MEAN OF a");
         assert_eq!(diags.len(), 1, "got: {diags:?}");
         assert!(
-            diags[0]
-                .message
-                .contains("Unknown summarise scope `GRANDD` — did you mean `grand`?"),
+            diags[0].contains("Unknown summarise scope `GRANDD` — did you mean `grand`?"),
             "got: {}",
-            diags[0].message
+            diags[0].message()
         );
-        assert_eq!(diags[0].text.as_deref(), Some("GRANDD"));
+        assert!(diags[0].contains("GRANDD"));
     }
 
     // A SUMMARISE error with a valid scope is a different mistake: the probe
@@ -2218,7 +2138,7 @@ mod tests {
     fn test_summarise_scope_probe_declines_other_summarise_errors() {
         let diags = collect_diagnostics("SELECT a FROM t TABULATE * SUMMARISE GRAND MEAN a");
         assert!(
-            diags.iter().all(|d| !d.message.contains("summarise scope")),
+            diags.iter().all(|d| !d.contains("summarise scope")),
             "got: {diags:?}"
         );
     }
@@ -2228,13 +2148,11 @@ mod tests {
         let diags = collect_diagnostics("SELECT a FROM t TABULATE * FORMAT BODDY a");
         assert_eq!(diags.len(), 1, "got: {diags:?}");
         assert!(
-            diags[0]
-                .message
-                .contains("Unknown format target `BODDY` — did you mean `body`?"),
+            diags[0].contains("Unknown format target `BODDY` — did you mean `body`?"),
             "got: {}",
-            diags[0].message
+            diags[0].message()
         );
-        assert_eq!(diags[0].text.as_deref(), Some("BODDY"));
+        assert!(diags[0].contains("BODDY"));
     }
 
     // Two columns without a comma: the first is no target near-miss, so the
@@ -2243,7 +2161,7 @@ mod tests {
     fn test_format_target_probe_declines_unrelated_format_errors() {
         let diags = collect_diagnostics("SELECT a, b FROM t TABULATE * FORMAT a b");
         assert!(
-            diags.iter().all(|d| !d.message.contains("format target")),
+            diags.iter().all(|d| !d.contains("format target")),
             "got: {diags:?}"
         );
     }
@@ -2252,7 +2170,7 @@ mod tests {
     fn test_expected_list_excludes_visualise_only_clauses_in_tabulate() {
         let diags = collect_diagnostics("SELECT a FROM t TABULATE a TITLE main => 'x' foo");
         assert_eq!(diags.len(), 1, "got: {diags:?}");
-        let msg = &diags[0].message;
+        let msg = diags[0].message();
         assert!(msg.starts_with("Expected"), "got: {msg}");
         for keyword in ["DRAW", "PLACE", "SCALE", "PROJECT"] {
             assert!(!msg.contains(keyword), "got: {msg}");
@@ -2263,7 +2181,7 @@ mod tests {
     fn test_expected_list_excludes_tabulate_only_clauses_in_visualise() {
         let diags = collect_diagnostics("SELECT a FROM t VISUALISE a AS x DRAW point foo");
         assert_eq!(diags.len(), 1, "got: {diags:?}");
-        let msg = &diags[0].message;
+        let msg = diags[0].message();
         assert!(msg.starts_with("Expected"), "got: {msg}");
         for keyword in ["SPAN", "FORMAT", "SUMMARISE"] {
             assert!(!msg.contains(keyword), "got: {msg}");
@@ -2277,11 +2195,11 @@ mod tests {
         let diags = collect_diagnostics("SELECT a FROM t TABULATE a SUMMARISE GRAND MEAN a");
         assert_eq!(diags.len(), 1, "got: {diags:?}");
         assert!(
-            diags[0].message.contains("SUMMARISE requires an operation"),
+            diags[0].contains("SUMMARISE requires an operation"),
             "got: {}",
-            diags[0].message
+            diags[0].message()
         );
-        assert_eq!(diags[0].text.as_deref(), Some("SUMMARISE"));
+        assert!(diags[0].contains("SUMMARISE"));
     }
 
     #[test]
@@ -2289,9 +2207,9 @@ mod tests {
         let diags = collect_diagnostics("SELECT a FROM t TABULATE a TITLE x");
         assert_eq!(diags.len(), 1, "got: {diags:?}");
         assert!(
-            diags[0].message.contains("TITLE requires assignments"),
+            diags[0].contains("TITLE requires assignments"),
             "got: {}",
-            diags[0].message
+            diags[0].message()
         );
     }
 
@@ -2301,9 +2219,9 @@ mod tests {
     fn test_clause_keyword_debris_skips_covered_keywords() {
         let diags = collect_diagnostics("SELECT a FROM t TABULATE a SUMMARISE GRAND MEAN title");
         assert!(
-            diags[0].message.contains("SUMMARISE requires an operation"),
+            diags[0].contains("SUMMARISE requires an operation"),
             "got: {}",
-            diags[0].message
+            diags[0].message()
         );
     }
 
@@ -2312,9 +2230,9 @@ mod tests {
     fn test_clause_keyword_debris_skips_sql_keywords() {
         let diags = collect_diagnostics("SELECT span FROM t TABULATE a SUMMARISE GRAND MEAN a");
         assert!(
-            diags[0].message.contains("SUMMARISE requires an operation"),
+            diags[0].contains("SUMMARISE requires an operation"),
             "got: {}",
-            diags[0].message
+            diags[0].message()
         );
     }
 
@@ -2337,7 +2255,7 @@ mod tests {
     fn test_unexpected_token_after_draw() {
         let diags = collect_diagnostics("SELECT * FROM t VISUALISE DRAW point BLARG");
         assert!(!diags.is_empty(), "should produce diagnostics");
-        let msg = &diags[0].message;
+        let msg = diags[0].message();
         assert!(
             msg.contains("BLARG"),
             "should mention the unexpected token, got: {msg}"
@@ -2358,10 +2276,9 @@ mod tests {
         );
         assert_eq!(diags.len(), 1, "got: {diags:?}");
         assert!(
-            diags[0].message.contains("a scale type")
-                && diags[0].message.contains("an aesthetic name"),
+            diags[0].contains("a scale type") && diags[0].contains("an aesthetic name"),
             "got: {}",
-            diags[0].message
+            diags[0].message()
         );
     }
 
@@ -2370,9 +2287,9 @@ mod tests {
         let diags = collect_diagnostics("SELECT * FROM t VISUALISE a AS x DRAW foo point");
         assert_eq!(diags.len(), 1, "got: {diags:?}");
         assert!(
-            diags[0].message.contains("a geom type"),
+            diags[0].contains("a geom type"),
             "got: {}",
-            diags[0].message
+            diags[0].message()
         );
     }
 
@@ -2382,11 +2299,7 @@ mod tests {
             "SELECT * FROM t VISUALISE a AS x DRAW point SCALE x TO foo FROM [0, 1]",
         );
         assert!(!diags.is_empty());
-        assert!(
-            diags[0].message.contains("Expected"),
-            "got: {}",
-            diags[0].message
-        );
+        assert!(diags[0].contains("Expected"), "got: {}", diags[0].message());
     }
 
     #[test]
@@ -2396,13 +2309,12 @@ mod tests {
         assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
         let d = &diags[0];
         assert!(
-            d.message
-                .contains("TITLE assignment `foo` requires `=>` before its value"),
+            d.contains("TITLE assignment `foo` requires `=>` before its value"),
             "got: {}",
-            d.message
+            d.message()
         );
-        assert_eq!(d.text.as_deref(), Some("'x'"));
-        assert_eq!(d.line, 3);
+        assert!(d.contains("'x'"));
+        assert_eq!(position(d).0, 3);
     }
 
     #[test]
@@ -2412,11 +2324,9 @@ mod tests {
         );
         assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
         assert!(
-            diags[0]
-                .message
-                .contains("TITLE assignment `main` requires `=>`"),
+            diags[0].contains("TITLE assignment `main` requires `=>`"),
             "got: {}",
-            diags[0].message
+            diags[0].message()
         );
     }
 
@@ -2427,13 +2337,12 @@ mod tests {
         assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
         let d = &diags[0];
         assert!(
-            d.message
-                .contains("SETTING assignment `size` requires `=>` before its value"),
+            d.contains("SETTING assignment `size` requires `=>` before its value"),
             "got: {}",
-            d.message
+            d.message()
         );
-        assert_eq!(d.text.as_deref(), Some("2"));
-        assert_eq!(d.line, 2);
+        assert!(d.contains("2"));
+        assert_eq!(position(d).0, 2);
     }
 
     #[test]
@@ -2443,11 +2352,9 @@ mod tests {
         );
         assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
         assert!(
-            diags[0]
-                .message
-                .contains("SETTING assignment `foo` requires `=>`"),
+            diags[0].contains("SETTING assignment `foo` requires `=>`"),
             "got: {}",
-            diags[0].message
+            diags[0].message()
         );
     }
 
@@ -2459,13 +2366,12 @@ mod tests {
         assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
         let d = &diags[0];
         assert!(
-            d.message
-                .contains("SETTING assignment `size` expects a literal value (found `big`)"),
+            d.contains("SETTING assignment `size` expects a literal value (found `big`)"),
             "got: {}",
-            d.message
+            d.message()
         );
-        assert_eq!(d.text.as_deref(), Some("big"));
-        assert_eq!(d.line, 2);
+        assert!(d.contains("big"));
+        assert_eq!(position(d).0, 2);
     }
 
     #[test]
@@ -2490,11 +2396,11 @@ mod tests {
             let diags = collect_diagnostics(query);
             assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
             assert!(
-                diags[0].message.contains(&format!(
+                diags[0].contains(&format!(
                     "SETTING assignment `{name}` expects a literal value"
                 )),
                 "got: {}",
-                diags[0].message
+                diags[0].message()
             );
         }
     }
@@ -2507,11 +2413,11 @@ mod tests {
         assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
         let d = &diags[0];
         assert!(
-            d.message.contains("Malformed LABEL assignment"),
+            d.contains("Malformed LABEL assignment"),
             "got: {}",
-            d.message
+            d.message()
         );
-        assert_eq!(d.line, 3);
+        assert_eq!(position(d).0, 3);
     }
 
     #[test]
@@ -2524,12 +2430,12 @@ mod tests {
         assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
         let d = &diags[0];
         assert!(
-            d.message.contains("Malformed LABEL assignment"),
+            d.contains("Malformed LABEL assignment"),
             "got: {}",
-            d.message
+            d.message()
         );
-        assert_eq!(d.text.as_deref(), Some("NULL 'none'"));
-        assert_eq!(d.column, 52);
+        assert!(d.contains("NULL 'none'"));
+        assert_eq!(position(d).1, 52);
     }
 
     #[test]
@@ -2539,9 +2445,9 @@ mod tests {
         );
         assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
         assert!(
-            diags[0].message.contains("Malformed LABEL assignment"),
+            diags[0].contains("Malformed LABEL assignment"),
             "got: {}",
-            diags[0].message
+            diags[0].message()
         );
     }
 
@@ -2551,11 +2457,9 @@ mod tests {
             collect_diagnostics("SELECT a FROM t\nVISUALISE a AS x\nDRAW point\nTITLE foo => x");
         assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
         assert!(
-            diags[0]
-                .message
-                .contains("TITLE assignment `foo` expects a string or NULL value"),
+            diags[0].contains("TITLE assignment `foo` expects a string or NULL value"),
             "got: {}",
-            diags[0].message
+            diags[0].message()
         );
     }
 
@@ -2566,11 +2470,9 @@ mod tests {
         );
         assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
         assert!(
-            diags[0]
-                .message
-                .contains("TITLE assignment `main` requires `=>`"),
+            diags[0].contains("TITLE assignment `main` requires `=>`"),
             "got: {}",
-            diags[0].message
+            diags[0].message()
         );
     }
 
@@ -2581,11 +2483,9 @@ mod tests {
         );
         assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
         assert!(
-            diags[0]
-                .message
-                .contains("SETTING assignment `size` requires `=>`"),
+            diags[0].contains("SETTING assignment `size` requires `=>`"),
             "got: {}",
-            diags[0].message
+            diags[0].message()
         );
     }
 
@@ -2596,9 +2496,9 @@ mod tests {
         );
         assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
         assert!(
-            diags[0].message.contains("Malformed LABEL assignment"),
+            diags[0].contains("Malformed LABEL assignment"),
             "got: {}",
-            diags[0].message
+            diags[0].message()
         );
     }
 
@@ -2608,9 +2508,9 @@ mod tests {
             collect_diagnostics("SELECT a FROM t\nTABULATE a FROM t\nFORMAT a LABEL 'x' 'y'");
         assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
         assert!(
-            diags[0].message.contains("Malformed LABEL assignment"),
+            diags[0].contains("Malformed LABEL assignment"),
             "got: {}",
-            diags[0].message
+            diags[0].message()
         );
     }
 
@@ -2622,23 +2522,27 @@ mod tests {
         assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
         let d = &diags[0];
         assert!(
-            !d.message.contains("not SQL expressions"),
+            !d.contains("not SQL expressions"),
             "an array element is not a column position, got: {}",
-            d.message
+            d.message()
         );
         assert!(
-            d.message.contains("Expected") && d.message.contains("found `foo`"),
+            d.contains("Expected") && d.contains("found `foo`"),
             "got: {}",
-            d.message
+            d.message()
         );
-        assert_eq!(d.text.as_deref(), Some("foo"));
+        assert!(d.contains("foo"));
     }
 
     #[test]
     fn test_diagnostics_have_location() {
         let diags = collect_diagnostics("SELECT * FROM t\nVISUALISE DRAW point BLARG");
         assert!(!diags.is_empty());
-        assert_eq!(diags[0].line, 1, "error should be on line 1 (0-indexed)");
+        assert_eq!(
+            position(&diags[0]).0,
+            1,
+            "error should be on line 1 (0-indexed)"
+        );
     }
 
     #[test]
@@ -2652,11 +2556,7 @@ mod tests {
     fn test_incomplete_place_clause() {
         let diags = collect_diagnostics("VISUALISE PLACE");
         assert!(!diags.is_empty());
-        assert!(
-            diags[0].message.contains("geom"),
-            "got: {}",
-            diags[0].message
-        );
+        assert!(diags[0].contains("geom"), "got: {}", diags[0].message());
     }
 
     #[test]
@@ -2665,9 +2565,9 @@ mod tests {
         assert!(!diags.is_empty());
         // SCALE without an aesthetic name produces a MISSING identifier node
         assert!(
-            diags[0].message.contains("an aesthetic name"),
+            diags[0].contains("an aesthetic name"),
             "got: {}",
-            diags[0].message
+            diags[0].message()
         );
     }
 
@@ -2676,9 +2576,9 @@ mod tests {
         let diags = collect_diagnostics("TABULATE * FROM t SPAN G OVER");
         assert!(!diags.is_empty());
         assert!(
-            diags[0].message.contains("a column name"),
+            diags[0].contains("a column name"),
             "got: {}",
-            diags[0].message
+            diags[0].message()
         );
     }
 
@@ -2687,9 +2587,9 @@ mod tests {
         let diags = collect_diagnostics("TABULATE * FROM t SUMMARISE mean OF");
         assert!(!diags.is_empty());
         assert!(
-            diags[0].message.contains("a column name"),
+            diags[0].contains("a column name"),
             "got: {}",
-            diags[0].message
+            diags[0].message()
         );
     }
 
@@ -2698,9 +2598,9 @@ mod tests {
         let diags = collect_diagnostics("TABULATE * FROM t SPAN a, b UNDER");
         assert!(!diags.is_empty());
         assert!(
-            diags[0].message.contains("a spanner id"),
+            diags[0].contains("a spanner id"),
             "got: {}",
-            diags[0].message
+            diags[0].message()
         );
     }
 
@@ -2709,9 +2609,9 @@ mod tests {
         let diags = collect_diagnostics("SELECT * FROM t VISUALISE a AS x DRAW point PROJECT TO");
         assert!(!diags.is_empty());
         assert!(
-            diags[0].message.contains("a coordinate type"),
+            diags[0].contains("a coordinate type"),
             "got: {}",
-            diags[0].message
+            diags[0].message()
         );
     }
 
@@ -2720,9 +2620,9 @@ mod tests {
         let diags = collect_diagnostics("TABULATE * FROM t FORMAT");
         assert!(!diags.is_empty());
         assert!(
-            diags[0].message.contains("column names"),
+            diags[0].contains("column names"),
             "got: {}",
-            diags[0].message
+            diags[0].message()
         );
     }
 
@@ -2731,9 +2631,9 @@ mod tests {
         let diags = collect_diagnostics("TABULATE * FROM t SUMMARISE");
         assert!(!diags.is_empty());
         assert!(
-            diags[0].message.contains("operation"),
+            diags[0].contains("operation"),
             "got: {}",
-            diags[0].message
+            diags[0].message()
         );
     }
 
@@ -2742,9 +2642,9 @@ mod tests {
         let diags = collect_diagnostics("TABULATE * FROM t SPAN");
         assert!(!diags.is_empty());
         assert!(
-            diags[0].message.contains("spanner name"),
+            diags[0].contains("spanner name"),
             "got: {}",
-            diags[0].message
+            diags[0].message()
         );
     }
 
@@ -2755,11 +2655,9 @@ mod tests {
             let diags = collect_diagnostics(&source);
             assert!(!diags.is_empty());
             assert!(
-                diags[0]
-                    .message
-                    .contains(&format!("{keyword} requires mappings")),
+                diags[0].contains(&format!("{keyword} requires mappings")),
                 "got: {}",
-                diags[0].message
+                diags[0].message()
             );
         }
     }
@@ -2769,9 +2667,9 @@ mod tests {
         let diags = collect_diagnostics("SELECT * FROM t VISUALISE a AS x DRAW point TITLE");
         assert!(!diags.is_empty());
         assert!(
-            diags[0].message.contains("TITLE requires assignments"),
+            diags[0].contains("TITLE requires assignments"),
             "got: {}",
-            diags[0].message
+            diags[0].message()
         );
     }
 
@@ -2783,11 +2681,9 @@ mod tests {
             let diags = collect_diagnostics(&source);
             let keyword = tail.split(' ').next().unwrap();
             assert!(
-                diags[0]
-                    .message
-                    .contains(&format!("{keyword} is a TABULATE clause")),
+                diags[0].contains(&format!("{keyword} is a TABULATE clause")),
                 "got: {}",
-                diags[0].message
+                diags[0].message()
             );
         }
 
@@ -2796,11 +2692,11 @@ mod tests {
         let diags =
             collect_diagnostics("SELECT a FROM t VISUALISE a AS x DRAW point SUMMARISE mean OF a");
         assert!(
-            diags[0].message.contains("SUMMARISE is a TABULATE clause"),
+            diags[0].contains("SUMMARISE is a TABULATE clause"),
             "got: {}",
-            diags[0].message
+            diags[0].message()
         );
-        assert_eq!((diags[0].line, diags[0].column), (0, 44));
+        assert_eq!(position(&diags[0]), (0, 44));
     }
 
     #[test]
@@ -2810,11 +2706,9 @@ mod tests {
             let diags = collect_diagnostics(&source);
             let keyword = tail.split(' ').next().unwrap();
             assert!(
-                diags[0]
-                    .message
-                    .contains(&format!("{keyword} is a VISUALISE clause")),
+                diags[0].contains(&format!("{keyword} is a VISUALISE clause")),
                 "got: {}",
-                diags[0].message
+                diags[0].message()
             );
         }
 
@@ -2822,11 +2716,11 @@ mod tests {
         // selection, so recovery wraps it into an in-statement ERROR.
         let diags = collect_diagnostics("SELECT a FROM t TABULATE a PROJECT TO polar");
         assert!(
-            diags[0].message.contains("PROJECT is a VISUALISE clause"),
+            diags[0].contains("PROJECT is a VISUALISE clause"),
             "got: {}",
-            diags[0].message
+            diags[0].message()
         );
-        assert_eq!((diags[0].line, diags[0].column), (0, 27));
+        assert_eq!(position(&diags[0]), (0, 27));
     }
 
     #[test]
@@ -2835,21 +2729,21 @@ mod tests {
         let diags =
             collect_diagnostics("SELECT a FROM t VISUALISE a AS x DRAW point MAPPING AS color");
         assert!(
-            diags[0].message.contains("AS requires a column name"),
+            diags[0].contains("AS requires a column name"),
             "got: {}",
-            diags[0].message
+            diags[0].message()
         );
-        assert_eq!((diags[0].line, diags[0].column), (0, 52));
+        assert_eq!(position(&diags[0]), (0, 52));
 
         // AS consumed as a column; the ERROR holds the aesthetic after it,
         // and the diagnostic points back at the AS.
         let diags = collect_diagnostics("SELECT a FROM t VISUALISE AS x");
         assert!(
-            diags[0].message.contains("AS requires a column name"),
+            diags[0].contains("AS requires a column name"),
             "got: {}",
-            diags[0].message
+            diags[0].message()
         );
-        assert_eq!((diags[0].line, diags[0].column), (0, 26));
+        assert_eq!(position(&diags[0]), (0, 26));
 
         for source in [
             "SELECT a FROM t VISUALISE a AS x, AS y",
@@ -2859,9 +2753,9 @@ mod tests {
         ] {
             let diags = collect_diagnostics(source);
             assert!(
-                diags[0].message.contains("AS requires a column name"),
+                diags[0].contains("AS requires a column name"),
                 "{source}: got: {}",
-                diags[0].message
+                diags[0].message()
             );
         }
     }
@@ -2872,9 +2766,9 @@ mod tests {
         // incomplete-clause message.
         let diags = collect_diagnostics("SELECT a FROM t VISUALISE a AS x, as DRAW");
         assert!(
-            diags[0].message.contains("geom type"),
+            diags[0].contains("geom type"),
             "got: {}",
-            diags[0].message
+            diags[0].message()
         );
     }
 
@@ -2896,14 +2790,14 @@ mod tests {
             "SELECT a FROM t\nVISUALISE a AS x\nDRAW point MAPPING b + 1 AS y\nSCALE",
         );
         assert_eq!(diags.len(), 2, "got: {diags:?}");
-        assert_eq!((diags[0].line, diags[0].column), (2, 19));
-        assert!(diags[0].message.contains("MAPPING entries"));
-        assert_eq!((diags[1].line, diags[1].column), (3, 5));
-        assert!(diags[1].message.contains("an aesthetic name"));
+        assert_eq!(position(&diags[0]), (2, 19));
+        assert!(diags[0].contains("MAPPING entries"));
+        assert_eq!(position(&diags[1]), (3, 5));
+        assert!(diags[1].contains("an aesthetic name"));
 
         let diags = collect_diagnostics("SELECT a, b\nFROM t\nVISUALISE a AS x\nDRAW");
         assert_eq!(diags.len(), 1, "got: {diags:?}");
-        assert_eq!((diags[0].line, diags[0].column), (3, 0));
+        assert_eq!(position(&diags[0]), (3, 0));
     }
 
     #[test]
@@ -2912,10 +2806,10 @@ mod tests {
         // so fixing it reveals the next.
         let diags = collect_diagnostics("SELECT a FROM t VISUALISE a + 1 AS x DRAW point SCALE");
         assert_eq!(diags.len(), 2, "got: {diags:?}");
-        assert!(diags[0].message.contains("VISUALISE mappings"));
-        assert_eq!((diags[0].line, diags[0].column), (0, 26));
-        assert!(diags[1].message.contains("an aesthetic name"));
-        assert_eq!((diags[1].line, diags[1].column), (0, 53));
+        assert!(diags[0].contains("VISUALISE mappings"));
+        assert_eq!(position(&diags[0]), (0, 26));
+        assert!(diags[1].contains("an aesthetic name"));
+        assert_eq!(position(&diags[1]), (0, 53));
     }
 
     #[test]
@@ -2924,10 +2818,10 @@ mod tests {
             "SELECT a, b FROM t VISUALISE a AS x DRAW point MAPPING sum(a) AS y DRAW line MAPPING sum(b) AS y",
         );
         assert_eq!(diags.len(), 2, "got: {diags:?}");
-        assert!(diags[0].message.contains("MAPPING entries"));
-        assert_eq!((diags[0].line, diags[0].column), (0, 58));
-        assert!(diags[1].message.contains("MAPPING entries"));
-        assert_eq!((diags[1].line, diags[1].column), (0, 88));
+        assert!(diags[0].contains("MAPPING entries"));
+        assert_eq!(position(&diags[0]), (0, 58));
+        assert!(diags[1].contains("MAPPING entries"));
+        assert_eq!(position(&diags[1]), (0, 88));
     }
 
     #[test]
@@ -2958,13 +2852,12 @@ mod tests {
         assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
         let d = &diags[0];
         assert!(
-            d.message
-                .contains("VISUALISE mappings must be column names"),
+            d.contains("VISUALISE mappings must be column names"),
             "got: {}",
-            d.message
+            d.message()
         );
         // Points at the identifier that headed the expression.
-        assert_eq!(d.text.as_deref(), Some("date_trunc"));
+        assert!(d.contains("date_trunc"));
     }
 
     #[test]
@@ -2975,12 +2868,11 @@ mod tests {
         assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
         let d = &diags[0];
         assert!(
-            d.message
-                .contains("VISUALISE mappings must be column names"),
+            d.contains("VISUALISE mappings must be column names"),
             "got: {}",
-            d.message
+            d.message()
         );
-        assert_eq!(d.text.as_deref(), Some("CAST"));
+        assert!(d.contains("CAST"));
     }
 
     #[test]
@@ -2989,10 +2881,9 @@ mod tests {
         assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
         let d = &diags[0];
         assert!(
-            d.message
-                .contains("TABULATE column selections must be column names"),
+            d.contains("TABULATE column selections must be column names"),
             "got: {}",
-            d.message
+            d.message()
         );
     }
 
@@ -3004,14 +2895,14 @@ mod tests {
         assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
         let d = &diags[0];
         assert!(
-            d.message.contains("FORMAT columns must be column names"),
+            d.contains("FORMAT columns must be column names"),
             "got: {}",
-            d.message
+            d.message()
         );
         // Anchored at the expression head in the FORMAT list, not at the
         // wildcard column selection.
-        assert_eq!(d.text.as_deref(), Some("date_trunc"));
-        assert_eq!(d.line, 2);
+        assert!(d.contains("date_trunc"));
+        assert_eq!(position(d).0, 2);
     }
 
     #[test]
@@ -3020,11 +2911,11 @@ mod tests {
         assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
         let d = &diags[0];
         assert!(
-            d.message.contains("SPAN columns must be column names"),
+            d.contains("SPAN columns must be column names"),
             "got: {}",
-            d.message
+            d.message()
         );
-        assert_eq!(d.text.as_deref(), Some("sum"));
+        assert!(d.contains("sum"));
     }
 
     #[test]
@@ -3035,11 +2926,11 @@ mod tests {
         assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
         let d = &diags[0];
         assert!(
-            d.message.contains("FORMAT columns must be column names"),
+            d.contains("FORMAT columns must be column names"),
             "got: {}",
-            d.message
+            d.message()
         );
-        assert_eq!(d.text.as_deref(), Some("+ 1"));
+        assert!(d.contains("+ 1"));
     }
 
     #[test]
@@ -3049,11 +2940,11 @@ mod tests {
         assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
         let d = &diags[0];
         assert!(
-            d.message.contains("FACET columns must be column names"),
+            d.contains("FACET columns must be column names"),
             "got: {}",
-            d.message
+            d.message()
         );
-        assert_eq!(d.text.as_deref(), Some("sum"));
+        assert!(d.contains("sum"));
     }
 
     #[test]
@@ -3063,12 +2954,11 @@ mod tests {
         assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
         let d = &diags[0];
         assert!(
-            d.message
-                .contains("PARTITION BY columns must be column names"),
+            d.contains("PARTITION BY columns must be column names"),
             "got: {}",
-            d.message
+            d.message()
         );
-        assert_eq!(d.text.as_deref(), Some("sum"));
+        assert!(d.contains("sum"));
     }
 
     #[test]
@@ -3078,11 +2968,11 @@ mod tests {
         assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
         let d = &diags[0];
         assert!(
-            d.message.contains("SUMMARISE columns must be column names"),
+            d.contains("SUMMARISE columns must be column names"),
             "got: {}",
-            d.message
+            d.message()
         );
-        assert_eq!(d.text.as_deref(), Some("+ 1"));
+        assert!(d.contains("+ 1"));
     }
 
     #[test]
@@ -3090,9 +2980,9 @@ mod tests {
         let diags = collect_diagnostics("SELECT * FROM t VISUALISE DRAW point BLARG");
         assert!(!diags.is_empty());
         assert!(
-            !diags[0].message.contains("not SQL expressions"),
+            !diags[0].contains("not SQL expressions"),
             "trailing junk should not get the expression message, got: {}",
-            diags[0].message
+            diags[0].message()
         );
     }
 
@@ -3104,11 +2994,11 @@ mod tests {
         assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
         let d = &diags[0];
         assert!(
-            d.message.contains("MAPPING entries must be column names"),
+            d.contains("MAPPING entries must be column names"),
             "got: {}",
-            d.message
+            d.message()
         );
-        assert_eq!(d.text.as_deref(), Some("(b)"));
+        assert!(d.contains("(b)"));
     }
 
     #[test]
@@ -3119,11 +3009,11 @@ mod tests {
         assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
         let d = &diags[0];
         assert!(
-            d.message.contains("MAPPING entries must be column names"),
+            d.contains("MAPPING entries must be column names"),
             "got: {}",
-            d.message
+            d.message()
         );
-        assert_eq!(d.text.as_deref(), Some("a +"));
+        assert!(d.contains("a +"));
     }
 
     #[test]
@@ -3135,11 +3025,11 @@ mod tests {
         let d = &diags[0];
         // Names the layer clause, not the global VISUALISE mappings.
         assert!(
-            d.message.contains("MAPPING entries must be column names"),
+            d.contains("MAPPING entries must be column names"),
             "got: {}",
-            d.message
+            d.message()
         );
-        assert_eq!(d.text.as_deref(), Some("b +"));
+        assert!(d.contains("b +"));
     }
 
     #[test]
@@ -3150,11 +3040,11 @@ mod tests {
         assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
         let d = &diags[0];
         assert!(
-            d.message.contains("REMAPPING entries must be column names"),
+            d.contains("REMAPPING entries must be column names"),
             "got: {}",
-            d.message
+            d.message()
         );
-        assert_eq!(d.text.as_deref(), Some("(b)"));
+        assert!(d.contains("(b)"));
     }
 
     #[test]
@@ -3163,17 +3053,16 @@ mod tests {
         assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
         let d = &diags[0];
         assert!(
-            !d.message.contains("not SQL expressions"),
+            !d.contains("not SQL expressions"),
             "FROM-source SQL should not get the column-name message, got: {}",
-            d.message
+            d.message()
         );
         assert!(
-            d.message
-                .contains("VISUALISE FROM takes a single source name"),
+            d.contains("VISUALISE FROM takes a single source name"),
             "got: {}",
-            d.message
+            d.message()
         );
-        assert_eq!(d.text.as_deref(), Some("a JOIN b ON a.k = b.k"));
+        assert!(d.contains("a JOIN b ON a.k = b.k"));
     }
 
     #[test]
@@ -3182,12 +3071,11 @@ mod tests {
         assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
         let d = &diags[0];
         assert!(
-            d.message
-                .contains("VISUALISE FROM takes a single source name"),
+            d.contains("VISUALISE FROM takes a single source name"),
             "got: {}",
-            d.message
+            d.message()
         );
-        assert_eq!(d.text.as_deref(), Some("a, b"));
+        assert!(d.contains("a, b"));
     }
 
     #[test]
@@ -3196,12 +3084,11 @@ mod tests {
         assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
         let d = &diags[0];
         assert!(
-            d.message
-                .contains("VISUALISE FROM takes a single source name"),
+            d.contains("VISUALISE FROM takes a single source name"),
             "got: {}",
-            d.message
+            d.message()
         );
-        assert_eq!(d.text.as_deref(), Some("AS t"));
+        assert!(d.contains("AS t"));
     }
 
     #[test]
@@ -3209,11 +3096,9 @@ mod tests {
         let diags = collect_diagnostics("SELECT * FROM t TABULATE * FROM a JOIN b ON a.k = b.k");
         assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
         assert!(
-            diags[0]
-                .message
-                .contains("TABULATE FROM takes a single source name"),
+            diags[0].contains("TABULATE FROM takes a single source name"),
             "got: {}",
-            diags[0].message
+            diags[0].message()
         );
     }
 
@@ -3225,12 +3110,11 @@ mod tests {
         assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
         let d = &diags[0];
         assert!(
-            d.message
-                .contains("VISUALISE FROM takes a single source name"),
+            d.contains("VISUALISE FROM takes a single source name"),
             "got: {}",
-            d.message
+            d.message()
         );
-        assert_eq!(d.text.as_deref(), Some("= v.k"));
+        assert!(d.contains("= v.k"));
     }
 
     #[test]
@@ -3241,12 +3125,11 @@ mod tests {
         assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
         let d = &diags[0];
         assert!(
-            d.message
-                .contains("A layer's FROM takes a single source name"),
+            d.contains("A layer's FROM takes a single source name"),
             "got: {}",
-            d.message
+            d.message()
         );
-        assert_eq!(d.text.as_deref(), Some("u, v"));
+        assert!(d.contains("u, v"));
     }
 
     #[test]
@@ -3258,10 +3141,9 @@ mod tests {
         // The break and the choked dotted-name recovery both point at FROM.
         for d in &diags {
             assert!(
-                d.message
-                    .contains("A layer's FROM takes a single source name"),
+                d.contains("A layer's FROM takes a single source name"),
                 "got: {}",
-                d.message
+                d.message()
             );
         }
     }
@@ -3275,11 +3157,9 @@ mod tests {
         );
         assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
         assert!(
-            diags[0]
-                .message
-                .contains("MAPPING entries must be column names"),
+            diags[0].contains("MAPPING entries must be column names"),
             "got: {}",
-            diags[0].message
+            diags[0].message()
         );
     }
 
@@ -3290,9 +3170,9 @@ mod tests {
         );
         assert!(!diags.is_empty());
         assert!(
-            !diags[0].message.contains("not SQL expressions"),
+            !diags[0].contains("not SQL expressions"),
             "a stray word should not get the expression message, got: {}",
-            diags[0].message
+            diags[0].message()
         );
     }
 }

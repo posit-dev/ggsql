@@ -319,12 +319,8 @@ mod tests {
     fn test_validate_surfaces_independent_parse_errors() {
         let validated = validate("SELECT a FROM t VISUALISE a + 1 AS x DRAW point SCALE");
         assert_eq!(validated.errors().len(), 2, "got: {:?}", validated.errors());
-        assert!(validated.errors()[0]
-            .message()
-            .contains("VISUALISE mappings"));
-        assert!(validated.errors()[1]
-            .message()
-            .contains("an aesthetic name"));
+        assert!(validated.errors()[0].contains("VISUALISE mappings"));
+        assert!(validated.errors()[1].contains("an aesthetic name"));
     }
 
     #[test]
@@ -445,9 +441,7 @@ mod tests {
         // No layer sourced anywhere: one error, pointing at the global fix.
         let validated = validate("VISUALISE x AS x, y AS y DRAW point");
         assert!(!validated.valid());
-        assert!(validated.errors()[0]
-            .message()
-            .contains("no data source: add a SQL query before VISUALISE"));
+        assert!(validated.errors()[0].contains("no data source: add a SQL query before VISUALISE"));
     }
 
     #[test]
@@ -458,12 +452,10 @@ mod tests {
         let no_source_errors: Vec<_> = validated
             .errors()
             .iter()
-            .filter(|e| e.message().contains("no data source"))
+            .filter(|e| e.contains("no data source"))
             .collect();
         assert_eq!(no_source_errors.len(), 1);
-        assert!(no_source_errors[0]
-            .message()
-            .contains("add a SQL query before VISUALISE"));
+        assert!(no_source_errors[0].contains("add a SQL query before VISUALISE"));
     }
 
     #[test]
@@ -472,9 +464,10 @@ mod tests {
         let validated =
             validate("VISUALISE x AS x, y AS y DRAW point DRAW point MAPPING FROM sales");
         assert!(!validated.valid());
-        assert!(validated.errors().iter().any(|e| e
-            .message()
-            .contains("Layer 1: no data source: add a FROM to the layer")));
+        assert!(validated
+            .errors()
+            .iter()
+            .any(|e| e.contains("Layer 1: no data source: add a FROM to the layer")));
     }
 
     #[test]
@@ -488,7 +481,7 @@ mod tests {
         assert!(validated
             .errors()
             .iter()
-            .any(|e| e.message().contains("Layer 1, 3, and 4: no data source")));
+            .any(|e| e.contains("Layer 1, 3, and 4: no data source")));
     }
 
     #[test]
@@ -546,7 +539,7 @@ mod tests {
         assert!(validated
             .errors()
             .iter()
-            .any(|e| e.message().contains("requires exactly one of")));
+            .any(|e| e.contains("requires exactly one of")));
     }
 
     #[test]
@@ -561,7 +554,7 @@ mod tests {
         assert!(validated
             .errors()
             .iter()
-            .any(|e| e.message().contains("requires exactly one of")));
+            .any(|e| e.contains("requires exactly one of")));
     }
 
     #[test]
@@ -583,7 +576,7 @@ mod tests {
             matches!(&validated.outcome, QueryOutcome::Resolved { tree, .. } if tree.has_spec())
         );
         assert!(!validated.valid());
-        assert!(validated.errors()[0].message().contains("no data source"));
+        assert!(validated.errors()[0].contains("no data source"));
     }
 
     #[test]
@@ -641,7 +634,7 @@ mod tests {
         let validated = validate(query);
         assert!(!validated.valid());
         assert!(!validated.errors().is_empty());
-        assert!(validated.errors()[0].message().contains("VISUALISE"));
+        assert!(validated.errors()[0].contains("VISUALISE"));
     }
 
     #[test]
