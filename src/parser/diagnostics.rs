@@ -65,6 +65,32 @@ fn collect_recursive(
     }
 }
 
+// A value omitted from an assignment (`TITLE main =>`) is repaired by the
+// parser as a zero-width value node whose MISSING token is not reachable
+// through the child API, so detect it from the assignment parent. A typed
+// `NULL` is four bytes wide and never matches.
+fn diagnose_empty_value(node: Node, source_tree: &SourceTree) -> Option<GgsqlError> {
+    let clause = match node.kind() {
+        "title_assignment" => "TITLE assignment",
+        "label_assignment" => "LABEL assignment",
+        "parameter_assignment" => "SETTING",
+        _ => return None,
+    };
+    let value = node.child_by_field_name("value")?;
+    if value.start_byte() != value.end_byte() {
+        return None;
+    }
+    let name = node
+        .child_by_field_name("name")
+        .map(|n| source_tree.get_text(&n));
+    let pos = value.start_position();
+    let message = match name {
+        Some(name) => format!("{clause} `{name}` requires a value"),
+        None => format!("{clause} requires a value"),
+    };
+    Some(diag_point(message, pos.row, pos.column))
+}
+
 /// A parse error at a point position.
 fn diag_point(message: String, line: usize, column: usize) -> GgsqlError {
     GgsqlError::parse_location(message, line..line, column..column)
@@ -180,878 +206,6 @@ fn diagnose_error(node: Node, source_tree: &SourceTree) -> Option<GgsqlError> {
         node.start_byte() + offset,
         node.end_byte(),
     ))
-}
-
-// Clause keywords are anonymous tokens: when recovery absorbs one into an
-// ERROR's tail (`foo FROM`, when only `foo` is junk), it leaves no node.
-// When everything after the last named child is such keywords, report the
-// children's span instead.
-fn trim_absorbed_keywords<'a>(node: Node, text: &'a str) -> &'a str {
-    const TAIL_KEYWORDS: &[&str] = &[
-        "FROM",
-        "TO",
-        "VIA",
-        "TYPE",
-        "LABEL",
-        "SETTING",
-        "MAPPING",
-        "REMAPPING",
-    ];
-    let mut cursor = node.walk();
-    let Some(last) = node.named_children(&mut cursor).last() else {
-        return text;
-    };
-    let body_end = last.end_byte() - node.start_byte();
-    let tail = text[body_end..].trim();
-    if !tail.is_empty()
-        && tail
-            .split_whitespace()
-            .all(|w| TAIL_KEYWORDS.iter().any(|k| w.eq_ignore_ascii_case(k)))
-    {
-        text[..body_end].trim_end()
-    } else {
-        text
-    }
-}
-
-// When a parse state expects only anonymous tokens (punctuation, filtered
-// out of the expected list) and the error text starts with one of them,
-// advance the state by that token and return the rest of the text, its byte
-// offset, and the symbols the successor state expects. Longest token match
-// wins; comment openers are skipped.
-fn look_past_accepted_token(
-    language: &Language,
-    state: u16,
-    text: &str,
-    exclude: &[&str],
-) -> Option<(String, usize, Vec<String>)> {
-    // next_state is only safe for symbols valid in this state, so iterate
-    // the state's lookahead set rather than the whole symbol space.
-    let mut lookahead = language.lookahead_iterator(state)?;
-    let mut best: Option<(usize, u16)> = None;
-    while lookahead.next().is_some() {
-        let sym = lookahead.current_symbol();
-        if language.node_kind_is_named(sym) {
-            continue;
-        }
-        let kind = lookahead.current_symbol_name();
-        if kind.starts_with('/') || kind.starts_with('-') || !text.starts_with(kind) {
-            continue;
-        }
-        let next = language.next_state(state, sym);
-        if !is_useful_state(next) {
-            continue;
-        }
-        if best.is_none_or(|(len, _)| kind.len() > len) {
-            best = Some((kind.len(), next));
-        }
-    }
-    let (len, next) = best?;
-    let rest = text[len..].trim_start();
-    let offset = text.len() - rest.len();
-    let expected = collect_expected_symbols(language, next, exclude);
-    (!expected.is_empty() && !rest.is_empty()).then(|| (rest.to_string(), offset, expected))
-}
-
-// A malformed LABEL assignment (`SCALE x LABEL 'a' 'b'`, an unquoted name, …)
-// breaks out of its clause in one of four shapes: the ERROR stays inside
-// the SCALE/FORMAT/LABEL clause, led by the LABEL keyword (anonymous, so
-// absent from the tree itself); it is ejected to statement level right after
-// a clause that takes LABEL; a later assignment in the list breaks and the
-// comma-led tail is ejected after a surviving label clause; or a NULL label
-// name ejects the whole query into a root ERROR.
-fn diagnose_malformed_label(node: Node, source_tree: &SourceTree) -> Option<GgsqlError> {
-    let text = source_tree.get_text(&node);
-    let trimmed = text.trim_start();
-    let leads_label = find_keyword(trimmed, &["LABEL"]).is_some_and(|(_, off)| off == 0);
-
-    // Root ejection (`SCALE x LABEL NULL 'none'`): the label name vanished
-    // from the tree; a stranded aesthetic_name (the scale's target) and the
-    // value string remain with no clause wrapper. The child pattern, not
-    // the keyword, is the anchor — a SQL alias can put `label` in the text.
-    if node.parent().is_none() {
-        let mut cursor = node.walk();
-        let children: Vec<Node> = node.named_children(&mut cursor).collect();
-        let aesthetic = children.iter().position(|c| c.kind() == "aesthetic_name")?;
-        let value = children.iter().rposition(|c| c.kind() == "string")?;
-        if aesthetic > value {
-            return None;
-        }
-        let (kw, offset) = find_keyword(&text, &["LABEL"])?;
-        let after = text[offset + kw.len()..].trim_start();
-        if after.contains("=>") {
-            return None;
-        }
-        let byte = node.start_byte() + offset;
-        return Some(diag_span(
-            format!(
-                "Malformed LABEL assignment (expected `LABEL 'name' => 'value'`, found `{}`)",
-                truncate_text(after)
-            ),
-            source_tree,
-            byte,
-            node.end_byte(),
-        ));
-    }
-
-    let genuine = match node.parent()?.kind() {
-        // An ERROR inside a label clause is by definition a broken assignment.
-        "label_clause" => true,
-        "scale_clause" | "format_clause" => leads_label,
-        "query" => {
-            let last_inner = ejected_tail_clause(node, &["scale_clause", "format_clause"])?;
-            // A keyword-led ERROR after the clause, or a comma-led tail when
-            // the clause ended inside a label subclause.
-            let mut cursor = last_inner.walk();
-            let ends_in_label = last_inner
-                .named_children(&mut cursor)
-                .last()
-                .is_some_and(|c| c.kind() == "label_clause");
-            leads_label || (ends_in_label && trimmed.starts_with(','))
-        }
-        _ => false,
-    };
-    genuine
-        .then(|| node.error_at("Malformed LABEL assignment (expected `LABEL 'name' => 'value'`)"))
-}
-
-// Broken variable lists in FACET (`FACET a BY b`): BY out of place or left
-// dangling. A misplaced BY parses as a column name and the real variables
-// break around it; a dangling BY ejects to statement level. The keyword is
-// anonymous in error trees, so both checks read the source text.
-fn diagnose_facet_variables(node: Node, source_tree: &SourceTree) -> Option<GgsqlError> {
-    let (clause, ejected) = match node.parent()?.kind() {
-        "facet_clause" => (node.parent()?, false),
-        "column_list" => {
-            let grandparent = node.parent()?.parent()?;
-            (
-                (grandparent.kind() == "facet_clause").then_some(grandparent)?,
-                false,
-            )
-        }
-        // Whole-tail ejection: the clause itself stays clean and whatever
-        // followed it lands at statement level.
-        "query" => (ejected_tail_clause(node, &["facet_clause"])?, true),
-        _ => return None,
-    };
-
-    let diag = if ejected
-        && source_tree
-            .get_text(&node)
-            .trim()
-            .eq_ignore_ascii_case("BY")
-    {
-        // `FACET a BY` — the ejected tail is the keyword itself.
-        node.error_at("`BY` must be followed by a facet variable (`FACET a BY b`)")
-    } else {
-        // A word BY in a clause with no facet_by node is out of place —
-        // either leading the list (`FACET BY a`) or comma'd into it
-        // (`FACET a, BY b`).
-        let mut cursor = clause.walk();
-        let has_facet_by = clause
-            .named_children(&mut cursor)
-            .any(|c| c.kind() == "facet_by");
-        let clause_text = source_tree.get_text(&clause);
-        let misplaced = if has_facet_by {
-            None
-        } else {
-            find_keyword(&clause_text, &["BY"])
-        };
-        if let Some((kw, offset)) = misplaced {
-            let start = clause.start_byte() + offset;
-            diag_span(
-                "`BY` comes between the two FACET variable lists (`FACET a BY b`)".to_string(),
-                source_tree,
-                start,
-                start + kw.len(),
-            )
-        } else if ejected {
-            // Junk after a complete facet clause (`FACET WRAP foo 1`, where
-            // WRAP parsed as the single variable). One comma can repair a
-            // bare `FACET a b`; that diagnostic wins.
-            if diagnose_missing_comma(node, source_tree).is_some() {
-                return None;
-            }
-            let found = truncate_text(&source_tree.get_text(&node));
-            node.error_at(format!(
-                "FACET variables must be column names, separated by commas (found `{found}`)"
-            ))
-        } else {
-            return None;
-        }
-    };
-
-    Some(diag)
-}
-
-// Recovery can re-anchor a single-value clause on the wrong token: in
-// `DRAW point foo bar` it keeps `bar` as the geom and ejects `point foo`;
-// in `PROJECT TO foo bar` it keeps `bar` as the target and ejects `foo`.
-// The clause then holds an ERROR followed by the re-anchored value node.
-// The combination is invalid whichever token was intended, so name the
-// whole span rather than guess.
-fn diagnose_reanchored_value(node: Node, source_tree: &SourceTree) -> Option<GgsqlError> {
-    // Fire only when the junk leads with a value valid for the clause —
-    // otherwise the generic "Expected a geom type" is already accurate
-    // (`DRAW foo point`).
-    let leads_with_geom = |text: &str| {
-        let first = text
-            .trim_start_matches(|c: char| c == ',' || c.is_whitespace())
-            .split_whitespace()
-            .next();
-        first.is_some_and(|w| {
-            let word = w.trim_matches(',');
-            crate::parser::builder::GEOM_TYPES
-                .iter()
-                .any(|(name, _)| word.eq_ignore_ascii_case(name))
-        })
-    };
-    let (clause_keyword, what, span_start, span_end) = match node.parent()?.kind() {
-        kind @ ("draw_clause" | "project_clause") => {
-            let next = node.next_named_sibling()?;
-            let (kw, what) = match (kind, next.kind()) {
-                ("draw_clause", "geom_type") => ("DRAW", "a single geom type"),
-                ("project_clause", "project_type") => ("PROJECT", "a single projection target"),
-                _ => return None,
-            };
-            if kind == "draw_clause" && !leads_with_geom(&source_tree.get_text(&node)) {
-                return None;
-            }
-            (kw, what, node.start_byte(), next.end_byte())
-        }
-        // A second geom after a complete DRAW clause ejects to statement
-        // level (`DRAW point bar`).
-        "query" => {
-            let clause = ejected_tail_clause(node, &["draw_clause"])?;
-            let mut cursor = clause.walk();
-            let geom = clause
-                .named_children(&mut cursor)
-                .find(|c| c.kind() == "geom_type")?;
-            if !leads_with_geom(&source_tree.get_text(&node)) {
-                return None;
-            }
-            (
-                "DRAW",
-                "a single geom type",
-                geom.start_byte(),
-                node.end_byte(),
-            )
-        }
-        _ => return None,
-    };
-    let found = truncate_text(source_tree.source[span_start..span_end].trim());
-    Some(diag_span(
-        format!("{clause_keyword} takes {what} (found `{found}`)"),
-        source_tree,
-        span_start,
-        span_end,
-    ))
-}
-
-// A scale subclause keyword left without its value. `SCALE x TYPE`
-// re-anchors the keyword as the scale's aesthetic target inside the
-// clause; `SCALE x FROM` ejects the bare keyword to statement level.
-fn diagnose_dangling_scale_keyword(node: Node, source_tree: &SourceTree) -> Option<GgsqlError> {
-    const SCALE_KEYWORD_VALUES: &[(&str, &str)] = &[
-        ("TYPE", "a scale type (`SCALE x TYPE continuous`)"),
-        ("FROM", "an array (`SCALE x FROM [0, 1]`)"),
-        ("TO", "an array (`SCALE x TO [0, 1]`)"),
-        ("VIA", "a transform (`SCALE x VIA log`)"),
-    ];
-    let find = |text: &str| {
-        SCALE_KEYWORD_VALUES
-            .iter()
-            .find(|(kw, _)| text.eq_ignore_ascii_case(kw))
-    };
-    let ((kw, expectation), byte) = match node.parent()?.kind() {
-        "scale_clause" => {
-            let next = node.next_named_sibling()?;
-            if next.kind() != "aesthetic_name" {
-                return None;
-            }
-            (find(&source_tree.get_text(&next))?, next.start_byte())
-        }
-        "query" => {
-            ejected_tail_clause(node, &["scale_clause"])?;
-            (find(source_tree.get_text(&node).trim())?, node.start_byte())
-        }
-        _ => return None,
-    };
-    Some(diag_span(
-        format!("`{kw}` must be followed by {expectation}"),
-        source_tree,
-        byte,
-        byte + kw.len(),
-    ))
-}
-
-// The inner clause of the statement an ejected ERROR follows, when that
-// clause has one of the given kinds.
-fn ejected_tail_clause<'a>(node: Node<'a>, kinds: &[&str]) -> Option<Node<'a>> {
-    let statement = node.prev_named_sibling()?;
-    if !matches!(
-        statement.kind(),
-        "visualise_statement" | "tabulate_statement"
-    ) {
-        return None;
-    }
-    let inner = last_clause_inner(statement)?;
-    kinds.contains(&inner.kind()).then_some(inner)
-}
-
-// The inner clause node of a statement's last viz/tab clause.
-fn last_clause_inner(statement: Node) -> Option<Node> {
-    let mut cursor = statement.walk();
-    statement
-        .named_children(&mut cursor)
-        .filter(|c| matches!(c.kind(), "viz_clause" | "tab_clause"))
-        .last()
-        .and_then(|c| c.named_child(0))
-}
-
-// An assignment without `=>` (`TITLE main 'x'`, `SETTING size 2`) breaks its
-// clause in one of two shapes. A break in the only or last assignment ejects
-// the whole statement: the ERROR then holds the name and value as direct
-// children with no clause wrapper. A break before another assignment stays
-// inside the clause: the ERROR sits in the assignment or clause itself.
-// Anchored at the value, where the `=>` is missing.
-fn diagnose_missing_arrow(node: Node, source_tree: &SourceTree) -> Option<GgsqlError> {
-    // Name node kind, its clause wrapper, the subject phrase, and — when the
-    // value grammar is closed — what a broken value should be told to be.
-    const ARROW_ASSIGNMENTS: [(&str, &str, &str, Option<&str>); 2] = [
-        (
-            "title_type",
-            "title_clause",
-            "TITLE",
-            Some("a string or NULL value"),
-        ),
-        (
-            "parameter_name",
-            "setting_clause",
-            "SETTING",
-            Some("a literal value"),
-        ),
-    ];
-    // Mid-list shape: the ERROR is the broken assignment's contents. A
-    // whole-statement ejection can make the ERROR the root node, so the
-    // parent is optional.
-    let parent = node.parent();
-    let (name_node, value, &(_, _, subject, value_expectation)) = match parent.map(|p| p.kind()) {
-        Some("title_assignment") => (
-            parent?.child_by_field_name("name")?,
-            node.named_child(0)?,
-            &ARROW_ASSIGNMENTS[0],
-        ),
-        Some("setting_clause") if node.named_child_count() >= 2 => (
-            node.named_child(0)?,
-            node.named_child(1)?,
-            &ARROW_ASSIGNMENTS[1],
-        ),
-        // The ERROR can also land inside the assignment itself, swallowing
-        // the broken value and whatever followed it.
-        Some("parameter_assignment") => (
-            parent?.child_by_field_name("name")?,
-            node.named_child(0)?,
-            &ARROW_ASSIGNMENTS[1],
-        ),
-        _ => {
-            // Ejected shape: name and value float among the ERROR's children.
-            let mut cursor = node.walk();
-            let children: Vec<Node> = node.named_children(&mut cursor).collect();
-            ARROW_ASSIGNMENTS.iter().find_map(|entry| {
-                let &(name_kind, clause_kind, _, _) = entry;
-                if children.iter().any(|c| c.kind() == clause_kind) {
-                    return None;
-                }
-                let idx = children.iter().position(|c| c.kind() == name_kind)?;
-                let value = children.get(idx + 1)?;
-                Some((children[idx], *value, entry))
-            })?
-        }
-    };
-
-    let name = truncate_text(&source_tree.get_text(&name_node));
-    let found_text = truncate_text(&source_tree.get_text(&value));
-
-    // The arrow is present but the value still broke: for a closed value
-    // grammar (TITLE takes strings and NULL), say what the value must be.
-    let between = &source_tree.source[name_node.end_byte()..value.start_byte()];
-    if between.contains("=>") {
-        let expectation = value_expectation?;
-        return Some(value.error_at(format!(
-            "{subject} assignment `{name}` expects {expectation} (found `{found_text}`)"
-        )));
-    }
-
-    Some(value.error_at(format!(
-        "{subject} assignment `{name}` requires `=>` before its value (found `{found_text}`)"
-    )))
-}
-
-// SQL expressions where the grammar expects a column name — in a mapping
-// list (VISUALISE, TABULATE's column selection, a layer's MAPPING or
-// REMAPPING) or a column list (FORMAT, SPAN, SUMMARISE, FACET,
-// PARTITION BY). The parse breaks in one of several shapes, described at
-// each block below; anything else falls through to the generic message.
-fn diagnose_expression_as_column_name(node: Node, source_tree: &SourceTree) -> Option<GgsqlError> {
-    const SPEC_STATEMENTS: [(&str, &str, &str); 2] = [
-        (
-            "visualise_statement",
-            "visualise_keyword",
-            "VISUALISE mappings",
-        ),
-        (
-            "tabulate_statement",
-            "tabulate_keyword",
-            "TABULATE column selections",
-        ),
-    ];
-
-    let error_text = truncate_text(&source_tree.get_text(&node));
-    let parent = node.parent()?;
-    let top_level = parent.kind() == "query";
-
-    // Only the top-level shapes below (the ERROR contains or follows the
-    // broken list) apply outside a column position. An ERROR deeper inside a
-    // statement that is not in one (an array element in SCALE FROM, a title
-    // value) is not an expression where a column name belongs.
-    if !top_level && !in_column_position(node) {
-        return None;
-    }
-
-    // Postfix shape (`f(...)`, `t.x`): the parser consumes the leading
-    // identifier as the list item, chokes on what follows, and wraps
-    // everything up to that point — SQL side, keyword, partial lists — in
-    // one top-level ERROR. The rest reparses as bogus SQL.
-    if top_level {
-        for (stmt_kind, kw_kind, fallback_subject) in SPEC_STATEMENTS {
-            let mut cursor = node.walk();
-            let rolled_back = node
-                .named_children(&mut cursor)
-                .any(|c| c.kind() == stmt_kind || c.kind() == kw_kind);
-            if !rolled_back {
-                continue;
-            }
-            let anchor = last_list_name(node)?;
-            // Anchor at the list name that headed the expression: the parser
-            // choked right after consuming it, so the ERROR ends at it. A later
-            // end means the break happened elsewhere.
-            if anchor.end_byte() != node.end_byte() {
-                return None;
-            }
-            let subject = enclosing_subject(anchor, &LIST_SUBJECTS).unwrap_or(fallback_subject);
-            let text = truncate_text(&source_tree.get_text(&anchor));
-            return Some(anchor.error_at(expression_as_column_message(subject, &text)));
-        }
-    }
-
-    let prev = node.prev_named_sibling();
-
-    // Inside a surviving statement the ERROR stays small and its own text
-    // holds the expression's symbols: infix tails (`FORMAT a + 1`,
-    // `VISUALISE a + 1`), postfix arguments in a layer MAPPING
-    // (`MAPPING sum(b) AS color`, where the DRAW clause anchors recovery),
-    // head infixes there (`MAPPING a + 1 AS color`, where `1 AS color`
-    // reparses as a literal mapping). The enclosing list supplies the
-    // subject.
-    if !top_level && looks_like_expression(&error_text) {
-        if let Some(subject) = enclosing_subject(node, &LIST_SUBJECTS) {
-            return Some(node.error_at(expression_as_column_message(subject, &error_text)));
-        }
-    }
-
-    // Trailing shape (`SUMMARISE mean OF a + 1`): when nothing later in the
-    // clause keeps the parser inside it, the statement survives intact and
-    // the operator tail sits in a top-level ERROR right after it. Anchored
-    // in a column list only, so operator-led junk after a mapping-only
-    // statement (`DRAW point + 1`) keeps the generic message.
-    if top_level
-        && matches!(
-            prev.map(|p| p.kind()),
-            Some("visualise_statement") | Some("tabulate_statement")
-        )
-        && looks_like_expression(&error_text)
-    {
-        let anchor = last_list_name(prev?)?;
-        let subject = enclosing_subject(anchor, &COLUMN_LIST_CLAUSES)?;
-        return Some(node.error_at(expression_as_column_message(subject, &error_text)));
-    }
-
-    None
-}
-
-// Clause keywords exclusive to one statement family.
-const VISUALISE_ONLY_CLAUSES: [&str; 4] = ["DRAW", "PLACE", "SCALE", "PROJECT"];
-const TABULATE_ONLY_CLAUSES: [&str; 4] = ["SPAN", "FORMAT", "SUMMARISE", "SUMMARIZE"];
-
-// (this statement, other statement, clauses exclusive to the other) for a
-// statement node kind.
-fn clause_family(kind: &str) -> Option<(&'static str, &'static str, &'static [&'static str])> {
-    match kind {
-        "visualise_statement" => Some(("VISUALISE", "TABULATE", &TABULATE_ONLY_CLAUSES)),
-        "tabulate_statement" => Some(("TABULATE", "VISUALISE", &VISUALISE_ONLY_CLAUSES)),
-        _ => None,
-    }
-}
-
-// Clause keywords exclusive to the other statement family, for filtering
-// the expected list: statement-level parse states merge both families'
-// clause starters. Inside a statement the enclosing statement names the
-// family; at statement level the ERROR continues the statement before it.
-fn family_exclusions(node: Node) -> Option<&'static [&'static str]> {
-    let mut current = node.parent();
-    while let Some(ancestor) = current {
-        if let Some((_, _, wrong)) = clause_family(ancestor.kind()) {
-            return Some(wrong);
-        }
-        current = ancestor.parent();
-    }
-    if node.parent()?.kind() == "query" {
-        return clause_family(node.prev_named_sibling()?.kind()).map(|(_, _, wrong)| wrong);
-    }
-    None
-}
-
-// A clause from the wrong statement family (`DRAW` after TABULATE, `SPAN`
-// after VISUALISE). Two shapes: a top-level ERROR right after the closed
-// statement, where the clause keyword leads the ERROR's text; or an
-// in-statement ERROR where recovery swallowed completed subtrees and the
-// keyword sits somewhere inside (`SUMMARISE mean OF a`, `PROJECT TO
-// polar`).
-fn diagnose_cross_statement_clause(node: Node, source_tree: &SourceTree) -> Option<GgsqlError> {
-    let parent = node.parent()?;
-    let text = source_tree.get_text(&node);
-    let (this, other, wrong, search, base, leading_only) = match parent.kind() {
-        "query" => {
-            let (this, other, wrong) = clause_family(node.prev_named_sibling()?.kind())?;
-            // Only the leading token: junk further into the tail is not a
-            // clause attempt.
-            let lead = text.len() - text.trim_start().len();
-            (this, other, wrong, text.trim_start(), lead, true)
-        }
-        kind => {
-            let (this, other, wrong) = clause_family(kind)?;
-            (this, other, wrong, &text[..], 0, false)
-        }
-    };
-
-    let (word, offset) =
-        find_keyword(search, wrong).filter(|(_, offset)| !leading_only || *offset == 0)?;
-    let start = node.start_byte() + base + offset;
-    Some(diag_span(
-        format!(
-            "{} is a {} clause — it isn't valid in a {} statement",
-            word.to_uppercase(),
-            other,
-            this
-        ),
-        source_tree,
-        start,
-        start + word.len(),
-    ))
-}
-
-// An ERROR whose surroundings parse cleanly once a single comma is inserted
-// at a token boundary is a missing list separator (`a AS x b AS y`, two TITLE
-// assignments back to back, …). Try each whitespace gap between the
-// neighbouring siblings and reparse; the clean reparse is what makes the
-// report trustworthy, so no per-list table is needed.
-fn diagnose_missing_comma(node: Node, source_tree: &SourceTree) -> Option<GgsqlError> {
-    const MAX_REGION: usize = 200;
-
-    let source = &source_tree.source;
-    let bytes = source.as_bytes();
-    // Include the flanking tokens in the region so the gaps on either side of
-    // the ERROR are considered.
-    let start = node.prev_named_sibling().map_or(node.start_byte(), |s| {
-        let mut p = s.end_byte();
-        while p > 0 && !bytes[p - 1].is_ascii_whitespace() {
-            p -= 1;
-        }
-        p
-    });
-    let end = node.next_named_sibling().map_or(node.end_byte(), |s| {
-        let mut p = s.start_byte();
-        while p < bytes.len() && !bytes[p].is_ascii_whitespace() {
-            p += 1;
-        }
-        p
-    });
-    if start >= end || end - start > MAX_REGION {
-        return None;
-    }
-    let region = &source[start..end];
-    let bytes = region.as_bytes();
-
-    let mut i = 1;
-    while i < bytes.len() {
-        // The comma belongs inside or directly after the ERROR; a gap before
-        // it points at a different mistake (`FACET BY a, b`).
-        if !bytes[i].is_ascii_whitespace()
-            || bytes[i - 1].is_ascii_whitespace()
-            || !(node.start_byte()..=node.end_byte()).contains(&(start + i))
-        {
-            i += 1;
-            continue;
-        }
-        let mut j = i;
-        while j < bytes.len() && bytes[j].is_ascii_whitespace() {
-            j += 1;
-        }
-        if j < bytes.len() {
-            let left_start = bytes[..i]
-                .iter()
-                .rposition(|b| b.is_ascii_whitespace())
-                .map_or(0, |p| p + 1);
-            let right_end = bytes[j..]
-                .iter()
-                .position(|b| b.is_ascii_whitespace())
-                .map_or(bytes.len(), |p| j + p);
-            let left = &region[left_start..i];
-            let right = &region[j..right_end];
-
-            let mut repaired = source.to_string();
-            repaired.insert(start + i, ',');
-            if let Ok(tree) = SourceTree::new(repaired) {
-                // The permissive SQL-side grammar can swallow an inserted
-                // comma into a table list (`FROM t, VISUALISE …`); only a
-                // spec-side comma is a genuine repair.
-                let mut at_comma = tree.root().descendant_for_byte_range(start + i, start + i);
-                let comma_in_sql = loop {
-                    match at_comma {
-                        Some(n) if n.kind() == "sql_portion" => break true,
-                        Some(n) => at_comma = n.parent(),
-                        None => break false,
-                    }
-                };
-                if !comma_in_sql && !tree.root().has_error() {
-                    let (line, column) = source_tree.position_at(start + j);
-                    return Some(diag_point(
-                        format!("Missing `,` between `{left}` and `{right}`"),
-                        line,
-                        column,
-                    ));
-                }
-            }
-        }
-        i = j + 1;
-    }
-    None
-}
-
-// A misspelled SUMMARISE scope (`SUMMARISE GRANDD MEAN OF a`). The scope
-// sits where the open-vocabulary operation goes, so recovery accepts the
-// typo as the operation and ejects the real one into an ERROR. Report the
-// typo, not the ejected victim.
-fn diagnose_summarise_scope_typo(node: Node, source_tree: &SourceTree) -> Option<GgsqlError> {
-    let clause = node.parent()?;
-    if clause.kind() != "summarise_clause" {
-        return None;
-    }
-    let operation = clause.child_by_field_name("operation")?;
-    let word = source_tree.get_text(&operation);
-    let suggestion = crate::error::suggest(&word, &["group", "grand"])?;
-    Some(operation.error_at(format!(
-        "Unknown summarise scope `{word}`. Did you mean `{suggestion}`?"
-    )))
-}
-
-// A misspelled FORMAT target (`FORMAT BODDY a`). The target vocabulary
-// overlaps the column-list grammar, so recovery swallows the typo as the
-// first column and ejects the real column list to statement level.
-fn diagnose_format_target_typo(node: Node, source_tree: &SourceTree) -> Option<GgsqlError> {
-    let clause = ejected_tail_clause(node, &["format_clause"])?;
-    // A clause that has its target broke somewhere else.
-    let mut cursor = clause.walk();
-    if clause
-        .named_children(&mut cursor)
-        .any(|c| c.kind() == "format_target_identifier")
-    {
-        return None;
-    }
-    let mut cursor = clause.walk();
-    let columns = clause
-        .named_children(&mut cursor)
-        .find(|c| c.kind() == "column_list")?;
-    let first = first_descendant(columns, &["identifier"])?;
-    let word = source_tree.get_text(&first);
-    let suggestion = crate::error::suggest(&word, &["any", "body", "stub"])?;
-    Some(first.error_at(format!(
-        "Unknown format target `{word}`. Did you mean `{suggestion}`?"
-    )))
-}
-
-// Clause keyword -> (value label, valid spellings) for
-// diagnose_misspelled_value. The spellings come from the builder's own
-// tables, so the suggestion vocabulary cannot drift from what parses.
-// Open vocabularies (the VIA transform name) fail later in the builder
-// instead.
-fn misspellable_vocabulary(keyword: &str) -> Option<(&'static str, Vec<&'static str>)> {
-    if keyword.eq_ignore_ascii_case("DRAW") {
-        Some((
-            "geom type",
-            super::builder::GEOM_TYPES
-                .iter()
-                .map(|(name, _)| *name)
-                .collect(),
-        ))
-    } else if keyword.eq_ignore_ascii_case("TYPE") {
-        Some((
-            "scale type",
-            super::builder::SCALE_TYPES
-                .iter()
-                .map(|(name, _)| *name)
-                .collect(),
-        ))
-    } else {
-        None
-    }
-}
-
-// A misspelled keyword value (`DRAW ponit`, `SCALE x TYPE continuos`).
-// Recovery keeps the word as an identifier child of the ERROR or
-// re-anchors it as the node right after; the last clause keyword in the
-// ERROR text names the vocabulary the value belongs to.
-fn diagnose_misspelled_value(node: Node, source_tree: &SourceTree) -> Option<GgsqlError> {
-    let parent = node.parent()?.kind();
-    if !(parent == "query" || parent.ends_with("_clause") || parent.ends_with("_statement")) {
-        return None;
-    }
-
-    // The last vocabulary keyword in the ERROR text marks the clause that
-    // was being entered when the parse broke.
-    let text = source_tree.get_text(&node);
-    let mut vocab: Option<(&str, Vec<&str>)> = None;
-    let bytes = text.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_' {
-            let start = i;
-            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
-                i += 1;
-            }
-            if let Some((label, names)) = misspellable_vocabulary(&text[start..i]) {
-                vocab = Some((label, names));
-            }
-        } else {
-            i += 1;
-        }
-    }
-    let (label, names) = vocab?;
-
-    // Candidates: identifier children of the ERROR itself, then the first
-    // identifier inside the node recovery re-anchored after it.
-    let mut candidates: Vec<Node> = Vec::new();
-    let mut cursor = node.walk();
-    for child in node.named_children(&mut cursor) {
-        if matches!(
-            child.kind(),
-            "identifier" | "bare_identifier" | "aesthetic_name"
-        ) {
-            candidates.push(child);
-        }
-    }
-    if let Some(sibling) = node.next_named_sibling() {
-        if let Some(found) = first_descendant(
-            sibling,
-            &["identifier", "bare_identifier", "aesthetic_name"],
-        ) {
-            candidates.push(found);
-        }
-    }
-
-    for candidate in candidates {
-        let word = source_tree.get_text(&candidate);
-        if let Some(suggestion) = crate::error::suggest(&word, &names) {
-            return Some(candidate.error_at(format!(
-                "Unknown {label} `{word}`. Did you mean `{suggestion}`?"
-            )));
-        }
-    }
-    None
-}
-
-// First node of one of the given kinds at or below `node`, in document
-// order.
-fn first_descendant<'a>(node: Node<'a>, kinds: &[&str]) -> Option<Node<'a>> {
-    if kinds.contains(&node.kind()) {
-        return Some(node);
-    }
-    let mut cursor = node.walk();
-    for child in node.named_children(&mut cursor) {
-        if let Some(found) = first_descendant(child, kinds) {
-            return Some(found);
-        }
-    }
-    None
-}
-
-// First whole word in `text` matching one of `keywords` (case-insensitive),
-// as (word, byte offset).
-fn find_keyword<'a>(text: &'a str, keywords: &[&str]) -> Option<(&'a str, usize)> {
-    let bytes = text.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_' {
-            let start = i;
-            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
-                i += 1;
-            }
-            let word = &text[start..i];
-            if keywords.iter().any(|kw| word.eq_ignore_ascii_case(kw)) {
-                return Some((word, start));
-            }
-        } else {
-            i += 1;
-        }
-    }
-    None
-}
-
-const DANGLING_AS_MESSAGE: &str =
-    "In mappings, AS requires a column name before it (`column AS aesthetic`)";
-
-// A dangling `AS` with no column before it: the parser lexes AS as a
-// column name, so the real mistake surfaces one token late. Two shapes:
-// the ERROR *is* the AS (head of a layer MAPPING/REMAPPING, where the
-// clause can't close without a mapping list and wraps the AS itself), or
-// the AS ended up as the last implicit mapping of the preceding statement
-// and the ERROR holds the aesthetic name after it.
-fn diagnose_dangling_as(node: Node, source_tree: &SourceTree) -> Option<GgsqlError> {
-    let text = source_tree.get_text(&node);
-    if text.trim().eq_ignore_ascii_case("as") && node.parent()?.kind() == "mapping_clause" {
-        return Some(node.error_at(DANGLING_AS_MESSAGE));
-    }
-
-    // Only a lone identifier — anything richer isn't the aesthetic name
-    // after a dangling AS.
-    let trimmed = text.trim();
-    if !is_bare_word(trimmed) {
-        return None;
-    }
-    let prev = node.prev_named_sibling()?;
-    if !matches!(prev.kind(), "visualise_statement" | "tabulate_statement") {
-        return None;
-    }
-    let as_node = source_tree
-        .find_nodes(&prev, "(implicit_mapping) @m")
-        .into_iter()
-        .last()?;
-    if !source_tree.get_text(&as_node).eq_ignore_ascii_case("as") {
-        return None;
-    }
-    // Only whitespace between the AS and the ERROR.
-    if !source_tree.source[as_node.end_byte()..node.start_byte()]
-        .trim()
-        .is_empty()
-    {
-        return None;
-    }
-    Some(as_node.error_at(DANGLING_AS_MESSAGE))
-}
-
-fn is_bare_word(text: &str) -> bool {
-    !text.is_empty() && text.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
 // SQL where FROM takes a single source name: a statement's
@@ -1291,30 +445,932 @@ fn expression_as_column_message(subject: &str, found: &str) -> String {
     )
 }
 
-// A value omitted from an assignment (`TITLE main =>`) is repaired by the
-// parser as a zero-width value node whose MISSING token is not reachable
-// through the child API, so detect it from the assignment parent. A typed
-// `NULL` is four bytes wide and never matches.
-fn diagnose_empty_value(node: Node, source_tree: &SourceTree) -> Option<GgsqlError> {
-    let clause = match node.kind() {
-        "title_assignment" => "TITLE assignment",
-        "label_assignment" => "LABEL assignment",
-        "parameter_assignment" => "SETTING",
+// An assignment without `=>` (`TITLE main 'x'`, `SETTING size 2`) breaks its
+// clause in one of two shapes. A break in the only or last assignment ejects
+// the whole statement: the ERROR then holds the name and value as direct
+// children with no clause wrapper. A break before another assignment stays
+// inside the clause: the ERROR sits in the assignment or clause itself.
+// Anchored at the value, where the `=>` is missing.
+fn diagnose_missing_arrow(node: Node, source_tree: &SourceTree) -> Option<GgsqlError> {
+    // Name node kind, its clause wrapper, the subject phrase, and — when the
+    // value grammar is closed — what a broken value should be told to be.
+    const ARROW_ASSIGNMENTS: [(&str, &str, &str, Option<&str>); 2] = [
+        (
+            "title_type",
+            "title_clause",
+            "TITLE",
+            Some("a string or NULL value"),
+        ),
+        (
+            "parameter_name",
+            "setting_clause",
+            "SETTING",
+            Some("a literal value"),
+        ),
+    ];
+    // Mid-list shape: the ERROR is the broken assignment's contents. A
+    // whole-statement ejection can make the ERROR the root node, so the
+    // parent is optional.
+    let parent = node.parent();
+    let (name_node, value, &(_, _, subject, value_expectation)) = match parent.map(|p| p.kind()) {
+        Some("title_assignment") => (
+            parent?.child_by_field_name("name")?,
+            node.named_child(0)?,
+            &ARROW_ASSIGNMENTS[0],
+        ),
+        Some("setting_clause") if node.named_child_count() >= 2 => (
+            node.named_child(0)?,
+            node.named_child(1)?,
+            &ARROW_ASSIGNMENTS[1],
+        ),
+        // The ERROR can also land inside the assignment itself, swallowing
+        // the broken value and whatever followed it.
+        Some("parameter_assignment") => (
+            parent?.child_by_field_name("name")?,
+            node.named_child(0)?,
+            &ARROW_ASSIGNMENTS[1],
+        ),
+        _ => {
+            // Ejected shape: name and value float among the ERROR's children.
+            let mut cursor = node.walk();
+            let children: Vec<Node> = node.named_children(&mut cursor).collect();
+            ARROW_ASSIGNMENTS.iter().find_map(|entry| {
+                let &(name_kind, clause_kind, _, _) = entry;
+                if children.iter().any(|c| c.kind() == clause_kind) {
+                    return None;
+                }
+                let idx = children.iter().position(|c| c.kind() == name_kind)?;
+                let value = children.get(idx + 1)?;
+                Some((children[idx], *value, entry))
+            })?
+        }
+    };
+
+    let name = truncate_text(&source_tree.get_text(&name_node));
+    let found_text = truncate_text(&source_tree.get_text(&value));
+
+    // The arrow is present but the value still broke: for a closed value
+    // grammar (TITLE takes strings and NULL), say what the value must be.
+    let between = &source_tree.source[name_node.end_byte()..value.start_byte()];
+    if between.contains("=>") {
+        let expectation = value_expectation?;
+        return Some(value.error_at(format!(
+            "{subject} assignment `{name}` expects {expectation} (found `{found_text}`)"
+        )));
+    }
+
+    Some(value.error_at(format!(
+        "{subject} assignment `{name}` requires `=>` before its value (found `{found_text}`)"
+    )))
+}
+
+// A malformed LABEL assignment (`SCALE x LABEL 'a' 'b'`, an unquoted name, …)
+// breaks out of its clause in one of four shapes: the ERROR stays inside
+// the SCALE/FORMAT/LABEL clause, led by the LABEL keyword (anonymous, so
+// absent from the tree itself); it is ejected to statement level right after
+// a clause that takes LABEL; a later assignment in the list breaks and the
+// comma-led tail is ejected after a surviving label clause; or a NULL label
+// name ejects the whole query into a root ERROR.
+fn diagnose_malformed_label(node: Node, source_tree: &SourceTree) -> Option<GgsqlError> {
+    let text = source_tree.get_text(&node);
+    let trimmed = text.trim_start();
+    let leads_label = find_keyword(trimmed, &["LABEL"]).is_some_and(|(_, off)| off == 0);
+
+    // Root ejection (`SCALE x LABEL NULL 'none'`): the label name vanished
+    // from the tree; a stranded aesthetic_name (the scale's target) and the
+    // value string remain with no clause wrapper. The child pattern, not
+    // the keyword, is the anchor — a SQL alias can put `label` in the text.
+    if node.parent().is_none() {
+        let mut cursor = node.walk();
+        let children: Vec<Node> = node.named_children(&mut cursor).collect();
+        let aesthetic = children.iter().position(|c| c.kind() == "aesthetic_name")?;
+        let value = children.iter().rposition(|c| c.kind() == "string")?;
+        if aesthetic > value {
+            return None;
+        }
+        let (kw, offset) = find_keyword(&text, &["LABEL"])?;
+        let after = text[offset + kw.len()..].trim_start();
+        if after.contains("=>") {
+            return None;
+        }
+        let byte = node.start_byte() + offset;
+        return Some(diag_span(
+            format!(
+                "Malformed LABEL assignment (expected `LABEL 'name' => 'value'`, found `{}`)",
+                truncate_text(after)
+            ),
+            source_tree,
+            byte,
+            node.end_byte(),
+        ));
+    }
+
+    let genuine = match node.parent()?.kind() {
+        // An ERROR inside a label clause is by definition a broken assignment.
+        "label_clause" => true,
+        "scale_clause" | "format_clause" => leads_label,
+        "query" => {
+            let last_inner = ejected_tail_clause(node, &["scale_clause", "format_clause"])?;
+            // A keyword-led ERROR after the clause, or a comma-led tail when
+            // the clause ended inside a label subclause.
+            let mut cursor = last_inner.walk();
+            let ends_in_label = last_inner
+                .named_children(&mut cursor)
+                .last()
+                .is_some_and(|c| c.kind() == "label_clause");
+            leads_label || (ends_in_label && trimmed.starts_with(','))
+        }
+        _ => false,
+    };
+    genuine
+        .then(|| node.error_at("Malformed LABEL assignment (expected `LABEL 'name' => 'value'`)"))
+}
+
+// Broken variable lists in FACET (`FACET a BY b`): BY out of place or left
+// dangling. A misplaced BY parses as a column name and the real variables
+// break around it; a dangling BY ejects to statement level. The keyword is
+// anonymous in error trees, so both checks read the source text.
+fn diagnose_facet_variables(node: Node, source_tree: &SourceTree) -> Option<GgsqlError> {
+    let (clause, ejected) = match node.parent()?.kind() {
+        "facet_clause" => (node.parent()?, false),
+        "column_list" => {
+            let grandparent = node.parent()?.parent()?;
+            (
+                (grandparent.kind() == "facet_clause").then_some(grandparent)?,
+                false,
+            )
+        }
+        // Whole-tail ejection: the clause itself stays clean and whatever
+        // followed it lands at statement level.
+        "query" => (ejected_tail_clause(node, &["facet_clause"])?, true),
         _ => return None,
     };
-    let value = node.child_by_field_name("value")?;
-    if value.start_byte() != value.end_byte() {
+
+    let diag = if ejected
+        && source_tree
+            .get_text(&node)
+            .trim()
+            .eq_ignore_ascii_case("BY")
+    {
+        // `FACET a BY` — the ejected tail is the keyword itself.
+        node.error_at("`BY` must be followed by a facet variable (`FACET a BY b`)")
+    } else {
+        // A word BY in a clause with no facet_by node is out of place —
+        // either leading the list (`FACET BY a`) or comma'd into it
+        // (`FACET a, BY b`).
+        let mut cursor = clause.walk();
+        let has_facet_by = clause
+            .named_children(&mut cursor)
+            .any(|c| c.kind() == "facet_by");
+        let clause_text = source_tree.get_text(&clause);
+        let misplaced = if has_facet_by {
+            None
+        } else {
+            find_keyword(&clause_text, &["BY"])
+        };
+        if let Some((kw, offset)) = misplaced {
+            let start = clause.start_byte() + offset;
+            diag_span(
+                "`BY` comes between the two FACET variable lists (`FACET a BY b`)".to_string(),
+                source_tree,
+                start,
+                start + kw.len(),
+            )
+        } else if ejected {
+            // Junk after a complete facet clause (`FACET WRAP foo 1`, where
+            // WRAP parsed as the single variable). One comma can repair a
+            // bare `FACET a b`; that diagnostic wins.
+            if diagnose_missing_comma(node, source_tree).is_some() {
+                return None;
+            }
+            let found = truncate_text(&source_tree.get_text(&node));
+            node.error_at(format!(
+                "FACET variables must be column names, separated by commas (found `{found}`)"
+            ))
+        } else {
+            return None;
+        }
+    };
+
+    Some(diag)
+}
+
+// Recovery can re-anchor a single-value clause on the wrong token: in
+// `DRAW point foo bar` it keeps `bar` as the geom and ejects `point foo`;
+// in `PROJECT TO foo bar` it keeps `bar` as the target and ejects `foo`.
+// The clause then holds an ERROR followed by the re-anchored value node.
+// The combination is invalid whichever token was intended, so name the
+// whole span rather than guess.
+fn diagnose_reanchored_value(node: Node, source_tree: &SourceTree) -> Option<GgsqlError> {
+    // Fire only when the junk leads with a value valid for the clause —
+    // otherwise the generic "Expected a geom type" is already accurate
+    // (`DRAW foo point`).
+    let leads_with_geom = |text: &str| {
+        let first = text
+            .trim_start_matches(|c: char| c == ',' || c.is_whitespace())
+            .split_whitespace()
+            .next();
+        first.is_some_and(|w| {
+            let word = w.trim_matches(',');
+            crate::parser::builder::GEOM_TYPES
+                .iter()
+                .any(|(name, _)| word.eq_ignore_ascii_case(name))
+        })
+    };
+    let (clause_keyword, what, span_start, span_end) = match node.parent()?.kind() {
+        kind @ ("draw_clause" | "project_clause") => {
+            let next = node.next_named_sibling()?;
+            let (kw, what) = match (kind, next.kind()) {
+                ("draw_clause", "geom_type") => ("DRAW", "a single geom type"),
+                ("project_clause", "project_type") => ("PROJECT", "a single projection target"),
+                _ => return None,
+            };
+            if kind == "draw_clause" && !leads_with_geom(&source_tree.get_text(&node)) {
+                return None;
+            }
+            (kw, what, node.start_byte(), next.end_byte())
+        }
+        // A second geom after a complete DRAW clause ejects to statement
+        // level (`DRAW point bar`).
+        "query" => {
+            let clause = ejected_tail_clause(node, &["draw_clause"])?;
+            let mut cursor = clause.walk();
+            let geom = clause
+                .named_children(&mut cursor)
+                .find(|c| c.kind() == "geom_type")?;
+            if !leads_with_geom(&source_tree.get_text(&node)) {
+                return None;
+            }
+            (
+                "DRAW",
+                "a single geom type",
+                geom.start_byte(),
+                node.end_byte(),
+            )
+        }
+        _ => return None,
+    };
+    let found = truncate_text(source_tree.source[span_start..span_end].trim());
+    Some(diag_span(
+        format!("{clause_keyword} takes {what} (found `{found}`)"),
+        source_tree,
+        span_start,
+        span_end,
+    ))
+}
+
+// A scale subclause keyword left without its value. `SCALE x TYPE`
+// re-anchors the keyword as the scale's aesthetic target inside the
+// clause; `SCALE x FROM` ejects the bare keyword to statement level.
+fn diagnose_dangling_scale_keyword(node: Node, source_tree: &SourceTree) -> Option<GgsqlError> {
+    const SCALE_KEYWORD_VALUES: &[(&str, &str)] = &[
+        ("TYPE", "a scale type (`SCALE x TYPE continuous`)"),
+        ("FROM", "an array (`SCALE x FROM [0, 1]`)"),
+        ("TO", "an array (`SCALE x TO [0, 1]`)"),
+        ("VIA", "a transform (`SCALE x VIA log`)"),
+    ];
+    let find = |text: &str| {
+        SCALE_KEYWORD_VALUES
+            .iter()
+            .find(|(kw, _)| text.eq_ignore_ascii_case(kw))
+    };
+    let ((kw, expectation), byte) = match node.parent()?.kind() {
+        "scale_clause" => {
+            let next = node.next_named_sibling()?;
+            if next.kind() != "aesthetic_name" {
+                return None;
+            }
+            (find(&source_tree.get_text(&next))?, next.start_byte())
+        }
+        "query" => {
+            ejected_tail_clause(node, &["scale_clause"])?;
+            (find(source_tree.get_text(&node).trim())?, node.start_byte())
+        }
+        _ => return None,
+    };
+    Some(diag_span(
+        format!("`{kw}` must be followed by {expectation}"),
+        source_tree,
+        byte,
+        byte + kw.len(),
+    ))
+}
+
+// SQL expressions where the grammar expects a column name — in a mapping
+// list (VISUALISE, TABULATE's column selection, a layer's MAPPING or
+// REMAPPING) or a column list (FORMAT, SPAN, SUMMARISE, FACET,
+// PARTITION BY). The parse breaks in one of several shapes, described at
+// each block below; anything else falls through to the generic message.
+fn diagnose_expression_as_column_name(node: Node, source_tree: &SourceTree) -> Option<GgsqlError> {
+    const SPEC_STATEMENTS: [(&str, &str, &str); 2] = [
+        (
+            "visualise_statement",
+            "visualise_keyword",
+            "VISUALISE mappings",
+        ),
+        (
+            "tabulate_statement",
+            "tabulate_keyword",
+            "TABULATE column selections",
+        ),
+    ];
+
+    let error_text = truncate_text(&source_tree.get_text(&node));
+    let parent = node.parent()?;
+    let top_level = parent.kind() == "query";
+
+    // Only the top-level shapes below (the ERROR contains or follows the
+    // broken list) apply outside a column position. An ERROR deeper inside a
+    // statement that is not in one (an array element in SCALE FROM, a title
+    // value) is not an expression where a column name belongs.
+    if !top_level && !in_column_position(node) {
         return None;
     }
-    let name = node
-        .child_by_field_name("name")
-        .map(|n| source_tree.get_text(&n));
-    let pos = value.start_position();
-    let message = match name {
-        Some(name) => format!("{clause} `{name}` requires a value"),
-        None => format!("{clause} requires a value"),
+
+    // Postfix shape (`f(...)`, `t.x`): the parser consumes the leading
+    // identifier as the list item, chokes on what follows, and wraps
+    // everything up to that point — SQL side, keyword, partial lists — in
+    // one top-level ERROR. The rest reparses as bogus SQL.
+    if top_level {
+        for (stmt_kind, kw_kind, fallback_subject) in SPEC_STATEMENTS {
+            let mut cursor = node.walk();
+            let rolled_back = node
+                .named_children(&mut cursor)
+                .any(|c| c.kind() == stmt_kind || c.kind() == kw_kind);
+            if !rolled_back {
+                continue;
+            }
+            let anchor = last_list_name(node)?;
+            // Anchor at the list name that headed the expression: the parser
+            // choked right after consuming it, so the ERROR ends at it. A later
+            // end means the break happened elsewhere.
+            if anchor.end_byte() != node.end_byte() {
+                return None;
+            }
+            let subject = enclosing_subject(anchor, &LIST_SUBJECTS).unwrap_or(fallback_subject);
+            let text = truncate_text(&source_tree.get_text(&anchor));
+            return Some(anchor.error_at(expression_as_column_message(subject, &text)));
+        }
+    }
+
+    let prev = node.prev_named_sibling();
+
+    // Inside a surviving statement the ERROR stays small and its own text
+    // holds the expression's symbols: infix tails (`FORMAT a + 1`,
+    // `VISUALISE a + 1`), postfix arguments in a layer MAPPING
+    // (`MAPPING sum(b) AS color`, where the DRAW clause anchors recovery),
+    // head infixes there (`MAPPING a + 1 AS color`, where `1 AS color`
+    // reparses as a literal mapping). The enclosing list supplies the
+    // subject.
+    if !top_level && looks_like_expression(&error_text) {
+        if let Some(subject) = enclosing_subject(node, &LIST_SUBJECTS) {
+            return Some(node.error_at(expression_as_column_message(subject, &error_text)));
+        }
+    }
+
+    // Trailing shape (`SUMMARISE mean OF a + 1`): when nothing later in the
+    // clause keeps the parser inside it, the statement survives intact and
+    // the operator tail sits in a top-level ERROR right after it. Anchored
+    // in a column list only, so operator-led junk after a mapping-only
+    // statement (`DRAW point + 1`) keeps the generic message.
+    if top_level
+        && matches!(
+            prev.map(|p| p.kind()),
+            Some("visualise_statement") | Some("tabulate_statement")
+        )
+        && looks_like_expression(&error_text)
+    {
+        let anchor = last_list_name(prev?)?;
+        let subject = enclosing_subject(anchor, &COLUMN_LIST_CLAUSES)?;
+        return Some(node.error_at(expression_as_column_message(subject, &error_text)));
+    }
+
+    None
+}
+
+// A clause from the wrong statement family (`DRAW` after TABULATE, `SPAN`
+// after VISUALISE). Two shapes: a top-level ERROR right after the closed
+// statement, where the clause keyword leads the ERROR's text; or an
+// in-statement ERROR where recovery swallowed completed subtrees and the
+// keyword sits somewhere inside (`SUMMARISE mean OF a`, `PROJECT TO
+// polar`).
+fn diagnose_cross_statement_clause(node: Node, source_tree: &SourceTree) -> Option<GgsqlError> {
+    let parent = node.parent()?;
+    let text = source_tree.get_text(&node);
+    let (this, other, wrong, search, base, leading_only) = match parent.kind() {
+        "query" => {
+            let (this, other, wrong) = clause_family(node.prev_named_sibling()?.kind())?;
+            // Only the leading token: junk further into the tail is not a
+            // clause attempt.
+            let lead = text.len() - text.trim_start().len();
+            (this, other, wrong, text.trim_start(), lead, true)
+        }
+        kind => {
+            let (this, other, wrong) = clause_family(kind)?;
+            (this, other, wrong, &text[..], 0, false)
+        }
     };
-    Some(diag_point(message, pos.row, pos.column))
+
+    let (word, offset) =
+        find_keyword(search, wrong).filter(|(_, offset)| !leading_only || *offset == 0)?;
+    let start = node.start_byte() + base + offset;
+    Some(diag_span(
+        format!(
+            "{} is a {} clause — it isn't valid in a {} statement",
+            word.to_uppercase(),
+            other,
+            this
+        ),
+        source_tree,
+        start,
+        start + word.len(),
+    ))
+}
+
+// Clause keywords exclusive to one statement family.
+const VISUALISE_ONLY_CLAUSES: [&str; 4] = ["DRAW", "PLACE", "SCALE", "PROJECT"];
+
+const TABULATE_ONLY_CLAUSES: [&str; 4] = ["SPAN", "FORMAT", "SUMMARISE", "SUMMARIZE"];
+
+// (this statement, other statement, clauses exclusive to the other) for a
+// statement node kind.
+fn clause_family(kind: &str) -> Option<(&'static str, &'static str, &'static [&'static str])> {
+    match kind {
+        "visualise_statement" => Some(("VISUALISE", "TABULATE", &TABULATE_ONLY_CLAUSES)),
+        "tabulate_statement" => Some(("TABULATE", "VISUALISE", &VISUALISE_ONLY_CLAUSES)),
+        _ => None,
+    }
+}
+
+// Clause keywords exclusive to the other statement family, for filtering
+// the expected list: statement-level parse states merge both families'
+// clause starters. Inside a statement the enclosing statement names the
+// family; at statement level the ERROR continues the statement before it.
+fn family_exclusions(node: Node) -> Option<&'static [&'static str]> {
+    let mut current = node.parent();
+    while let Some(ancestor) = current {
+        if let Some((_, _, wrong)) = clause_family(ancestor.kind()) {
+            return Some(wrong);
+        }
+        current = ancestor.parent();
+    }
+    if node.parent()?.kind() == "query" {
+        return clause_family(node.prev_named_sibling()?.kind()).map(|(_, _, wrong)| wrong);
+    }
+    None
+}
+
+// (keyword, clause kind, message template) for clause keywords the parser
+// could not build a clause around.
+const INCOMPLETE_CLAUSES: [(&str, &str, &str); 12] = [
+    (
+        "DRAW",
+        "draw_clause",
+        "{} requires a geom type (point, line, bar, area, ...)",
+    ),
+    (
+        "PLACE",
+        "place_clause",
+        "{} requires a geom type (point, line, bar, area, ...)",
+    ),
+    (
+        "SCALE",
+        "scale_clause",
+        "{} requires an aesthetic name (x, y, color, ...)",
+    ),
+    ("FACET", "facet_clause", "{} requires variable names"),
+    (
+        "PROJECT",
+        "project_clause",
+        "{} requires TO followed by a coordinate type (cartesian, polar)",
+    ),
+    (
+        "TITLE",
+        "title_clause",
+        "{} requires assignments (main => '...')",
+    ),
+    (
+        "FORMAT",
+        "format_clause",
+        "{} may take a target (e.g. BODY) and requires column names",
+    ),
+    (
+        "SUMMARISE",
+        "summarise_clause",
+        "{} requires an operation (e.g. mean) followed by OF and column names",
+    ),
+    (
+        "SUMMARIZE",
+        "summarise_clause",
+        "{} requires an operation (e.g. mean) followed by OF and column names",
+    ),
+    ("SPAN", "span_clause", "{} requires a spanner name"),
+    (
+        "MAPPING",
+        "mapping_clause",
+        "{} requires mappings (column AS aesthetic)",
+    ),
+    (
+        "REMAPPING",
+        "remapping_clause",
+        "{} requires mappings (column AS aesthetic)",
+    ),
+];
+
+// A bare clause keyword at end of input (`VISUALISE a AS x SCALE`).
+fn diagnose_incomplete_clause(node: Node, source_tree: &SourceTree) -> Option<GgsqlError> {
+    let text = &source_tree.source[node.start_byte()..];
+    let remaining = text.trim();
+    let (keyword, _, template) = INCOMPLETE_CLAUSES
+        .iter()
+        .find(|(keyword, _, _)| remaining.eq_ignore_ascii_case(keyword))?;
+    let start = node.start_byte() + text.len() - text.trim_start().len();
+    Some(diag_span(
+        template.replace("{}", &keyword.to_uppercase()),
+        source_tree,
+        start,
+        start + remaining.len(),
+    ))
+}
+
+const DANGLING_AS_MESSAGE: &str =
+    "In mappings, AS requires a column name before it (`column AS aesthetic`)";
+
+// A dangling `AS` with no column before it: the parser lexes AS as a
+// column name, so the real mistake surfaces one token late. Two shapes:
+// the ERROR *is* the AS (head of a layer MAPPING/REMAPPING, where the
+// clause can't close without a mapping list and wraps the AS itself), or
+// the AS ended up as the last implicit mapping of the preceding statement
+// and the ERROR holds the aesthetic name after it.
+fn diagnose_dangling_as(node: Node, source_tree: &SourceTree) -> Option<GgsqlError> {
+    let text = source_tree.get_text(&node);
+    if text.trim().eq_ignore_ascii_case("as") && node.parent()?.kind() == "mapping_clause" {
+        return Some(node.error_at(DANGLING_AS_MESSAGE));
+    }
+
+    // Only a lone identifier — anything richer isn't the aesthetic name
+    // after a dangling AS.
+    let trimmed = text.trim();
+    if !is_bare_word(trimmed) {
+        return None;
+    }
+    let prev = node.prev_named_sibling()?;
+    if !matches!(prev.kind(), "visualise_statement" | "tabulate_statement") {
+        return None;
+    }
+    let as_node = source_tree
+        .find_nodes(&prev, "(implicit_mapping) @m")
+        .into_iter()
+        .last()?;
+    if !source_tree.get_text(&as_node).eq_ignore_ascii_case("as") {
+        return None;
+    }
+    // Only whitespace between the AS and the ERROR.
+    if !source_tree.source[as_node.end_byte()..node.start_byte()]
+        .trim()
+        .is_empty()
+    {
+        return None;
+    }
+    Some(as_node.error_at(DANGLING_AS_MESSAGE))
+}
+
+// An ERROR whose surroundings parse cleanly once a single comma is inserted
+// at a token boundary is a missing list separator (`a AS x b AS y`, two TITLE
+// assignments back to back, …). Try each whitespace gap between the
+// neighbouring siblings and reparse; the clean reparse is what makes the
+// report trustworthy, so no per-list table is needed.
+fn diagnose_missing_comma(node: Node, source_tree: &SourceTree) -> Option<GgsqlError> {
+    const MAX_REGION: usize = 200;
+
+    let source = &source_tree.source;
+    let bytes = source.as_bytes();
+    // Include the flanking tokens in the region so the gaps on either side of
+    // the ERROR are considered.
+    let start = node.prev_named_sibling().map_or(node.start_byte(), |s| {
+        let mut p = s.end_byte();
+        while p > 0 && !bytes[p - 1].is_ascii_whitespace() {
+            p -= 1;
+        }
+        p
+    });
+    let end = node.next_named_sibling().map_or(node.end_byte(), |s| {
+        let mut p = s.start_byte();
+        while p < bytes.len() && !bytes[p].is_ascii_whitespace() {
+            p += 1;
+        }
+        p
+    });
+    if start >= end || end - start > MAX_REGION {
+        return None;
+    }
+    let region = &source[start..end];
+    let bytes = region.as_bytes();
+
+    let mut i = 1;
+    while i < bytes.len() {
+        // The comma belongs inside or directly after the ERROR; a gap before
+        // it points at a different mistake (`FACET BY a, b`).
+        if !bytes[i].is_ascii_whitespace()
+            || bytes[i - 1].is_ascii_whitespace()
+            || !(node.start_byte()..=node.end_byte()).contains(&(start + i))
+        {
+            i += 1;
+            continue;
+        }
+        let mut j = i;
+        while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+            j += 1;
+        }
+        if j < bytes.len() {
+            let left_start = bytes[..i]
+                .iter()
+                .rposition(|b| b.is_ascii_whitespace())
+                .map_or(0, |p| p + 1);
+            let right_end = bytes[j..]
+                .iter()
+                .position(|b| b.is_ascii_whitespace())
+                .map_or(bytes.len(), |p| j + p);
+            let left = &region[left_start..i];
+            let right = &region[j..right_end];
+
+            let mut repaired = source.to_string();
+            repaired.insert(start + i, ',');
+            if let Ok(tree) = SourceTree::new(repaired) {
+                // The permissive SQL-side grammar can swallow an inserted
+                // comma into a table list (`FROM t, VISUALISE …`); only a
+                // spec-side comma is a genuine repair.
+                let mut at_comma = tree.root().descendant_for_byte_range(start + i, start + i);
+                let comma_in_sql = loop {
+                    match at_comma {
+                        Some(n) if n.kind() == "sql_portion" => break true,
+                        Some(n) => at_comma = n.parent(),
+                        None => break false,
+                    }
+                };
+                if !comma_in_sql && !tree.root().has_error() {
+                    let (line, column) = source_tree.position_at(start + j);
+                    return Some(diag_point(
+                        format!("Missing `,` between `{left}` and `{right}`"),
+                        line,
+                        column,
+                    ));
+                }
+            }
+        }
+        i = j + 1;
+    }
+    None
+}
+
+// A misspelled SUMMARISE scope (`SUMMARISE GRANDD MEAN OF a`). The scope
+// sits where the open-vocabulary operation goes, so recovery accepts the
+// typo as the operation and ejects the real one into an ERROR. Report the
+// typo, not the ejected victim.
+fn diagnose_summarise_scope_typo(node: Node, source_tree: &SourceTree) -> Option<GgsqlError> {
+    let clause = node.parent()?;
+    if clause.kind() != "summarise_clause" {
+        return None;
+    }
+    let operation = clause.child_by_field_name("operation")?;
+    let word = source_tree.get_text(&operation);
+    let suggestion = crate::error::suggest(&word, &["group", "grand"])?;
+    Some(operation.error_at(format!(
+        "Unknown summarise scope `{word}`. Did you mean `{suggestion}`?"
+    )))
+}
+
+// A misspelled FORMAT target (`FORMAT BODDY a`). The target vocabulary
+// overlaps the column-list grammar, so recovery swallows the typo as the
+// first column and ejects the real column list to statement level.
+fn diagnose_format_target_typo(node: Node, source_tree: &SourceTree) -> Option<GgsqlError> {
+    let clause = ejected_tail_clause(node, &["format_clause"])?;
+    // A clause that has its target broke somewhere else.
+    let mut cursor = clause.walk();
+    if clause
+        .named_children(&mut cursor)
+        .any(|c| c.kind() == "format_target_identifier")
+    {
+        return None;
+    }
+    let mut cursor = clause.walk();
+    let columns = clause
+        .named_children(&mut cursor)
+        .find(|c| c.kind() == "column_list")?;
+    let first = first_descendant(columns, &["identifier"])?;
+    let word = source_tree.get_text(&first);
+    let suggestion = crate::error::suggest(&word, &["any", "body", "stub"])?;
+    Some(first.error_at(format!(
+        "Unknown format target `{word}`. Did you mean `{suggestion}`?"
+    )))
+}
+
+// Clause keyword -> (value label, valid spellings) for
+// diagnose_misspelled_value. The spellings come from the builder's own
+// tables, so the suggestion vocabulary cannot drift from what parses.
+// Open vocabularies (the VIA transform name) fail later in the builder
+// instead.
+fn misspellable_vocabulary(keyword: &str) -> Option<(&'static str, Vec<&'static str>)> {
+    if keyword.eq_ignore_ascii_case("DRAW") {
+        Some((
+            "geom type",
+            super::builder::GEOM_TYPES
+                .iter()
+                .map(|(name, _)| *name)
+                .collect(),
+        ))
+    } else if keyword.eq_ignore_ascii_case("TYPE") {
+        Some((
+            "scale type",
+            super::builder::SCALE_TYPES
+                .iter()
+                .map(|(name, _)| *name)
+                .collect(),
+        ))
+    } else {
+        None
+    }
+}
+
+// A misspelled keyword value (`DRAW ponit`, `SCALE x TYPE continuos`).
+// Recovery keeps the word as an identifier child of the ERROR or
+// re-anchors it as the node right after; the last clause keyword in the
+// ERROR text names the vocabulary the value belongs to.
+fn diagnose_misspelled_value(node: Node, source_tree: &SourceTree) -> Option<GgsqlError> {
+    let parent = node.parent()?.kind();
+    if !(parent == "query" || parent.ends_with("_clause") || parent.ends_with("_statement")) {
+        return None;
+    }
+
+    // The last vocabulary keyword in the ERROR text marks the clause that
+    // was being entered when the parse broke.
+    let text = source_tree.get_text(&node);
+    let mut vocab: Option<(&str, Vec<&str>)> = None;
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_' {
+            let start = i;
+            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                i += 1;
+            }
+            if let Some((label, names)) = misspellable_vocabulary(&text[start..i]) {
+                vocab = Some((label, names));
+            }
+        } else {
+            i += 1;
+        }
+    }
+    let (label, names) = vocab?;
+
+    // Candidates: identifier children of the ERROR itself, then the first
+    // identifier inside the node recovery re-anchored after it.
+    let mut candidates: Vec<Node> = Vec::new();
+    let mut cursor = node.walk();
+    for child in node.named_children(&mut cursor) {
+        if matches!(
+            child.kind(),
+            "identifier" | "bare_identifier" | "aesthetic_name"
+        ) {
+            candidates.push(child);
+        }
+    }
+    if let Some(sibling) = node.next_named_sibling() {
+        if let Some(found) = first_descendant(
+            sibling,
+            &["identifier", "bare_identifier", "aesthetic_name"],
+        ) {
+            candidates.push(found);
+        }
+    }
+
+    for candidate in candidates {
+        let word = source_tree.get_text(&candidate);
+        if let Some(suggestion) = crate::error::suggest(&word, &names) {
+            return Some(candidate.error_at(format!(
+                "Unknown {label} `{word}`. Did you mean `{suggestion}`?"
+            )));
+        }
+    }
+    None
+}
+
+// A clause keyword left as anonymous debris inside an ERROR: recovery never
+// built a clause around it (`SUMMARISE GRAND MEAN a`, missing OF, swallows
+// the whole query). Runs late — a keyword inside a misspelling's ERROR
+// (`DRAW ponit`) belongs to the misspelling diagnostic.
+fn diagnose_clause_keyword_debris(node: Node, source_tree: &SourceTree) -> Option<GgsqlError> {
+    let text = source_tree.get_text(&node);
+    // A stranded keyword has no named node of its own; an occurrence covered
+    // by one — an identifier, a string, or the clause that formed around
+    // it — is text, not debris.
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if !(bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+            i += 1;
+        }
+        let word = &text[start..i];
+        let Some((_, kind, template)) = INCOMPLETE_CLAUSES
+            .iter()
+            .find(|(kw, _, _)| word.eq_ignore_ascii_case(kw))
+        else {
+            continue;
+        };
+        let (abs_start, abs_end) = (node.start_byte() + start, node.start_byte() + i);
+        let Some(cover) = node.named_descendant_for_byte_range(abs_start, abs_end) else {
+            continue;
+        };
+        if cover.kind() == *kind
+            || cover.kind() == "string"
+            || (cover.start_byte() == abs_start && cover.end_byte() == abs_end)
+        {
+            continue;
+        }
+        return Some(diag_span(
+            template.replace("{}", &word.to_uppercase()),
+            source_tree,
+            abs_start,
+            abs_end,
+        ));
+    }
+    None
+}
+
+// Clause keywords are anonymous tokens: when recovery absorbs one into an
+// ERROR's tail (`foo FROM`, when only `foo` is junk), it leaves no node.
+// When everything after the last named child is such keywords, report the
+// children's span instead.
+fn trim_absorbed_keywords<'a>(node: Node, text: &'a str) -> &'a str {
+    const TAIL_KEYWORDS: &[&str] = &[
+        "FROM",
+        "TO",
+        "VIA",
+        "TYPE",
+        "LABEL",
+        "SETTING",
+        "MAPPING",
+        "REMAPPING",
+    ];
+    let mut cursor = node.walk();
+    let Some(last) = node.named_children(&mut cursor).last() else {
+        return text;
+    };
+    let body_end = last.end_byte() - node.start_byte();
+    let tail = text[body_end..].trim();
+    if !tail.is_empty()
+        && tail
+            .split_whitespace()
+            .all(|w| TAIL_KEYWORDS.iter().any(|k| w.eq_ignore_ascii_case(k)))
+    {
+        text[..body_end].trim_end()
+    } else {
+        text
+    }
+}
+
+// When a parse state expects only anonymous tokens (punctuation, filtered
+// out of the expected list) and the error text starts with one of them,
+// advance the state by that token and return the rest of the text, its byte
+// offset, and the symbols the successor state expects. Longest token match
+// wins; comment openers are skipped.
+fn look_past_accepted_token(
+    language: &Language,
+    state: u16,
+    text: &str,
+    exclude: &[&str],
+) -> Option<(String, usize, Vec<String>)> {
+    // next_state is only safe for symbols valid in this state, so iterate
+    // the state's lookahead set rather than the whole symbol space.
+    let mut lookahead = language.lookahead_iterator(state)?;
+    let mut best: Option<(usize, u16)> = None;
+    while lookahead.next().is_some() {
+        let sym = lookahead.current_symbol();
+        if language.node_kind_is_named(sym) {
+            continue;
+        }
+        let kind = lookahead.current_symbol_name();
+        if kind.starts_with('/') || kind.starts_with('-') || !text.starts_with(kind) {
+            continue;
+        }
+        let next = language.next_state(state, sym);
+        if !is_useful_state(next) {
+            continue;
+        }
+        if best.is_none_or(|(len, _)| kind.len() > len) {
+            best = Some((kind.len(), next));
+        }
+    }
+    let (len, next) = best?;
+    let rest = text[len..].trim_start();
+    let offset = text.len() - rest.len();
+    let expected = collect_expected_symbols(language, next, exclude);
+    (!expected.is_empty() && !rest.is_empty()).then(|| (rest.to_string(), offset, expected))
 }
 
 fn diagnose_missing(node: Node, language: &Language) -> Option<GgsqlError> {
@@ -1429,6 +1485,7 @@ const CLAUSE_ENTRY_KINDS: [&str; 9] = [
     "project_clause",
     "title_clause",
 ];
+
 const ENTRY_STATE_SNIPPET: &str = "SELECT a FROM t\nVISUALISE a AS x\nDRAW point\nPLACE point\nSCALE x FROM [0, 1] TO [0, 1] VIA a\nFACET a\nPROJECT TO cartesian\nTITLE main => 't'";
 
 fn harvest_clause_entry_states(
@@ -1592,124 +1649,69 @@ fn symbol_display(symbol_name: &str) -> Option<&'static str> {
         .map(|(_, name)| *name)
 }
 
-// (keyword, clause kind, message template) for clause keywords the parser
-// could not build a clause around.
-const INCOMPLETE_CLAUSES: [(&str, &str, &str); 12] = [
-    (
-        "DRAW",
-        "draw_clause",
-        "{} requires a geom type (point, line, bar, area, ...)",
-    ),
-    (
-        "PLACE",
-        "place_clause",
-        "{} requires a geom type (point, line, bar, area, ...)",
-    ),
-    (
-        "SCALE",
-        "scale_clause",
-        "{} requires an aesthetic name (x, y, color, ...)",
-    ),
-    ("FACET", "facet_clause", "{} requires variable names"),
-    (
-        "PROJECT",
-        "project_clause",
-        "{} requires TO followed by a coordinate type (cartesian, polar)",
-    ),
-    (
-        "TITLE",
-        "title_clause",
-        "{} requires assignments (main => '...')",
-    ),
-    (
-        "FORMAT",
-        "format_clause",
-        "{} may take a target (e.g. BODY) and requires column names",
-    ),
-    (
-        "SUMMARISE",
-        "summarise_clause",
-        "{} requires an operation (e.g. mean) followed by OF and column names",
-    ),
-    (
-        "SUMMARIZE",
-        "summarise_clause",
-        "{} requires an operation (e.g. mean) followed by OF and column names",
-    ),
-    ("SPAN", "span_clause", "{} requires a spanner name"),
-    (
-        "MAPPING",
-        "mapping_clause",
-        "{} requires mappings (column AS aesthetic)",
-    ),
-    (
-        "REMAPPING",
-        "remapping_clause",
-        "{} requires mappings (column AS aesthetic)",
-    ),
-];
-
-// A bare clause keyword at end of input (`VISUALISE a AS x SCALE`).
-fn diagnose_incomplete_clause(node: Node, source_tree: &SourceTree) -> Option<GgsqlError> {
-    let text = &source_tree.source[node.start_byte()..];
-    let remaining = text.trim();
-    let (keyword, _, template) = INCOMPLETE_CLAUSES
-        .iter()
-        .find(|(keyword, _, _)| remaining.eq_ignore_ascii_case(keyword))?;
-    let start = node.start_byte() + text.len() - text.trim_start().len();
-    Some(diag_span(
-        template.replace("{}", &keyword.to_uppercase()),
-        source_tree,
-        start,
-        start + remaining.len(),
-    ))
+// The inner clause of the statement an ejected ERROR follows, when that
+// clause has one of the given kinds.
+fn ejected_tail_clause<'a>(node: Node<'a>, kinds: &[&str]) -> Option<Node<'a>> {
+    let statement = node.prev_named_sibling()?;
+    if !matches!(
+        statement.kind(),
+        "visualise_statement" | "tabulate_statement"
+    ) {
+        return None;
+    }
+    let inner = last_clause_inner(statement)?;
+    kinds.contains(&inner.kind()).then_some(inner)
 }
 
-// A clause keyword left as anonymous debris inside an ERROR: recovery never
-// built a clause around it (`SUMMARISE GRAND MEAN a`, missing OF, swallows
-// the whole query). Runs late — a keyword inside a misspelling's ERROR
-// (`DRAW ponit`) belongs to the misspelling diagnostic.
-fn diagnose_clause_keyword_debris(node: Node, source_tree: &SourceTree) -> Option<GgsqlError> {
-    let text = source_tree.get_text(&node);
-    // A stranded keyword has no named node of its own; an occurrence covered
-    // by one — an identifier, a string, or the clause that formed around
-    // it — is text, not debris.
+// The inner clause node of a statement's last viz/tab clause.
+fn last_clause_inner(statement: Node) -> Option<Node> {
+    let mut cursor = statement.walk();
+    statement
+        .named_children(&mut cursor)
+        .filter(|c| matches!(c.kind(), "viz_clause" | "tab_clause"))
+        .last()
+        .and_then(|c| c.named_child(0))
+}
+
+// First node of one of the given kinds at or below `node`, in document
+// order.
+fn first_descendant<'a>(node: Node<'a>, kinds: &[&str]) -> Option<Node<'a>> {
+    if kinds.contains(&node.kind()) {
+        return Some(node);
+    }
+    let mut cursor = node.walk();
+    for child in node.named_children(&mut cursor) {
+        if let Some(found) = first_descendant(child, kinds) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+// First whole word in `text` matching one of `keywords` (case-insensitive),
+// as (word, byte offset).
+fn find_keyword<'a>(text: &'a str, keywords: &[&str]) -> Option<(&'a str, usize)> {
     let bytes = text.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
-        if !(bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+        if bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_' {
+            let start = i;
+            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                i += 1;
+            }
+            let word = &text[start..i];
+            if keywords.iter().any(|kw| word.eq_ignore_ascii_case(kw)) {
+                return Some((word, start));
+            }
+        } else {
             i += 1;
-            continue;
         }
-        let start = i;
-        while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
-            i += 1;
-        }
-        let word = &text[start..i];
-        let Some((_, kind, template)) = INCOMPLETE_CLAUSES
-            .iter()
-            .find(|(kw, _, _)| word.eq_ignore_ascii_case(kw))
-        else {
-            continue;
-        };
-        let (abs_start, abs_end) = (node.start_byte() + start, node.start_byte() + i);
-        let Some(cover) = node.named_descendant_for_byte_range(abs_start, abs_end) else {
-            continue;
-        };
-        if cover.kind() == *kind
-            || cover.kind() == "string"
-            || (cover.start_byte() == abs_start && cover.end_byte() == abs_end)
-        {
-            continue;
-        }
-        return Some(diag_span(
-            template.replace("{}", &word.to_uppercase()),
-            source_tree,
-            abs_start,
-            abs_end,
-        ));
     }
     None
+}
+
+fn is_bare_word(text: &str) -> bool {
+    !text.is_empty() && text.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
 // User-facing wording for a MISSING node. Where the grandparent names the
