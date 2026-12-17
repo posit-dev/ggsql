@@ -49,7 +49,11 @@
 
 ### Fixed
 
-- `TIME` columns from DuckDB and ADBC connections now work with binned scales. 
+- A trailing semicolon on a plain SQL statement is now stripped before the
+  statement is sent to the backend. Backends that reject a terminator inside
+  the statement text, such as Presto/Trino over ODBC, no longer fail with a
+  syntax error on `SELECT ...;` (#648).
+- `TIME` columns from DuckDB and ADBC connections now work with binned scales.
   These backends send microsecond times, which the Vega-Lite writer rejected
   with "Expected Time64(Nanosecond) array, got Time64(Microsecond)" (#635).
 
