@@ -290,7 +290,7 @@ impl BBox {
         match (existing, new) {
             (Some(a), Some(b)) => {
                 if a.crs != b.crs {
-                    return Err(crate::GgsqlError::InternalError(format!(
+                    return Err(crate::GgsqlError::internal(format!(
                         "Cannot merge bounding boxes with different CRS: '{}' vs '{}'",
                         a.crs, b.crs
                     )));
@@ -1280,7 +1280,7 @@ mod tests {
     }
 
     fn noop_execute(_sql: &str) -> crate::Result<DataFrame> {
-        Err(crate::GgsqlError::InternalError("no db".into()))
+        Err(crate::GgsqlError::internal("no db"))
     }
 
     fn noop_dialect() -> crate::reader::AnsiDialect {

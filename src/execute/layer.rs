@@ -168,7 +168,7 @@ pub fn apply_remappings_post_query(df: DataFrame, layer: &Layer) -> Result<DataF
                 // Check if this stat column exists in the DataFrame
                 if df.column(name).is_ok() {
                     df = df.rename(name, &target_col_name).map_err(|e| {
-                        GgsqlError::InternalError(format!(
+                        GgsqlError::internal(format!(
                             "Failed to rename stat column '{}' to '{}': {}",
                             name, target_aesthetic, e
                         ))
@@ -179,7 +179,7 @@ pub fn apply_remappings_post_query(df: DataFrame, layer: &Layer) -> Result<DataF
                 // Add constant column for literal values
                 let array = literal_to_array(lit, row_count);
                 df = df.with_column(&target_col_name, array).map_err(|e| {
-                    GgsqlError::InternalError(format!(
+                    GgsqlError::internal(format!(
                         "Failed to add literal column '{}': {}",
                         target_col_name, e
                     ))

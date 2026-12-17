@@ -118,7 +118,7 @@ impl OdbcReader {
     pub fn from_connection_string(uri: &str) -> Result<Self> {
         let conn_str = uri
             .strip_prefix("odbc://")
-            .ok_or_else(|| GgsqlError::ReaderError("ODBC URI must start with odbc://".into()))?;
+            .ok_or_else(|| GgsqlError::reader("ODBC URI must start with odbc://"))?;
         Self::from_odbc_conn_str(conn_str, None)
     }
 
@@ -129,8 +129,7 @@ impl OdbcReader {
     /// connection string, then ANSI. Pass `Some(...)` to pin the dialect
     /// (e.g. from a backend-specific ggsql URI scheme).
     pub fn from_odbc_conn_str(conn_str: &str, dialect: Option<super::DialectRef>) -> Result<Self> {
-        ffi::try_load()
-            .map_err(|e| GgsqlError::ReaderError(format!("ODBC is not available: {}", e)))?;
+        ffi::try_load().map_err(|e| GgsqlError::reader(format!("ODBC is not available: {}", e)))?;
 
         let mut conn_str = conn_str.to_string();
 
@@ -248,7 +247,7 @@ impl OdbcReader {
 
         cursor_to_dataframe(cursor, self.batch_size, self.numeric_as_double).map_err(|e| {
             let snippet: String = sql.chars().take(200).collect();
-            GgsqlError::ReaderError(format!("{e} [statement: {snippet}]"))
+            GgsqlError::reader(format!("{e} [statement: {snippet}]"))
         })
     }
 
@@ -271,7 +270,7 @@ impl OdbcReader {
             .collect();
         for create_sql in self.dialect.sql_create_empty_temp_table(name, &col_defs) {
             self.connection.borrow().execute(&create_sql).map_err(|e| {
-                GgsqlError::ReaderError(format!("Failed to create temp table '{}': {}", name, e))
+                GgsqlError::reader(format!("Failed to create temp table '{}': {}", name, e))
             })?;
         }
 
@@ -302,7 +301,7 @@ impl OdbcReader {
                 .collect();
 
             let prepared = self.connection.borrow().prepare(&insert_sql).map_err(|e| {
-                GgsqlError::ReaderError(format!("Failed to prepare INSERT for '{}': {}", name, e))
+                GgsqlError::reader(format!("Failed to prepare INSERT for '{}': {}", name, e))
             })?;
 
             for row_idx in 0..num_rows {
@@ -335,7 +334,7 @@ impl OdbcReader {
                 }
 
                 prepared.execute().map_err(|e| {
-                    GgsqlError::ReaderError(format!(
+                    GgsqlError::reader(format!(
                         "Failed to insert row {} into '{}': {}",
                         row_idx, name, e
                     ))
@@ -362,7 +361,7 @@ impl Reader for OdbcReader {
 
     fn unregister(&self, name: &str) -> Result<()> {
         if !self.registered_tables.is_registered(name) {
-            return Err(GgsqlError::ReaderError(format!(
+            return Err(GgsqlError::reader(format!(
                 "Table '{}' was not registered via this reader",
                 name
             )));
@@ -376,10 +375,7 @@ impl Reader for OdbcReader {
                     .execute(&sql)
                     .map(|_| ())
                     .map_err(|e| {
-                        GgsqlError::ReaderError(format!(
-                            "Failed to unregister table '{}': {}",
-                            name, e
-                        ))
+                        GgsqlError::reader(format!("Failed to unregister table '{}': {}", name, e))
                     })
             })
         })
@@ -492,7 +488,7 @@ fn find_column_ci<'a>(df: &'a DataFrame, name: &str) -> Option<&'a ArrayRef> {
 
 fn extract_string_column_ci(df: &DataFrame, col_name: &str) -> Result<Vec<String>> {
     let col = find_column_ci(df, col_name).ok_or_else(|| {
-        GgsqlError::ReaderError(format!("Column '{}' not found in ODBC result", col_name))
+        GgsqlError::reader(format!("Column '{}' not found in ODBC result", col_name))
     })?;
     let mut results = Vec::with_capacity(df.height());
     for i in 0..df.height() {
@@ -504,12 +500,10 @@ fn extract_string_column_ci(df: &DataFrame, col_name: &str) -> Result<Vec<String
 }
 
 fn extract_table_infos_ci(df: &DataFrame) -> Result<Vec<super::TableInfo>> {
-    let name_col = find_column_ci(df, "TABLE_NAME").ok_or_else(|| {
-        GgsqlError::ReaderError("Column 'TABLE_NAME' not found in ODBC result".into())
-    })?;
-    let type_col = find_column_ci(df, "TABLE_TYPE").ok_or_else(|| {
-        GgsqlError::ReaderError("Column 'TABLE_TYPE' not found in ODBC result".into())
-    })?;
+    let name_col = find_column_ci(df, "TABLE_NAME")
+        .ok_or_else(|| GgsqlError::reader("Column 'TABLE_NAME' not found in ODBC result"))?;
+    let type_col = find_column_ci(df, "TABLE_TYPE")
+        .ok_or_else(|| GgsqlError::reader("Column 'TABLE_TYPE' not found in ODBC result"))?;
     let mut results = Vec::with_capacity(df.height());
     for i in 0..df.height() {
         if !name_col.is_null(i) {
@@ -523,12 +517,10 @@ fn extract_table_infos_ci(df: &DataFrame) -> Result<Vec<super::TableInfo>> {
 }
 
 fn extract_column_infos_ci(df: &DataFrame) -> Result<Vec<super::ColumnInfo>> {
-    let name_col = find_column_ci(df, "COLUMN_NAME").ok_or_else(|| {
-        GgsqlError::ReaderError("Column 'COLUMN_NAME' not found in ODBC result".into())
-    })?;
-    let type_col = find_column_ci(df, "TYPE_NAME").ok_or_else(|| {
-        GgsqlError::ReaderError("Column 'TYPE_NAME' not found in ODBC result".into())
-    })?;
+    let name_col = find_column_ci(df, "COLUMN_NAME")
+        .ok_or_else(|| GgsqlError::reader("Column 'COLUMN_NAME' not found in ODBC result"))?;
+    let type_col = find_column_ci(df, "TYPE_NAME")
+        .ok_or_else(|| GgsqlError::reader("Column 'TYPE_NAME' not found in ODBC result"))?;
     let mut results = Vec::with_capacity(df.height());
     for i in 0..df.height() {
         if !name_col.is_null(i) {
@@ -800,9 +792,7 @@ fn cursor_to_dataframe(
             SQL_SUCCESS | SQL_SUCCESS_WITH_INFO => {}
             _ => {
                 let diag = wrapper::extract_diagnostic(SQL_HANDLE_STMT, stmt.handle() as SqlHandle);
-                return Err(GgsqlError::ReaderError(format!(
-                    "Failed to fetch batch: {diag}"
-                )));
+                return Err(GgsqlError::reader(format!("Failed to fetch batch: {diag}")));
             }
         }
 
@@ -945,7 +935,7 @@ fn extract_batch(
                     // In that case, scan for null terminator in the buffer.
                     let actual_len = if indicator >= 0 {
                         if indicator as usize > buf.text_buf_size {
-                            return Err(GgsqlError::ReaderError(format!(
+                            return Err(GgsqlError::reader(format!(
                                 "ODBC text value in column '{}' is {} bytes, exceeding the \
                                  {}-byte fetch buffer; refusing to return a truncated value",
                                 col_name, indicator, buf.text_buf_size,
@@ -960,7 +950,7 @@ fn extract_batch(
                             // the driver can't tell us its true length —
                             // almost certainly truncated.
                             None => {
-                                return Err(GgsqlError::ReaderError(format!(
+                                return Err(GgsqlError::reader(format!(
                                     "ODBC text value in column '{}' exceeds the {}-byte fetch \
                                      buffer (driver reports SQL_NO_TOTAL); refusing to return \
                                      a truncated value",
@@ -1986,7 +1976,7 @@ mod tests {
             || {
                 attempts.set(attempts.get() + 1);
                 if attempts.get() == 1 {
-                    Err(GgsqlError::ReaderError(DATABRICKS_EXPIRED.into()))
+                    Err(GgsqlError::reader(DATABRICKS_EXPIRED))
                 } else {
                     Ok(42)
                 }
@@ -2009,7 +1999,7 @@ mod tests {
             Some(entry("databricks")),
             || {
                 attempts.set(attempts.get() + 1);
-                Err(GgsqlError::ReaderError(DATABRICKS_EXPIRED.into()))
+                Err(GgsqlError::reader(DATABRICKS_EXPIRED))
             },
             || {
                 reconnects.set(reconnects.get() + 1);
@@ -2032,7 +2022,7 @@ mod tests {
             Some(entry("databricks")),
             || {
                 attempts.set(attempts.get() + 1);
-                Err(GgsqlError::ReaderError("[42000] Syntax error".into()))
+                Err(GgsqlError::reader("[42000] Syntax error"))
             },
             || {
                 reconnects.set(reconnects.get() + 1);
@@ -2048,12 +2038,8 @@ mod tests {
     fn test_retry_returns_reconnect_failure() {
         let result: Result<i32> = retry_after_expired_credential(
             Some(entry("databricks")),
-            || Err(GgsqlError::ReaderError(DATABRICKS_EXPIRED.into())),
-            || {
-                Err(GgsqlError::ReaderError(
-                    "ODBC connect failed: no token".into(),
-                ))
-            },
+            || Err(GgsqlError::reader(DATABRICKS_EXPIRED)),
+            || Err(GgsqlError::reader("ODBC connect failed: no token")),
         );
         assert!(result.unwrap_err().contains("no token"));
     }
@@ -2068,7 +2054,7 @@ mod tests {
             || {
                 drop_registered_table(&tables, "t", || {
                     drops.set(drops.get() + 1);
-                    Err(GgsqlError::ReaderError(DATABRICKS_EXPIRED.into()))
+                    Err(GgsqlError::reader(DATABRICKS_EXPIRED))
                 })
             },
             || {
@@ -2086,7 +2072,7 @@ mod tests {
         let tables = crate::reader::RegisteredTables::new();
         tables.note_registered("t");
         let result = drop_registered_table(&tables, "t", || {
-            Err(GgsqlError::ReaderError("[42000] Syntax error".into()))
+            Err(GgsqlError::reader("[42000] Syntax error"))
         });
         assert!(result.is_err());
         assert!(tables.is_registered("t"));

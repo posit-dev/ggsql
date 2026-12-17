@@ -45,7 +45,7 @@ impl DataFrame {
             .collect();
         let schema = Arc::new(Schema::new(fields));
         let rb = RecordBatch::try_new(schema, arrays)
-            .map_err(|e| GgsqlError::InternalError(format!("Failed to create DataFrame: {}", e)))?;
+            .map_err(|e| GgsqlError::internal(format!("Failed to create DataFrame: {}", e)))?;
         Ok(Self { inner: rb })
     }
 
@@ -129,7 +129,7 @@ impl DataFrame {
     /// Add or replace a column. If a column with `name` already exists, it is replaced.
     pub fn with_column(&self, name: &str, array: ArrayRef) -> Result<Self> {
         if array.len() != self.height() && self.width() > 0 {
-            return Err(GgsqlError::InternalError(format!(
+            return Err(GgsqlError::internal(format!(
                 "Cannot add column '{}' with {} rows to DataFrame with {} rows",
                 name,
                 array.len(),
@@ -158,9 +158,8 @@ impl DataFrame {
         }
 
         let schema = Arc::new(Schema::new(fields));
-        let rb = RecordBatch::try_new(schema, arrays).map_err(|e| {
-            GgsqlError::InternalError(format!("Failed to add column '{}': {}", name, e))
-        })?;
+        let rb = RecordBatch::try_new(schema, arrays)
+            .map_err(|e| GgsqlError::internal(format!("Failed to add column '{}': {}", name, e)))?;
         Ok(Self { inner: rb })
     }
 
@@ -185,7 +184,7 @@ impl DataFrame {
 
         let schema = Arc::new(Schema::new(fields));
         let rb = RecordBatch::try_new(schema, self.inner.columns().to_vec()).map_err(|e| {
-            GgsqlError::InternalError(format!(
+            GgsqlError::internal(format!(
                 "Failed to rename column '{}' to '{}': {}",
                 old, new, e
             ))
@@ -219,7 +218,7 @@ impl DataFrame {
 
         build_record_batch(fields, arrays, self.height())
             .map(|inner| Self { inner })
-            .map_err(|e| GgsqlError::InternalError(format!("Failed to drop columns: {}", e)))
+            .map_err(|e| GgsqlError::internal(format!("Failed to drop columns: {}", e)))
     }
 
     /// Replace a column's array (keeping the same name).
@@ -227,7 +226,7 @@ impl DataFrame {
         let idx = self.column_index(name)?;
 
         if array.len() != self.height() {
-            return Err(GgsqlError::InternalError(format!(
+            return Err(GgsqlError::internal(format!(
                 "Replacement column '{}' has {} rows, expected {}",
                 name,
                 array.len(),
@@ -255,7 +254,7 @@ impl DataFrame {
 
         let schema = Arc::new(Schema::new(fields));
         let rb = RecordBatch::try_new(schema, arrays).map_err(|e| {
-            GgsqlError::InternalError(format!("Failed to replace column '{}': {}", name, e))
+            GgsqlError::internal(format!("Failed to replace column '{}': {}", name, e))
         })?;
         Ok(Self { inner: rb })
     }
@@ -276,7 +275,7 @@ impl DataFrame {
         for (i, name) in names.iter().enumerate() {
             let taken = arrow::compute::take(self.inner.column(i).as_ref(), indices, None)
                 .map_err(|e| {
-                    GgsqlError::InternalError(format!("Failed to take column '{}': {}", name, e))
+                    GgsqlError::internal(format!("Failed to take column '{}': {}", name, e))
                 })?;
             new_cols.push((name, taken));
         }
@@ -291,7 +290,7 @@ impl DataFrame {
         self.inner
             .schema()
             .index_of(name)
-            .map_err(|_| GgsqlError::InternalError(format!("Column '{}' not found", name)))
+            .map_err(|_| GgsqlError::internal(format!("Column '{}' not found", name)))
     }
 
     fn drop_by_index(&self, idx: usize) -> Result<Self> {
@@ -308,7 +307,7 @@ impl DataFrame {
         build_record_batch(fields, arrays, self.height())
             .map(|inner| Self { inner })
             .map_err(|e| {
-                GgsqlError::InternalError(format!("Failed to drop column at index {}: {}", idx, e))
+                GgsqlError::internal(format!("Failed to drop column at index {}: {}", idx, e))
             })
     }
 }

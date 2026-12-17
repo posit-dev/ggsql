@@ -90,7 +90,7 @@ impl PngWriter {
             self.compression,
             self.canvas.dpi_hint(),
         )
-        .map_err(|e| GgsqlError::WriterError(format!("png encode failed: {e}")))
+        .map_err(|e| GgsqlError::writer(format!("png encode failed: {e}")))
     }
 
     /// [`Self::write_with`] from a resolved `Spec`.

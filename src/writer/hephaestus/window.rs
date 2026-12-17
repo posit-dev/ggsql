@@ -90,7 +90,7 @@ impl PlotViewer {
             ),
         ] {
             if options.get(key).is_some() {
-                return Err(GgsqlError::WriterError(format!(
+                return Err(GgsqlError::writer(format!(
                     "the plot viewer takes no '{key}' option: {why}. Render to a file if you \
                      need to choose one"
                 )));
@@ -147,7 +147,7 @@ impl PlotViewer {
         };
 
         window::run(config, app)
-            .map_err(|e| GgsqlError::WriterError(format!("the plot viewer failed: {e}")))?;
+            .map_err(|e| GgsqlError::writer(format!("the plot viewer failed: {e}")))?;
 
         Ok(closing.get())
     }

@@ -544,7 +544,7 @@ fn fold_stat(operation: &str, values: Vec<f64>) -> Result<f64> {
         "p90" => quantile(values.clone(), 0.90),
         "p95" => quantile(values.clone(), 0.95),
         _ => {
-            return Err(GgsqlError::InternalError(format!(
+            return Err(GgsqlError::internal(format!(
                 "SUMMARISE operation '{operation}' is not implemented"
             )))
         }

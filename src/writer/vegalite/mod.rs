@@ -109,7 +109,7 @@ fn prepare_layer_data(
     for (layer_idx, layer) in spec.layers.iter().enumerate() {
         let data_key = &layer_data_keys[layer_idx];
         let df = data.get(data_key).ok_or_else(|| {
-            GgsqlError::WriterError(format!(
+            GgsqlError::writer(format!(
                 "Missing data source '{}' for layer {}",
                 data_key,
                 layer_idx + 1
@@ -1092,7 +1092,7 @@ impl Writer for VegaLiteWriter {
         for (layer_idx, (layer, key)) in spec.layers.iter().zip(layer_data_keys.iter()).enumerate()
         {
             let df = data.get(key).ok_or_else(|| {
-                GgsqlError::WriterError(format!(
+                GgsqlError::writer(format!(
                     "Missing data source '{}' for layer {}",
                     key,
                     layer_idx + 1
@@ -1178,9 +1178,8 @@ impl Writer for VegaLiteWriter {
         vl_spec["config"] = theme;
 
         // 12. Serialize
-        serde_json::to_string_pretty(&vl_spec).map_err(|e| {
-            GgsqlError::WriterError(format!("Failed to serialize Vega-Lite JSON: {}", e))
-        })
+        serde_json::to_string_pretty(&vl_spec)
+            .map_err(|e| GgsqlError::writer(format!("Failed to serialize Vega-Lite JSON: {}", e)))
     }
 
     fn validate_plot(&self, spec: &Plot) -> Result<()> {

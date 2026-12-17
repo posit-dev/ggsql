@@ -505,7 +505,7 @@ fn cross_join_with_facet_values(
     for name in &col_names {
         let col = df.column(name)?;
         let repeated = arrow::compute::take(col.as_ref(), &repeat_idx, None).map_err(|e| {
-            GgsqlError::InternalError(format!("Failed to repeat column '{}': {}", name, e))
+            GgsqlError::internal(format!("Failed to repeat column '{}': {}", name, e))
         })?;
         new_columns.push((name, repeated));
     }
@@ -517,7 +517,7 @@ fn cross_join_with_facet_values(
         .collect();
     let facet_idx = UInt32Array::from(facet_indices);
     let facet_col = arrow::compute::take(unique_values.as_ref(), &facet_idx, None)
-        .map_err(|e| GgsqlError::InternalError(format!("Failed to create facet column: {}", e)))?;
+        .map_err(|e| GgsqlError::internal(format!("Failed to create facet column: {}", e)))?;
     new_columns.push((&aes_col, facet_col));
 
     DataFrame::new(new_columns)
@@ -1276,11 +1276,7 @@ pub(crate) fn prepare_plot_data(
     for (idx, q) in layer_queries.iter().enumerate() {
         if !query_to_result.contains_key(q) {
             let df = execute_query(q).map_err(|e| {
-                GgsqlError::ReaderError(format!(
-                    "Failed to fetch data for layer {}: {}",
-                    idx + 1,
-                    e
-                ))
+                GgsqlError::reader(format!("Failed to fetch data for layer {}: {}", idx + 1, e))
             })?;
             query_to_result.insert(q.clone(), df);
         }
@@ -1406,9 +1402,9 @@ pub(crate) fn prepare_plot_data(
 
         if let Some(ref mut facet) = spec.facet {
             // Get the first layer's data for computing facet defaults
-            let facet_df = data_map.get(&naming::layer_key(0)).ok_or_else(|| {
-                GgsqlError::InternalError("Missing layer 0 data for facet resolution".to_string())
-            })?;
+            let facet_df = data_map
+                .get(&naming::layer_key(0))
+                .ok_or_else(|| GgsqlError::internal("Missing layer 0 data for facet resolution"))?;
             // Use aesthetic column names (e.g., __ggsql_aes_facet1__) since the DataFrame
             // has been transformed to use aesthetic columns at this point
             let aesthetic_cols: Vec<String> = facet

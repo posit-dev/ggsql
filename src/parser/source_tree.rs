@@ -24,7 +24,7 @@ impl SourceTree {
         let mut parser = Parser::new();
         parser
             .set_language(&language)
-            .map_err(|e| GgsqlError::InternalError(format!("Failed to set language: {}", e)))?;
+            .map_err(|e| GgsqlError::internal(format!("Failed to set language: {}", e)))?;
 
         let tree = parser
             .parse(&source, None)

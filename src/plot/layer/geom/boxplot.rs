@@ -162,9 +162,7 @@ fn stat_boxplot(
     }
     if groups.is_empty() {
         // We should never end up here, but this is just to enforce the assumption above.
-        return Err(GgsqlError::InternalError(
-            "Boxplots cannot have empty groups".to_string(),
-        ));
+        return Err(GgsqlError::internal("Boxplots cannot have empty groups"));
     }
 
     // Query for boxplot summary statistics

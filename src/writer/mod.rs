@@ -188,9 +188,7 @@ pub trait Writer {
     /// tables, or output generation fails.
     fn write_table(&self, layout: &TableLayout) -> Result<Self::Output> {
         let _ = layout;
-        Err(GgsqlError::WriterError(
-            "this writer does not support tables".to_string(),
-        ))
+        Err(GgsqlError::writer("this writer does not support tables"))
     }
 
     /// Render a resolved plot to output format

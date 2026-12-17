@@ -260,9 +260,8 @@ pub fn apply_binning_to_dataframe(
     let column = df.column(col_name)?;
 
     // Cast to f64 for binning
-    let float_col = cast_array(column, &DataType::Float64).map_err(|e| {
-        GgsqlError::InternalError(format!("Cannot bin column '{}': {}", col_name, e))
-    })?;
+    let float_col = cast_array(column, &DataType::Float64)
+        .map_err(|e| GgsqlError::internal(format!("Cannot bin column '{}': {}", col_name, e)))?;
 
     let f64_arr = as_f64(&float_col)?;
 
@@ -303,7 +302,7 @@ pub fn apply_binning_to_dataframe(
 
     // Replace column in DataFrame
     df.with_column(col_name, binned_array)
-        .map_err(|e| GgsqlError::InternalError(format!("Failed to replace column: {}", e)))
+        .map_err(|e| GgsqlError::internal(format!("Failed to replace column: {}", e)))
 }
 
 // =============================================================================
@@ -1209,9 +1208,9 @@ fn resolve_panel_scales(
     use crate::plot::facet::panels;
     use crate::plot::scale::ScaleDataContext;
 
-    let layer0 = data_map.get(&naming::layer_key(0)).ok_or_else(|| {
-        GgsqlError::InternalError("Missing layer 0 data for panel scale resolution".to_string())
-    })?;
+    let layer0 = data_map
+        .get(&naming::layer_key(0))
+        .ok_or_else(|| GgsqlError::internal("Missing layer 0 data for panel scale resolution"))?;
     let panel_keys = panels::panel_keys(spec, layer0)?;
     if panel_keys.is_empty() {
         return Ok(());
@@ -1246,13 +1245,13 @@ fn resolve_panel_scales(
             let mut total_rows = 0usize;
             for (layer_key, column) in &locations {
                 let df = data_map.get(layer_key).ok_or_else(|| {
-                    GgsqlError::InternalError(format!(
+                    GgsqlError::internal(format!(
                         "Missing data for layer '{}' during panel scale resolution",
                         layer_key
                     ))
                 })?;
                 let array = df.column(column).map_err(|e| {
-                    GgsqlError::InternalError(format!(
+                    GgsqlError::internal(format!(
                         "Missing column '{}' during panel scale resolution: {}",
                         column, e
                     ))
@@ -1287,7 +1286,7 @@ fn resolve_panel_scales(
                     context.default_expand = Some((0.0, 0.0));
                 }
                 let mut panel_scale = templates.get(aesthetic).cloned().ok_or_else(|| {
-                    GgsqlError::InternalError(format!(
+                    GgsqlError::internal(format!(
                         "Missing pre-resolution template for free scale '{}'",
                         aesthetic
                     ))
@@ -1695,7 +1694,7 @@ pub fn apply_oob_to_column_numeric(
             for (i, field) in schema.fields().iter().enumerate() {
                 let col_arr = df.get_columns()[i].clone();
                 let filtered = arrow::compute::filter(&col_arr, &mask)
-                    .map_err(|e| GgsqlError::InternalError(format!("Failed to filter: {}", e)))?;
+                    .map_err(|e| GgsqlError::internal(format!("Failed to filter: {}", e)))?;
                 new_columns.push((field.name().as_str(), filtered));
             }
             DataFrame::new(new_columns)
@@ -1719,7 +1718,7 @@ pub fn apply_oob_to_column_numeric(
             let restored_array = match &original_dtype {
                 DataType::Date32 | DataType::Timestamp(_, _) | DataType::Time64(_) => {
                     cast_array(&clamped_array, &original_dtype).map_err(|e| {
-                        GgsqlError::InternalError(format!(
+                        GgsqlError::internal(format!(
                             "Failed to restore temporal type for '{}': {}",
                             col_name, e
                         ))
@@ -1729,7 +1728,7 @@ pub fn apply_oob_to_column_numeric(
             };
 
             df.with_column(col_name, restored_array)
-                .map_err(|e| GgsqlError::InternalError(format!("Failed to replace column: {}", e)))
+                .map_err(|e| GgsqlError::internal(format!("Failed to replace column: {}", e)))
         }
         zygos::OobPolicy::Keep => Ok(df.clone()),
     }
@@ -1752,7 +1751,7 @@ pub fn filter_null_rows(df: &DataFrame, col_name: &str) -> Result<DataFrame> {
     for (i, field) in schema.fields().iter().enumerate() {
         let col_arr = df.get_columns()[i].clone();
         let filtered = arrow::compute::filter(&col_arr, &mask)
-            .map_err(|e| GgsqlError::InternalError(format!("Failed to filter NULL rows: {}", e)))?;
+            .map_err(|e| GgsqlError::internal(format!("Failed to filter NULL rows: {}", e)))?;
         new_columns.push((field.name().as_str(), filtered));
     }
     DataFrame::new(new_columns)
@@ -1798,7 +1797,7 @@ pub fn apply_oob_to_column_discrete(
     let new_array = new_str_array(refs);
 
     df.with_column(col_name, new_array)
-        .map_err(|e| GgsqlError::InternalError(format!("Failed to replace column: {}", e)))
+        .map_err(|e| GgsqlError::internal(format!("Failed to replace column: {}", e)))
 }
 
 #[cfg(test)]

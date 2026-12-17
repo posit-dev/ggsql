@@ -93,6 +93,21 @@ impl GgsqlError {
         GgsqlError::ValidationError(message.into())
     }
 
+    /// A reader error.
+    pub fn reader(message: impl Into<String>) -> Self {
+        GgsqlError::ReaderError(message.into())
+    }
+
+    /// A writer error.
+    pub fn writer(message: impl Into<String>) -> Self {
+        GgsqlError::WriterError(message.into())
+    }
+
+    /// An internal error.
+    pub fn internal(message: impl Into<String>) -> Self {
+        GgsqlError::InternalError(message.into())
+    }
+
     /// Whether the error message contains `needle` — a test assertion helper.
     #[cfg(test)]
     pub(crate) fn contains(&self, needle: &str) -> bool {

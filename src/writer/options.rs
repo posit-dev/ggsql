@@ -57,13 +57,13 @@ impl WriterOptions {
             // an error.
             for entry in pair.as_ref().split(';').filter(|e| !e.trim().is_empty()) {
                 let Some((key, value)) = entry.split_once('=') else {
-                    return Err(GgsqlError::WriterError(format!(
+                    return Err(GgsqlError::writer(format!(
                         "invalid writer option '{}': expected 'key=value'",
                         entry.trim()
                     )));
                 };
                 if normalise_key(key).is_empty() {
-                    return Err(GgsqlError::WriterError(format!(
+                    return Err(GgsqlError::writer(format!(
                         "invalid writer option '{}': the key is empty",
                         entry.trim()
                     )));
@@ -101,7 +101,7 @@ impl WriterOptions {
         };
         match raw.parse::<f64>() {
             Ok(value) if value.is_finite() => Ok(Some(value)),
-            _ => Err(GgsqlError::WriterError(format!(
+            _ => Err(GgsqlError::writer(format!(
                 "writer option '{}' expects a number, got '{raw}'",
                 normalise_key(key)
             ))),
@@ -125,7 +125,7 @@ impl WriterOptions {
         match raw.trim().to_lowercase().as_str() {
             "true" | "yes" | "on" | "1" => Ok(Some(true)),
             "false" | "no" | "off" | "0" => Ok(Some(false)),
-            _ => Err(GgsqlError::WriterError(format!(
+            _ => Err(GgsqlError::writer(format!(
                 "writer option '{}' expects true or false, got '{raw}'",
                 normalise_key(key)
             ))),
@@ -147,7 +147,7 @@ impl WriterOptions {
         let needle = raw.trim().to_lowercase();
         match allowed.iter().find(|value| **value == needle) {
             Some(value) => Ok(Some(value)),
-            None => Err(GgsqlError::WriterError(format!(
+            None => Err(GgsqlError::writer(format!(
                 "writer option '{}' expects {}, got '{raw}'",
                 normalise_key(key),
                 or_list_quoted(allowed, '\'')
@@ -188,7 +188,7 @@ impl WriterOptions {
         } else {
             format!("supported options: {}", known.join(", "))
         };
-        Err(GgsqlError::WriterError(format!(
+        Err(GgsqlError::writer(format!(
             "unknown writer {subject} {} — {supported}",
             or_list_quoted(&unknown, '\'')
         )))

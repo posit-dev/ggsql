@@ -55,10 +55,10 @@ impl<D: Driver> AdbcReader<D> {
     pub fn new(mut driver: D, dialect: crate::reader::DialectRef) -> Result<Self> {
         let database = driver
             .new_database()
-            .map_err(|e| GgsqlError::ReaderError(format!("ADBC new_database failed: {}", e)))?;
+            .map_err(|e| GgsqlError::reader(format!("ADBC new_database failed: {}", e)))?;
         let connection = database
             .new_connection()
-            .map_err(|e| GgsqlError::ReaderError(format!("ADBC new_connection failed: {}", e)))?;
+            .map_err(|e| GgsqlError::reader(format!("ADBC new_connection failed: {}", e)))?;
         Ok(Self {
             _driver: driver,
             _database: database,
@@ -85,11 +85,11 @@ impl<D: Driver> AdbcReader<D> {
         >,
     ) -> Result<Self> {
         let database = driver.new_database_with_opts(opts).map_err(|e| {
-            GgsqlError::ReaderError(format!("ADBC new_database_with_opts failed: {}", e))
+            GgsqlError::reader(format!("ADBC new_database_with_opts failed: {}", e))
         })?;
         let connection = database
             .new_connection()
-            .map_err(|e| GgsqlError::ReaderError(format!("ADBC new_connection failed: {}", e)))?;
+            .map_err(|e| GgsqlError::reader(format!("ADBC new_connection failed: {}", e)))?;
         Ok(Self {
             _driver: driver,
             _database: database,
@@ -133,10 +133,10 @@ impl<D: Driver> AdbcReader<D> {
     > {
         let mut stmt = conn
             .new_statement()
-            .map_err(|e| GgsqlError::ReaderError(format!("ADBC new_statement: {}", e)))?;
+            .map_err(|e| GgsqlError::reader(format!("ADBC new_statement: {}", e)))?;
         self.apply_statement_opts(&mut stmt)?;
         stmt.set_sql_query(sql)
-            .map_err(|e| GgsqlError::ReaderError(format!("ADBC set_sql_query: {}", e)))?;
+            .map_err(|e| GgsqlError::reader(format!("ADBC set_sql_query: {}", e)))?;
         Ok(stmt)
     }
 
@@ -147,9 +147,7 @@ impl<D: Driver> AdbcReader<D> {
                 OptionStatement::Other(key.clone()),
                 OptionValue::String(value.clone()),
             )
-            .map_err(|e| {
-                GgsqlError::ReaderError(format!("ADBC set statement option '{key}': {e}"))
-            })?;
+            .map_err(|e| GgsqlError::reader(format!("ADBC set statement option '{key}': {e}")))?;
         }
         Ok(())
     }
@@ -258,14 +256,14 @@ fn load_driver_for_scheme(scheme: &str) -> Result<ManagedDriver> {
             None,
         )
         .map_err(|e| {
-            GgsqlError::ReaderError(format!(
+            GgsqlError::reader(format!(
                 "ADBC driver load failed for {}={}: {}",
                 env_var, path, e
             ))
         });
     }
     let info = adbc_info_for_scheme(scheme).ok_or_else(|| {
-        GgsqlError::ReaderError(format!("No known ADBC driver for scheme '{}://'", scheme))
+        GgsqlError::reader(format!("No known ADBC driver for scheme '{}://'", scheme))
     })?;
     let (lib_name, dbc_id) = (info.lib_name, info.dbc_id);
     let mut errors = Vec::new();
@@ -276,7 +274,7 @@ fn load_driver_for_scheme(scheme: &str) -> Result<ManagedDriver> {
             Err(e) => errors.push(format!("'{name}': {e}")),
         }
     }
-    Err(GgsqlError::ReaderError(format!(
+    Err(GgsqlError::reader(format!(
         "ADBC driver for '{scheme}://' not found or failed to load ({}). \
          Searched ${env_var}, the ADBC driver paths, and system library paths. \
          Set it explicitly with {env_var}=/path/to/driver, or use an odbc:// \
@@ -330,19 +328,19 @@ impl AdbcReader<ManagedDriver> {
                     None,
                 )
                 .map_err(|e| {
-                    GgsqlError::ReaderError(format!("ADBC driver '{}' failed to load: {}", body, e))
+                    GgsqlError::reader(format!("ADBC driver '{}' failed to load: {}", body, e))
                 })?
             };
             (driver, conn_params_to_opts(&conn.params))
         } else {
             let entry = crate::reader::registry::by_scheme(scheme).ok_or_else(|| {
-                GgsqlError::ReaderError(format!("No known ADBC driver for scheme '{}://'", scheme))
+                GgsqlError::reader(format!("No known ADBC driver for scheme '{}://'", scheme))
             })?;
             // Check ADBC support before loading: the env-var override in
             // load_driver_for_scheme can otherwise succeed for schemes with
             // no registry ADBC info (drill, monetdb) and panic here.
             let info = entry.adbc.ok_or_else(|| {
-                GgsqlError::ReaderError(format!(
+                GgsqlError::reader(format!(
                     "No known ADBC driver for scheme '{scheme}://'. \
                      Use an odbc:// connection string instead."
                 ))
@@ -526,11 +524,10 @@ where
         // release on those is worthwhile to keep a single correct code path.
         let (schema, batches) = {
             let mut conn = self.connection.try_borrow_mut().map_err(|_| {
-                GgsqlError::ReaderError(
+                GgsqlError::reader(
                     "AdbcReader is already mutably borrowed — another \
                      `execute_sql`/`register`/`unregister` is in progress \
-                     on this reader"
-                        .into(),
+                     on this reader",
                 )
             })?;
             let mut stmt = self.new_query_statement(&mut conn, sql)?;
@@ -564,13 +561,13 @@ where
                         drop(stmt);
                         let mut update_stmt = self.new_query_statement(&mut conn, sql)?;
                         update_stmt.execute_update().map_err(|e| {
-                            GgsqlError::ReaderError(format!("ADBC execute_update: {}", e))
+                            GgsqlError::reader(format!("ADBC execute_update: {}", e))
                         })?;
                         return Ok(DataFrame::from_record_batch(RecordBatch::new_empty(
                             std::sync::Arc::new(arrow::datatypes::Schema::empty()),
                         )));
                     }
-                    return Err(GgsqlError::ReaderError(format!("ADBC execute: {}", e)));
+                    return Err(GgsqlError::reader(format!("ADBC execute: {}", e)));
                 }
             };
 
@@ -580,9 +577,10 @@ where
             let schema = reader.schema();
             let mut batches: Vec<RecordBatch> = Vec::new();
             for batch in reader {
-                batches.push(batch.map_err(|e| {
-                    GgsqlError::ReaderError(format!("ADBC RecordBatch iter: {}", e))
-                })?);
+                batches
+                    .push(batch.map_err(|e| {
+                        GgsqlError::reader(format!("ADBC RecordBatch iter: {}", e))
+                    })?);
             }
             (schema, batches)
         };
@@ -593,7 +591,7 @@ where
             batches.into_iter().next().unwrap()
         } else {
             arrow::compute::concat_batches(&schema, &batches)
-                .map_err(|e| GgsqlError::ReaderError(format!("concat_batches: {}", e)))?
+                .map_err(|e| GgsqlError::reader(format!("concat_batches: {}", e)))?
         };
         let mut batch = crate::reader::normalize_result_batch(merged)?;
         if self.dialect.sniff_temporal_strings() {
@@ -614,10 +612,9 @@ where
         let batch = df.into_inner();
 
         let mut conn = self.connection.try_borrow_mut().map_err(|_| {
-            GgsqlError::ReaderError(
+            GgsqlError::reader(
                 "AdbcReader::register called re-entrantly — another operation \
-                 is still holding the connection on this reader"
-                    .into(),
+                 is still holding the connection on this reader",
             )
         })?;
 
@@ -634,13 +631,13 @@ where
             let drop_sql = self.dialect.drop_table_sql(name);
             self.new_query_statement(&mut conn, &drop_sql)?
                 .execute_update()
-                .map_err(|e| GgsqlError::ReaderError(format!("ADBC execute_update DROP: {}", e)))?;
+                .map_err(|e| GgsqlError::reader(format!("ADBC execute_update DROP: {}", e)))?;
         }
 
         let create_sql = crate::reader::create_table_sql(name, &schema, self.dialect)?;
         self.new_query_statement(&mut conn, &create_sql)?
             .execute_update()
-            .map_err(|e| GgsqlError::ReaderError(format!("ADBC execute_update CREATE: {}", e)))?;
+            .map_err(|e| GgsqlError::reader(format!("ADBC execute_update CREATE: {}", e)))?;
 
         // Track the table in our set as soon as CREATE succeeds — BEFORE the
         // potentially-multi-batch ingest loop. If a bind or execute_update
@@ -665,12 +662,12 @@ where
                 let attempt_batch = aligned.as_ref().unwrap_or(&batch).clone();
                 let mut stmt = conn
                     .new_statement()
-                    .map_err(|e| GgsqlError::ReaderError(format!("ADBC new_statement: {}", e)))?;
+                    .map_err(|e| GgsqlError::reader(format!("ADBC new_statement: {}", e)))?;
                 stmt.set_option(
                     OptionStatement::TargetTable,
                     OptionValue::String(name.to_string()),
                 )
-                .map_err(|e| GgsqlError::ReaderError(format!("ADBC set TargetTable: {}", e)))?;
+                .map_err(|e| GgsqlError::reader(format!("ADBC set TargetTable: {}", e)))?;
                 // Tell the driver this is an append into the table we just
                 // CREATEd above. Compliant ADBC drivers (e.g. the Apache
                 // SQLite driver) default `IngestMode` to `Create` when only
@@ -685,14 +682,14 @@ where
                     OptionValue::from(IngestMode::Append),
                 ) {
                     if e.status != adbc_core::error::Status::NotFound {
-                        return Err(GgsqlError::ReaderError(format!(
+                        return Err(GgsqlError::reader(format!(
                             "ADBC set IngestMode=Append: {}",
                             e
                         )));
                     }
                 }
                 stmt.bind(attempt_batch)
-                    .map_err(|e| GgsqlError::ReaderError(format!("ADBC bind: {}", e)))?;
+                    .map_err(|e| GgsqlError::reader(format!("ADBC bind: {}", e)))?;
                 match stmt.execute_update() {
                     Ok(_) => break,
                     Err(e) => {
@@ -709,14 +706,14 @@ where
                                     continue;
                                 }
                                 Err(schema_err) => {
-                                    return Err(GgsqlError::ReaderError(format!(
+                                    return Err(GgsqlError::reader(format!(
                                         "ADBC execute_update: {e} — and the \
                                          schema-alignment fallback failed: {schema_err}"
                                     )));
                                 }
                             }
                         }
-                        return Err(GgsqlError::ReaderError(format!(
+                        return Err(GgsqlError::reader(format!(
                             "ADBC execute_update: {} — \
                              table left on server; call unregister() to drop it \
                              or register() with replace=true to retry",
@@ -732,7 +729,7 @@ where
 
     fn unregister(&self, name: &str) -> Result<()> {
         if !self.registered_tables.is_registered(name) {
-            return Err(GgsqlError::ReaderError(format!(
+            return Err(GgsqlError::reader(format!(
                 "Table '{}' was not registered via this reader",
                 name
             )));
@@ -775,7 +772,7 @@ fn align_batch_to_schema(
             columns.push(col.clone());
         } else {
             columns.push(arrow::compute::cast(col, field.data_type()).map_err(|e| {
-                GgsqlError::ReaderError(format!(
+                GgsqlError::reader(format!(
                     "AdbcReader::register: cannot align column '{}' ({:?}) to \
                      the table's {:?}: {}",
                     field.name(),
@@ -787,7 +784,7 @@ fn align_batch_to_schema(
         }
     }
     arrow::record_batch::RecordBatch::try_new(Arc::new(target.clone()), columns).map_err(|e| {
-        GgsqlError::ReaderError(format!(
+        GgsqlError::reader(format!(
             "AdbcReader::register: schema alignment failed: {e}"
         ))
     })

@@ -40,7 +40,7 @@ fn register_builtin_datasets_duckdb(sql: &str, conn: &Connection) -> Result<()> 
         tmp_path.push(format!("{}.parquet", name));
         if !tmp_path.exists() {
             fs::write(&tmp_path, parquet_bytes).map_err(|e| {
-                GgsqlError::ReaderError(format!(
+                GgsqlError::reader(format!(
                     "Failed to write builtin dataset '{}' to {}: {}",
                     name,
                     tmp_path.display(),
@@ -65,7 +65,7 @@ fn register_builtin_datasets_duckdb(sql: &str, conn: &Connection) -> Result<()> 
         );
 
         conn.execute(&create_sql, params![]).map_err(|e| {
-            GgsqlError::ReaderError(format!(
+            GgsqlError::reader(format!(
                 "Failed to register builtin dataset '{}': {}",
                 name, e
             ))
@@ -90,13 +90,13 @@ fn duckdb_config(query: &str) -> Result<duckdb::Config> {
     let mut config = duckdb::Config::default();
     for segment in query.split('&').filter(|s| !s.is_empty()) {
         let (key, value) = segment.split_once('=').ok_or_else(|| {
-            GgsqlError::ReaderError(format!(
+            GgsqlError::reader(format!(
                 "DuckDB option '{}' in connection URI needs a value (key=value)",
                 segment
             ))
         })?;
         config = config.with(key, value).map_err(|e| {
-            GgsqlError::ReaderError(format!(
+            GgsqlError::reader(format!(
                 "Invalid DuckDB option '{}={}' in connection URI: {}",
                 key, value, e
             ))
@@ -153,7 +153,7 @@ impl DuckDBReader {
     /// - DuckDB initialization fails
     pub fn from_connection_string(uri: &str) -> Result<Self> {
         let rest = uri.strip_prefix("duckdb://").ok_or_else(|| {
-            GgsqlError::ReaderError(format!(
+            GgsqlError::reader(format!(
                 "DuckDB URI must start with duckdb://, got '{}'",
                 uri
             ))
@@ -163,15 +163,13 @@ impl DuckDBReader {
 
         let conn = if path == "memory" {
             Connection::open_in_memory_with_flags(config).map_err(|e| {
-                GgsqlError::ReaderError(format!("Failed to open in-memory DuckDB: {}", e))
+                GgsqlError::reader(format!("Failed to open in-memory DuckDB: {}", e))
             })?
         } else if path.is_empty() {
-            return Err(GgsqlError::ReaderError(
-                "DuckDB file path cannot be empty".to_string(),
-            ));
+            return Err(GgsqlError::reader("DuckDB file path cannot be empty"));
         } else {
             Connection::open_with_flags(path, config).map_err(|e| {
-                GgsqlError::ReaderError(format!("Failed to open DuckDB file '{}': {}", path, e))
+                GgsqlError::reader(format!("Failed to open DuckDB file '{}': {}", path, e))
             })?
         };
 
@@ -179,10 +177,7 @@ impl DuckDBReader {
         #[cfg(debug_assertions)]
         conn.execute("SET disabled_optimizers TO 'common_subplan'", params![])
             .map_err(|e| {
-                GgsqlError::ReaderError(format!(
-                    "Failed to disable common_subplan optimizer: {}",
-                    e
-                ))
+                GgsqlError::reader(format!("Failed to disable common_subplan optimizer: {}", e))
             })?;
 
         // DuckDB's documentation describes ICU as built in, but the bundled
@@ -197,9 +192,7 @@ impl DuckDBReader {
         }
 
         conn.register_table_function::<ArrowVTab>("arrow")
-            .map_err(|e| {
-                GgsqlError::ReaderError(format!("Failed to register arrow function: {}", e))
-            })?;
+            .map_err(|e| GgsqlError::reader(format!("Failed to register arrow function: {}", e)))?;
 
         Ok(Self {
             conn,
@@ -211,7 +204,7 @@ impl DuckDBReader {
     /// appender.
     fn append_rows(&self, name: &str, df: &DataFrame) -> Result<()> {
         let fail = |e: duckdb::Error| {
-            GgsqlError::ReaderError(format!("Failed to append to table '{}': {}", name, e))
+            GgsqlError::reader(format!("Failed to append to table '{}': {}", name, e))
         };
         // `register` creates temporary tables, which DuckDB keeps in its
         // `temp` catalog.
@@ -262,7 +255,7 @@ impl Reader for DuckDBReader {
         if !super::returns_rows(&sql) {
             self.conn
                 .execute(&sql, params![])
-                .map_err(|e| GgsqlError::ReaderError(format!("Failed to execute SQL: {}", e)))?;
+                .map_err(|e| GgsqlError::reader(format!("Failed to execute SQL: {}", e)))?;
 
             return Ok(DataFrame::empty());
         }
@@ -270,11 +263,11 @@ impl Reader for DuckDBReader {
         let mut stmt = self
             .conn
             .prepare(&sql)
-            .map_err(|e| GgsqlError::ReaderError(format!("Failed to prepare SQL: {}", e)))?;
+            .map_err(|e| GgsqlError::reader(format!("Failed to prepare SQL: {}", e)))?;
 
         let arrow_result = stmt
             .query_arrow(params![])
-            .map_err(|e| GgsqlError::ReaderError(format!("Failed to execute SQL: {}", e)))?;
+            .map_err(|e| GgsqlError::reader(format!("Failed to execute SQL: {}", e)))?;
 
         let schema = arrow_result.get_schema();
         let batches: Vec<_> = arrow_result.collect();
@@ -285,9 +278,8 @@ impl Reader for DuckDBReader {
             ));
         }
 
-        let combined = concat_batches(&schema, &batches).map_err(|e| {
-            GgsqlError::ReaderError(format!("Failed to combine result batches: {}", e))
-        })?;
+        let combined = concat_batches(&schema, &batches)
+            .map_err(|e| GgsqlError::reader(format!("Failed to combine result batches: {}", e)))?;
 
         let normalized = super::normalize_result_batch(combined)?;
         Ok(DataFrame::from_record_batch(normalized))
@@ -297,7 +289,7 @@ impl Reader for DuckDBReader {
         validate_table_name(name)?;
 
         if !replace && self.table_exists(name)? {
-            return Err(GgsqlError::ReaderError(format!(
+            return Err(GgsqlError::reader(format!(
                 "Table '{}' already exists",
                 name
             )));
@@ -333,7 +325,7 @@ impl Reader for DuckDBReader {
                 naming::quote_ident(name)
             );
             self.conn.execute(&sql, params).map_err(|e| {
-                GgsqlError::ReaderError(format!("Failed to register table '{}': {}", name, e))
+                GgsqlError::reader(format!("Failed to register table '{}': {}", name, e))
             })?;
         } else {
             // Large DataFrame: create table from first chunk, then insert remaining chunks
@@ -345,7 +337,7 @@ impl Reader for DuckDBReader {
                 naming::quote_ident(name)
             );
             self.conn.execute(&create_sql, params).map_err(|e| {
-                GgsqlError::ReaderError(format!("Failed to register table '{}': {}", name, e))
+                GgsqlError::reader(format!("Failed to register table '{}': {}", name, e))
             })?;
 
             // The rest goes through DuckDB's Arrow appender, which is several
@@ -364,7 +356,7 @@ impl Reader for DuckDBReader {
             // Should the fallback fail too, its error says why the appender
             // was not used.
             let fail = |e: duckdb::Error| {
-                GgsqlError::ReaderError(format!(
+                GgsqlError::reader(format!(
                     "Failed to register table '{}': {} (after {})",
                     name, e, append_error
                 ))
@@ -398,7 +390,7 @@ impl Reader for DuckDBReader {
     fn unregister(&self, name: &str) -> Result<()> {
         // Only allow unregistering tables we created via register()
         if !self.registered_tables.is_registered(name) {
-            return Err(GgsqlError::ReaderError(format!(
+            return Err(GgsqlError::reader(format!(
                 "Table '{}' was not registered via this reader",
                 name
             )));
@@ -407,7 +399,7 @@ impl Reader for DuckDBReader {
         // Drop the temp table
         let sql = format!("DROP TABLE IF EXISTS {}", naming::quote_ident(name));
         self.conn.execute(&sql, []).map_err(|e| {
-            GgsqlError::ReaderError(format!("Failed to unregister table '{}': {}", name, e))
+            GgsqlError::reader(format!("Failed to unregister table '{}': {}", name, e))
         })?;
 
         // Remove from tracking

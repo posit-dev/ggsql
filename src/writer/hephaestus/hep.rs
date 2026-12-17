@@ -113,7 +113,7 @@ impl HepWriter {
         // ggsql's own and names no renderer. The list is the same either way.
         let problems = unsupported_items_for(&view, &options);
         if !problems.is_empty() && !self.lossy {
-            return Err(GgsqlError::WriterError(format!(
+            return Err(GgsqlError::writer(format!(
                 "this plot cannot be captured as a document: {}. Pass lossy=true to write it \
                  anyway, dropping what cannot be carried",
                 describe(&problems).join("; ")
@@ -121,7 +121,7 @@ impl HepWriter {
         }
 
         let bytes = write_composition(&view, &options)
-            .map_err(|e| GgsqlError::WriterError(format!("hep write failed: {e}")))?;
+            .map_err(|e| GgsqlError::writer(format!("hep write failed: {e}")))?;
         Ok((bytes, describe(&problems)))
     }
 

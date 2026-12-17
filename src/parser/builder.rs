@@ -261,7 +261,7 @@ pub fn build_ast(source: &SourceTree) -> Result<Vec<Spec>> {
                 )
             }
             other => {
-                return Err(GgsqlError::InternalError(format!(
+                return Err(GgsqlError::internal(format!(
                     "Unexpected top-level statement kind: '{}'",
                     other
                 )));

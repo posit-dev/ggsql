@@ -103,7 +103,7 @@ impl ReadOnlyReader {
     }
 
     fn refuse(op: &str) -> GgsqlError {
-        GgsqlError::ReaderError(format!("read-only primary: refused {op}"))
+        GgsqlError::reader(format!("read-only primary: refused {op}"))
     }
 }
 

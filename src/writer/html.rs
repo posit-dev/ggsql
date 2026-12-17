@@ -74,15 +74,11 @@ impl Writer for HtmlWriter {
     }
 
     fn write_plot(&self, _spec: &Plot, _data: &HashMap<String, DataFrame>) -> Result<String> {
-        Err(GgsqlError::WriterError(
-            "HtmlWriter does not support plots".to_string(),
-        ))
+        Err(GgsqlError::writer("HtmlWriter does not support plots"))
     }
 
     fn validate_plot(&self, _spec: &Plot) -> Result<()> {
-        Err(GgsqlError::WriterError(
-            "HtmlWriter does not support plots".to_string(),
-        ))
+        Err(GgsqlError::writer("HtmlWriter does not support plots"))
     }
 
     fn write_table(&self, layout: &TableLayout) -> Result<String> {

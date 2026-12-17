@@ -113,7 +113,7 @@ impl Canvas {
         let dpi = match options.number("dpi")? {
             Some(dpi) if dpi > 0.0 => dpi,
             Some(dpi) => {
-                return Err(GgsqlError::WriterError(format!(
+                return Err(GgsqlError::writer(format!(
                     "writer option 'dpi' expects a positive number, got '{dpi}'"
                 )))
             }
@@ -188,7 +188,7 @@ pub(super) fn parse_background(raw: &str) -> Result<Color> {
     match raw.trim().to_lowercase().as_str() {
         "none" => Ok(rgba(0.0, 0.0, 0.0, 0.0)),
         _ => parse_color(raw).ok_or_else(|| {
-            GgsqlError::WriterError(format!(
+            GgsqlError::writer(format!(
                 "writer option 'background' expects a CSS color, got '{raw}'"
             ))
         }),
@@ -214,7 +214,7 @@ fn to_pixels(value: f64, units: &str, dpi: f64, key: &str) -> Result<u32> {
 pub(super) fn whole_pixels(pixels: f64, key: &str) -> Result<u32> {
     let rounded = pixels.round();
     if !(1.0..=MAX_DIMENSION).contains(&rounded) {
-        return Err(GgsqlError::WriterError(format!(
+        return Err(GgsqlError::writer(format!(
             "writer option '{key}' resolves to {rounded} px, outside the supported range 1–{MAX_DIMENSION} px"
         )));
     }

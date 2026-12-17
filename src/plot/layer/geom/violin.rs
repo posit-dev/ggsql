@@ -172,7 +172,7 @@ fn scale_offset_column(df: DataFrame, offset_col: &str, half_width: f64) -> Resu
     use arrow::array::Array;
     let offset_arr = df.column(offset_col)?;
     let f64_arr = crate::array_util::as_f64(offset_arr)
-        .map_err(|e| GgsqlError::InternalError(format!("Offset column must be f64: {}", e)))?;
+        .map_err(|e| GgsqlError::internal(format!("Offset column must be f64: {}", e)))?;
     let max_val = arrow::compute::max(f64_arr).unwrap_or(1.0);
 
     if max_val <= 0.0 {

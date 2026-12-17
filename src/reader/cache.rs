@@ -309,7 +309,7 @@ impl CacheTables {
     pub fn set_pinned(&self, key: &str, pinned: bool) -> Result<()> {
         if pinned {
             if !self.contains(key)? {
-                return Err(crate::GgsqlError::InternalError(format!(
+                return Err(crate::GgsqlError::internal(format!(
                     "There is no cache entry {key:?} to pin"
                 )));
             }
@@ -428,7 +428,7 @@ impl CacheTables {
             }
         }
         if !failures.is_empty() {
-            return Err(crate::GgsqlError::ReaderError(format!(
+            return Err(crate::GgsqlError::reader(format!(
                 "clear_cache: {} cache entries failed to drop: {}",
                 failures.len(),
                 failures.join("; ")
@@ -547,7 +547,7 @@ impl CachingReader {
             .strip_prefix("Failed to execute SQL: ")
             .or_else(|| message.strip_prefix("Failed to prepare SQL: "))
             .unwrap_or(message);
-        crate::GgsqlError::ReaderError(format!("{context}: {inner}"))
+        crate::GgsqlError::reader(format!("{context}: {inner}"))
     }
 }
 

@@ -1033,7 +1033,7 @@ fn build_literal_encoding(aesthetic: &str, lit: &ParameterValue) -> Result<Value
             }
         }
         ParameterValue::Array(_) => {
-            return Err(crate::GgsqlError::WriterError(format!(
+            return Err(crate::GgsqlError::writer(format!(
                 "The `{aes}` SETTING must be scalar, not an array.",
                 aes = aesthetic
             )))

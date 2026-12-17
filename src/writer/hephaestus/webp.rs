@@ -72,7 +72,7 @@ impl WebpWriter {
             &pixels,
             self.canvas.dpi_hint(),
         )
-        .map_err(|e| GgsqlError::WriterError(format!("webp encode failed: {e}")))
+        .map_err(|e| GgsqlError::writer(format!("webp encode failed: {e}")))
     }
 
     /// [`Self::write_with`] from a resolved `Spec`.
