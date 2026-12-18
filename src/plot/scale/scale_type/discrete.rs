@@ -74,11 +74,14 @@ impl ScaleTypeTrait for Discrete {
 
     fn default_properties(&self) -> &'static [ParamDefinition] {
         // Discrete scales always censor OOB values (no OOB setting needed)
-        const PARAMS: &[ParamDefinition] = &[ParamDefinition {
-            name: "reverse",
-            default: DefaultParamValue::Boolean(false),
-            constraint: ParamConstraint::boolean(),
-        }];
+        const PARAMS: &[ParamDefinition] = &[
+            ParamDefinition {
+                name: "reverse",
+                default: DefaultParamValue::Boolean(false),
+                constraint: ParamConstraint::boolean(),
+            },
+            super::MISSING_PROPERTY,
+        ];
         PARAMS
     }
 

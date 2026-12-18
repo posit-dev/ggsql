@@ -72,6 +72,13 @@ impl Mappings {
         !self.wildcard && self.aesthetics.is_empty()
     }
 
+    /// Remove null sentinels (explicit "don't map this aesthetic" markers).
+    /// Sentinels block global-mapping inheritance and wildcard expansion, so
+    /// call this only after those merges are complete.
+    pub fn strip_null_sentinels(&mut self) {
+        self.aesthetics.retain(|_, value| !value.is_null_sentinel());
+    }
+
     /// Insert an aesthetic mapping
     pub fn insert(&mut self, aesthetic: impl Into<String>, value: AestheticValue) {
         self.aesthetics.insert(aesthetic.into(), value);
@@ -225,6 +232,11 @@ impl AestheticValue {
     /// Create an annotation column mapping (synthesized from PLACE literals)
     pub fn annotation_column(name: impl Into<String>) -> Self {
         Self::AnnotationColumn { name: name.into() }
+    }
+
+    /// Check if this is a null sentinel (explicit removal marker)
+    pub fn is_null_sentinel(&self) -> bool {
+        matches!(self, Self::Literal(ParameterValue::Null))
     }
 
     /// Get column name if this is a column mapping

@@ -15,7 +15,7 @@ Users can provide their own aesthetic names if needed.
 For example, if using `x` and `y` aesthetics:
 
 ```ggsql
-PROJECT x, y TO map
+PROJECT x, y TO crs
 ```
 
 This maps `x` to longitude and `y` to latitude. 

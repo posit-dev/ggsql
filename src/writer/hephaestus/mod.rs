@@ -228,6 +228,24 @@ mod tests {
     }
 
     #[test]
+    fn renders_missing_value() {
+        // Discrete: the null level falls out of the domain onto `na_value`.
+        assert_renders(
+            "SELECT 1 AS x, 2 AS y, 'a' AS grp UNION ALL SELECT 2, 3, NULL \
+             UNION ALL SELECT 3, 1, 'b' \
+             VISUALISE x AS x, y AS y, grp AS color DRAW point \
+             SCALE color SETTING missing => 'gray'",
+        );
+        // Continuous: a null maps to `na_value` rather than vanishing.
+        assert_renders(
+            "SELECT 1 AS x, 1 AS y, 0.1 AS v UNION ALL SELECT 2, 2, NULL \
+             UNION ALL SELECT 3, 3, 0.9 \
+             VISUALISE x AS x, y AS y, v AS fill DRAW tile \
+             SCALE fill TO viridis SETTING missing => 'gray'",
+        );
+    }
+
+    #[test]
     fn renders_continuous_size() {
         assert_renders(
             "SELECT 1 AS x, 2 AS y, 10 AS w UNION ALL SELECT 2, 3, 40 \

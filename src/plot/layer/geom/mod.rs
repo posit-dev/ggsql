@@ -153,7 +153,7 @@ pub trait GeomTrait: std::fmt::Debug + std::fmt::Display + Send + Sync {
     fn validate_aesthetics(
         &self,
         _mappings: &crate::Mappings,
-        _aesthetic_ctx: &Option<AestheticContext>,
+        _aesthetic_ctx: &AestheticContext,
         _parameters: &HashMap<String, ParameterValue>,
     ) -> std::result::Result<(), String> {
         Ok(())
@@ -222,6 +222,14 @@ pub trait GeomTrait: std::fmt::Debug + std::fmt::Display + Send + Sync {
     /// Derived from `aggregate_domain_aesthetics`; do not override.
     fn supports_aggregate(&self) -> bool {
         self.aggregate_domain_aesthetics().is_some()
+    }
+
+    /// Whether the geom renders by connecting vertices in row order (path,
+    /// polygon), so the pre-sort row sequence must survive a clause-level
+    /// `ORDER BY`. When true, the executor captures the original row order
+    /// in `naming::ORDER_COLUMN` and appends it as an `ORDER BY` tiebreaker.
+    fn preserves_row_order(&self) -> bool {
+        false
     }
 
     /// Apply statistical transformation to the layer query.
@@ -778,6 +786,11 @@ impl Geom {
         self.0.geom_type()
     }
 
+    /// Whether the geom renders by connecting vertices in row order
+    pub fn preserves_row_order(&self) -> bool {
+        self.0.preserves_row_order()
+    }
+
     /// Get aesthetics information
     pub fn aesthetics(&self) -> DefaultAesthetics {
         self.0.aesthetics()
@@ -906,7 +919,7 @@ impl Geom {
     pub fn validate_aesthetics(
         &self,
         mappings: &Mappings,
-        aesthetic_ctx: &Option<AestheticContext>,
+        aesthetic_ctx: &AestheticContext,
         parameters: &HashMap<String, ParameterValue>,
     ) -> std::result::Result<(), String> {
         self.0
