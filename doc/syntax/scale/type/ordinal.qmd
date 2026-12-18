@@ -77,9 +77,10 @@ SCALE ORDINAL linetype
 There are two transforms relevant to ordinal scales and they are only used for casting the data. The `string` transform converts all data mapped to the scale into strings, and the `bool` transform will cast all mapped data into a booleans. Apart from this, they have no effect.
 
 ## Settings
-There is only one setting relevant for ordinal scales:
+The following settings are recognised by ordinal scales:
 
 * `reverse`: Reverses the order of the scale. Defaults to `false`
+* `missing` (not available for `x`/`y`): The output value the missing (`null`) level should be mapped to, in the same terms as the scale's output range — e.g. `missing => 'gray'` on a colour scale. Unset by default, in which case the null level takes a range value like any other level. A `null` listed explicitly in FROM keeps its range slot and wins over this setting.
 
 ### Examples
 

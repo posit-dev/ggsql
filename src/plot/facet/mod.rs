@@ -11,4 +11,5 @@ pub use panels::{
     panel_keys, rows_in_panel, FacetLevel, LevelKey, PanelKey,
 };
 pub use resolve::{resolve_properties, FacetDataContext};
+pub(crate) use types::validate_layout;
 pub use types::{Facet, FacetLayout};

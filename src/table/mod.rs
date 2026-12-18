@@ -247,28 +247,28 @@ impl Table {
         errors
     }
 
-    /// Fully resolve this table's spanners for execution: settings
-    /// validated and defaults filled, `OVER` ids folded, feature boundaries
-    /// checked, columns checked against the real schema, and each `label`
-    /// overlaid with any `TITLE <id> => ...` entry.
+    /// Fully resolve this table's spanners for execution: `OVER` ids folded,
+    /// setting defaults filled, columns checked against the real schema, and
+    /// each `label` overlaid with any `TITLE <id> => ...` entry. Assumes
+    /// `Table::validate` already ran (duplicate ids, boundaries, settings).
     pub fn setup_spanners(
         &self,
         titles: &Titles,
         column_names: &[String],
     ) -> Result<Vec<Spanner>, String> {
-        let spans = self.resolve_spanner_ids()?;
-        self.validate_boundaries(&spans)?;
+        let spans = self
+            .resolve_spanner_ids()
+            .expect("duplicate ids validated by Table::validate");
         for span in &spans {
             span.validate_columns(column_names)?;
         }
 
         spans
             .into_iter()
-            .enumerate()
-            .map(|(idx, mut span)| {
+            .map(|mut span| {
                 span.settings = span
                     .resolve_settings()
-                    .map_err(|e| format!("SPAN {}: {}", idx + 1, e))?;
+                    .expect("settings validated by Table::validate");
                 span.apply_titles(titles);
                 Ok(span)
             })
@@ -505,6 +505,30 @@ mod tests {
 
         let settings = crate::params! { "width" => "240px" };
         assert!(format_with_settings(settings).validate_settings().is_ok());
+    }
+
+    #[test]
+    fn validate_prefixes_clause_errors() {
+        let mut facet = Facet::new(crate::plot::facet::FacetLayout::Wrap {
+            variables: vec!["g".to_string()],
+        });
+        facet.properties = crate::params! { "bogus" => 1.0 };
+        let table = Table {
+            summaries: vec![Summary {
+                operation: SummaryOperation::Stat("meen".to_string()),
+                scope: SummaryScope::Group,
+                columns: vec!["a".to_string()],
+                settings: Parameters::new(),
+            }],
+            facet: Some(facet),
+            ..Table::new()
+        };
+
+        let errors = table.validate();
+        assert!(errors
+            .iter()
+            .any(|e| e.starts_with("SUMMARISE 1: Unknown operation 'meen'")));
+        assert!(errors.iter().any(|e| e.starts_with("FACET: ")));
     }
 
     #[test]

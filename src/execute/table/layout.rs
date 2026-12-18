@@ -508,7 +508,7 @@ mod tests {
     use super::super::summary::{compute_summaries, setup_summaries};
     use super::*;
     use crate::df;
-    use crate::plot::{ParameterValue, Parameters};
+    use crate::plot::Parameters;
     use crate::table::{
         extract_table_titles, Summary, SummaryOperation, SummaryScope, TableCellKind,
     };
@@ -936,16 +936,6 @@ mod tests {
         }
     }
 
-    fn spanner(columns: &[&str]) -> Spanner {
-        spanner_with(columns, Some(""), Parameters::new())
-    }
-
-    fn spanner_with_setting(columns: &[&str], key: &str, value: ParameterValue) -> Spanner {
-        let mut settings = Parameters::new();
-        settings.insert(key.to_string(), value);
-        spanner_with(columns, Some(""), settings)
-    }
-
     fn labeled_spanner(columns: &[&str], label: &str) -> Spanner {
         spanner_with(columns, Some(label), Parameters::new())
     }
@@ -1252,8 +1242,8 @@ mod tests {
         .unwrap();
         let mut table = Table::new();
         table.spans = vec![
-            spanner(&["a", "b"]),
-            spanner_with_setting(&["b", "c"], "level", 1.0.into()),
+            labeled_spanner(&["a", "b"], "G"),
+            spanner_with(&["b", "c"], Some("H"), crate::params! { "level" => 1.0 }),
         ];
 
         assert!(resolve_cells(&frame, &table).is_err());

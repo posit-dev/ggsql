@@ -191,6 +191,7 @@ impl ScaleTypeTrait for Binned {
                 default: DefaultParamValue::String("left"),
                 constraint: ParamConstraint::string_option(CLOSED_VALUES),
             },
+            super::MISSING_PROPERTY,
         ];
         PARAMS
     }
