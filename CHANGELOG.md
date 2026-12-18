@@ -17,6 +17,10 @@
 
 ### Changed
 
+- The Jupyter kernel now reports parse and validation failures with their
+  line/column location, matching the cell's lines (meta-command lines
+  included), and a query with several errors is reported as `MultipleError`,
+  listing each with its own kind and location.
 - **Breaking** `GgsqlError` gained a `Multiple` variant for reporting several
   errors as one value, each keeping its own kind and location; validation no
   longer flattens a failing query's errors into one message.

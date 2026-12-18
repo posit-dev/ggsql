@@ -1710,14 +1710,28 @@ impl KernelServer {
 }
 
 /// The Jupyter `ename` for an execution failure: the `GgsqlError` variant
-/// when the error is one, `ExecutionError` otherwise.
+/// when the error is one, and `ExecutionError` otherwise.
+///
+/// Reading locations out of an `evalue` (e.g. to underline the failing code
+/// in an editor): locations appear as a parenthesised `(at …)` suffix —
+/// `at line N, column M` for a point, `at line N, columns A-B` for a span on
+/// one line, `at lines N-M` for one across lines. Lines and columns are
+/// 1-based; columns count bytes. A `ParseError` ename means the `evalue` is a
+/// single message, carrying that suffix when the location is known; a
+/// `MultipleError` ename means the
+/// `evalue` is a `Multiple errors:` line followed by `- ` bullet lines, each
+/// carrying its own kind prefix and, where known, its own suffix. Other
+/// enames carry no location.
 fn error_name(err: &anyhow::Error) -> &'static str {
     match err.downcast_ref::<ggsql::GgsqlError>() {
-        Some(ggsql::GgsqlError::ParseError(..)) => "ParseError",
-        Some(ggsql::GgsqlError::ValidationError(_)) => "ValidationError",
-        Some(ggsql::GgsqlError::ReaderError(_)) => "ReaderError",
-        Some(ggsql::GgsqlError::WriterError(_)) => "WriterError",
-        Some(ggsql::GgsqlError::InternalError(_)) => "InternalError",
+        Some(e) => match e {
+            ggsql::GgsqlError::ParseError(..) => "ParseError",
+            ggsql::GgsqlError::ValidationError(_) => "ValidationError",
+            ggsql::GgsqlError::ReaderError(_) => "ReaderError",
+            ggsql::GgsqlError::WriterError(_) => "WriterError",
+            ggsql::GgsqlError::InternalError(_) => "InternalError",
+            ggsql::GgsqlError::Multiple(_) => "MultipleError",
+        },
         None => "ExecutionError",
     }
 }
@@ -1802,5 +1816,11 @@ mod tests {
 
         let other = anyhow::anyhow!("something else");
         assert_eq!(error_name(&other), "ExecutionError");
+
+        let multiple = anyhow::Error::from(ggsql::GgsqlError::multiple(vec![
+            ggsql::GgsqlError::parse_location("first", 0..0, 1..1),
+            ggsql::GgsqlError::validation("second"),
+        ]));
+        assert_eq!(error_name(&multiple), "MultipleError");
     }
 }
