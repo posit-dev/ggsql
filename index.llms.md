@@ -32,21 +32,21 @@ TITLE
 
 ##### Scatter plot
 
-![](./gallery/examples/thumbnails/pie-chart.svg)
+![](./gallery/examples/thumbnails/minard.svg)
 
-##### Pie chart
+##### Napoleon’s march to Moscow
 
 ![](./gallery/examples/thumbnails/line-chart.svg)
 
 ##### Line chart
 
-![](./gallery/examples/thumbnails/minard.svg)
+![](./gallery/examples/thumbnails/pie-chart.svg)
 
-##### Napoleon’s march to Moscow
+##### Pie chart
 
-![](./gallery/examples/thumbnails/violin-plot.svg)
+![](./gallery/examples/thumbnails/density-plot.svg)
 
-##### Violin plots
+##### Density plots
 
 ![](./gallery/examples/thumbnails/bar-chart.svg)
 

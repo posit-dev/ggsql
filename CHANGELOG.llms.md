@@ -21,6 +21,8 @@
 
 ### Fixed
 
+- The Jupyter kernel’s statement-completeness check (what decides whether the console executes or waits on the continuation prompt) now ignores `--` and `/* */` comments. A comment mentioning `VISUALISE` or containing an unmatched quote no longer leaves a runnable statement stuck on `...` (#648).
+- The ODBC reader now speaks the wide (UTF-16) ODBC API for all text — connection strings, SQL statements, bound parameters, column names, diagnostics and fetched text values — instead of passing UTF-8 bytes through the narrow (“ANSI”) entry points. Non-ASCII string literals in queries against MS SQL Server (and other drivers that convert narrow text via the client locale) were corrupted to mojibake, so filters on values like `Framkvæmdir` matched nothing (#650).
 - `TIME` columns from DuckDB and ADBC connections now work with binned scales. These backends send microsecond times, which the Vega-Lite writer rejected with “Expected Time64(Nanosecond) array, got Time64(Microsecond)” (#635).
 
 ## 0.6.0 - 2026-12-07

@@ -8,11 +8,11 @@ Browse examples of ggsql visualizations. Click any example to see the full code 
 
 Basic scatter plot mapping two numeric variables to position
 
-![](../gallery/examples/thumbnails/pie-chart.svg)
+![](../gallery/examples/thumbnails/minard.svg)
 
-##### Pie chart
+##### Napoleon’s march to Moscow
 
-Visualisation of proportions
+Re-creating the famous visualisation from Minard.
 
 ![](../gallery/examples/thumbnails/line-chart.svg)
 
@@ -20,23 +20,11 @@ Visualisation of proportions
 
 Time series visualization with proper date scaling
 
-![](../gallery/examples/thumbnails/minard.svg)
+![](../gallery/examples/thumbnails/pie-chart.svg)
 
-##### Napoleon’s march to Moscow
+##### Pie chart
 
-Re-creating the famous visualisation from Minard.
-
-![](../gallery/examples/thumbnails/violin-plot.svg)
-
-##### Violin plots
-
-Showing groups of distributions of single numeric variables
-
-![](../gallery/examples/thumbnails/bar-chart.svg)
-
-##### Bar chart
-
-Categorical comparisons using bars
+Visualisation of proportions
 
 ![](../gallery/examples/thumbnails/density-plot.svg)
 
@@ -44,9 +32,15 @@ Categorical comparisons using bars
 
 Showing smooth distributions of single numeric variables
 
-![](../gallery/examples/thumbnails/boxplot.svg)
+![](../gallery/examples/thumbnails/bar-chart.svg)
 
-##### Box plots
+##### Bar chart
+
+Categorical comparisons using bars
+
+![](../gallery/examples/thumbnails/violin-plot.svg)
+
+##### Violin plots
 
 Showing groups of distributions of single numeric variables
 
@@ -55,6 +49,12 @@ Showing groups of distributions of single numeric variables
 ##### Heatmap
 
 Arranging tiles on a grid
+
+![](../gallery/examples/thumbnails/boxplot.svg)
+
+##### Box plots
+
+Showing groups of distributions of single numeric variables
 
 ![](../gallery/examples/thumbnails/histogram.svg)
 

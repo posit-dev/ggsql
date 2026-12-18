@@ -69,9 +69,9 @@ ul.task-list li input[type="checkbox"] {
 <link href="site_libs/quarto-html/quarto-syntax-highlighting-c93cfd14599843f859c3cfde2d21ea7b.css" rel="stylesheet" class="quarto-color-scheme-extra" id="quarto-text-highlighting-styles">
 <script src="site_libs/bootstrap/bootstrap.min.js"></script>
 <link href="site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
-<link href="site_libs/bootstrap/bootstrap-15dc5cb23607a9ebabff4ff78b67cedf.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme" id="quarto-bootstrap" data-mode="light">
-<link href="site_libs/bootstrap/bootstrap-dark-2a862f6d285e624c28f472cc11ebbec2.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme quarto-color-alternate" id="quarto-bootstrap" data-mode="light">
-<link href="site_libs/bootstrap/bootstrap-15dc5cb23607a9ebabff4ff78b67cedf.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme-extra" id="quarto-bootstrap" data-mode="light">
+<link href="site_libs/bootstrap/bootstrap-69aadbe208e11f48eb4008248712ad21.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme" id="quarto-bootstrap" data-mode="light">
+<link href="site_libs/bootstrap/bootstrap-dark-11b329a4c5f06e49366610514ed7bd6f.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme quarto-color-alternate" id="quarto-bootstrap" data-mode="light">
+<link href="site_libs/bootstrap/bootstrap-69aadbe208e11f48eb4008248712ad21.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme-extra" id="quarto-bootstrap" data-mode="light">
 <script src="site_libs/quarto-contrib/iconify-3.0.0/iconify-icon.min.js"></script>
 <script id="quarto-search-options" type="application/json">{
   "location": "navbar",
@@ -389,6 +389,8 @@ gradient teal.
 <section id="fixed" class="level3">
 <h3 class="anchored" data-anchor-id="fixed">Fixed</h3>
 <ul>
+<li>The Jupyter kernel’s statement-completeness check (what decides whether the console executes or waits on the continuation prompt) now ignores <code>--</code> and <code>/* */</code> comments. A comment mentioning <code>VISUALISE</code> or containing an unmatched quote no longer leaves a runnable statement stuck on <code>...</code> (#648).</li>
+<li>The ODBC reader now speaks the wide (UTF-16) ODBC API for all text — connection strings, SQL statements, bound parameters, column names, diagnostics and fetched text values — instead of passing UTF-8 bytes through the narrow (“ANSI”) entry points. Non-ASCII string literals in queries against MS SQL Server (and other drivers that convert narrow text via the client locale) were corrupted to mojibake, so filters on values like <code>Framkvæmdir</code> matched nothing (#650).</li>
 <li><code>TIME</code> columns from DuckDB and ADBC connections now work with binned scales. These backends send microsecond times, which the Vega-Lite writer rejected with “Expected Time64(Nanosecond) array, got Time64(Microsecond)” (#635).</li>
 </ul>
 </section>
