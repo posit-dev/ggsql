@@ -24,6 +24,7 @@ The following aesthetics are recognised by the line layer.
 
 - `linecap`: The style of line endings, including the ends of dashes in dashed lines. One of `'butt'` (default), `'round'`, or `'square'`.
 - `linejoin`: The style of corners where line segments meet. One of `'miter'`/`'mitre'` (default), `'round'`, or `'bevel'`.
+- `interpolate`: How the points of each line are connected. One of `'linear'` (default, straight segments), `'bspline'` (an approximating B-spline), `'s9'`, or `'catmull-rom'` (splines passing through every point).
 - `position`: Position adjustment. One of `'identity'` (default), `'stack'`, `'dodge'`, or `'jitter'`
 - `orientation`: The orientation of the layer, see the [Orientation section](#orientation). One of the following:
   - `'aligned'` to align the layer’s primary axis with the coordinate system’s first axis.
@@ -122,3 +123,26 @@ DRAW point
 ```
 
 [![](line_files/figure-html/cell-7-output-1.svg)](line_files/figure-html/cell-7-output-1.svg)
+
+Set `interpolate` to connect the points with a spline instead of straight segments. Smooth lines work well for bump charts, where the exact values matter less than how the rankings flow over time.
+
+```ggsql
+WITH data(week, product, sold) AS (VALUES
+  (1, 'Alpha', 12), (1, 'Beta', 20), (1, 'Gamma', 8),
+  (2, 'Alpha', 15), (2, 'Beta', 14), (2, 'Gamma', 12),
+  (3, 'Alpha', 10), (3, 'Beta', 16), (3, 'Gamma', 18),
+  (4, 'Alpha', 22), (4, 'Beta', 12), (4, 'Gamma', 14)
+)
+SELECT
+  week,
+  product,
+  RANK() OVER (PARTITION BY week ORDER BY sold DESC) AS rank
+FROM data
+
+VISUALISE week AS x, rank AS y, product AS colour
+DRAW line
+  SETTING interpolate => 'catmull-rom'
+DRAW point
+```
+
+[![](line_files/figure-html/cell-8-output-1.svg)](line_files/figure-html/cell-8-output-1.svg)

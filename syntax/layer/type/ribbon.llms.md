@@ -26,6 +26,7 @@ The following aesthetics are recognised by the ribbon layer.
 
 - `linecap`: The style of line endings, including the ends of dashes in dashed lines. One of `'butt'` (default), `'round'`, or `'square'`.
 - `linejoin`: The style of corners where line segments meet. One of `'miter'`/`'mitre'` (default), `'round'`, or `'bevel'`.
+- `interpolate`: How the points of the band’s edge curves are connected. One of `'linear'` (default, straight segments), `'bspline'` (an approximating B-spline), `'s9'`, or `'catmull-rom'` (splines passing through every point).
 - `position`: Position adjustment. One of `'identity'` (default), `'stack'`, `'dodge'`, or `'jitter'`
 - `aggregate` Aggregation functions to apply per group:
   - `null` apply no group aggregation (default).
@@ -82,3 +83,21 @@ DRAW ribbon
 ```
 
 [![](ribbon_files/figure-html/cell-4-output-1.svg)](ribbon_files/figure-html/cell-4-output-1.svg)
+
+Set `interpolate` to smooth the ribbon’s edge curves with a spline. Splines behave best on gently varying data, such as the monthly temperature ranges below.
+
+```ggsql
+SELECT
+  Month,
+  MIN(Temp) AS MinTemp,
+  MAX(Temp) AS MaxTemp
+FROM ggsql:airquality
+GROUP BY Month
+
+VISUALISE Month AS x
+DRAW ribbon
+  MAPPING MinTemp AS ymin, MaxTemp AS ymax
+  SETTING interpolate => 's9'
+```
+
+[![](ribbon_files/figure-html/cell-5-output-1.svg)](ribbon_files/figure-html/cell-5-output-1.svg)

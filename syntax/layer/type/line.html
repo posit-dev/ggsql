@@ -801,6 +801,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <ul>
 <li><code>linecap</code>: The style of line endings, including the ends of dashes in dashed lines. One of <code>'butt'</code> (default), <code>'round'</code>, or <code>'square'</code>.</li>
 <li><code>linejoin</code>: The style of corners where line segments meet. One of <code>'miter'</code>/<code>'mitre'</code> (default), <code>'round'</code>, or <code>'bevel'</code>.</li>
+<li><code>interpolate</code>: How the points of each line are connected. One of <code>'linear'</code> (default, straight segments), <code>'bspline'</code> (an approximating B-spline), <code>'s9'</code>, or <code>'catmull-rom'</code> (splines passing through every point).</li>
 <li><code>position</code>: Position adjustment. One of <code>'identity'</code> (default), <code>'stack'</code>, <code>'dodge'</code>, or <code>'jitter'</code></li>
 <li><code>orientation</code>: The orientation of the layer, see the <a href="#orientation">Orientation section</a>. One of the following:
 <ul>
@@ -827,7 +828,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <section id="examples" class="level2">
 <h2 class="anchored" data-anchor-id="examples">Examples</h2>
 <p>Standard lineplot</p>
-<div id="8038b51c" class="cell" data-execution_count="1">
+<div id="71a02e84" class="cell" data-execution_count="1">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb1"><pre class="sourceCode ggsql code-with-copy"><code class="sourceCode ggsql"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="kw">VISUALISE</span> <span class="kw">FROM</span> ggsql:airquality</span>
 <span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a><span class="kw">DRAW</span> <span class="dt">line</span></span>
 <span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a>  <span class="kw">MAPPING</span> Date AS <span class="at">x</span>, Temp AS <span class="at">y</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
@@ -840,7 +841,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 </div>
 </div>
 <p>Use <code>PARTITION BY</code> to create multiple lines</p>
-<div id="bd4a29f6" class="cell" data-execution_count="2">
+<div id="0117c611" class="cell" data-execution_count="2">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb2"><pre class="sourceCode ggsql code-with-copy"><code class="sourceCode ggsql"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="kw">VISUALISE</span> <span class="kw">FROM</span> ggsql:airquality</span>
 <span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a><span class="kw">DRAW</span> <span class="dt">line</span></span>
 <span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a>  <span class="kw">MAPPING</span> Day AS <span class="at">x</span>, Temp AS <span class="at">y</span></span>
@@ -854,7 +855,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 </div>
 </div>
 <p>or split them with a <em>discrete</em> aesthetic. We can make a continuous variable (<code>Month</code>) discrete by using an ordinal scale.</p>
-<div id="cd17cff0" class="cell" data-execution_count="3">
+<div id="eef65a9e" class="cell" data-execution_count="3">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb3"><pre class="sourceCode ggsql code-with-copy"><code class="sourceCode ggsql"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="kw">VISUALISE</span> <span class="kw">FROM</span> ggsql:airquality</span>
 <span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a><span class="kw">DRAW</span> <span class="dt">line</span></span>
 <span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a>  <span class="kw">MAPPING</span> Day AS <span class="at">x</span>, Temp AS <span class="at">y</span>, Month AS <span class="at">stroke</span></span>
@@ -868,7 +869,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 </div>
 </div>
 <p>When <code>stroke</code> or <code>opacity</code> varies, a gradient is created between the vertices of the line.</p>
-<div id="e0d79ad8" class="cell" data-execution_count="4">
+<div id="d5ae2403" class="cell" data-execution_count="4">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb4"><pre class="sourceCode ggsql code-with-copy"><code class="sourceCode ggsql"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="kw">WITH</span> data(x, y, z) <span class="kw">AS</span> (<span class="kw">VALUES</span></span>
 <span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a>  (<span class="dv">1</span>, <span class="dv">2</span>, <span class="dv">1</span>),</span>
 <span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a>  (<span class="dv">2</span>, <span class="dv">5</span>, <span class="dv">3</span>),</span>
@@ -887,7 +888,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 </div>
 </div>
 <p>The <code>linewidth</code> aesthetic can vary point to point.</p>
-<div id="f5ef49ee" class="cell" data-execution_count="5">
+<div id="f906831f" class="cell" data-execution_count="5">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb5"><pre class="sourceCode ggsql code-with-copy"><code class="sourceCode ggsql"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a><span class="kw">WITH</span> data(x, y, z) <span class="kw">AS</span> (<span class="kw">VALUES</span></span>
 <span id="cb5-2"><a href="#cb5-2" aria-hidden="true" tabindex="-1"></a>  (<span class="dv">1</span>, <span class="dv">2</span>, <span class="dv">1</span>),</span>
 <span id="cb5-3"><a href="#cb5-3" aria-hidden="true" tabindex="-1"></a>  (<span class="dv">2</span>, <span class="dv">5</span>, <span class="dv">3</span>),</span>
@@ -907,7 +908,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 </div>
 </div>
 <p>Use aggregation to draw min and max lines from a set of observations on a single layer. Targeting <code>y</code> twice produces one summary row per function within the same group. A synthetic <code>aggregate</code> column tags each row with the different function names, that you can remap to colour the lines distinctly:</p>
-<div id="a5a349c7" class="cell" data-execution_count="6">
+<div id="33d49550" class="cell" data-execution_count="6">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb6"><pre class="sourceCode ggsql code-with-copy"><code class="sourceCode ggsql"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a><span class="kw">VISUALISE</span> Day <span class="kw">AS</span> <span class="at">x</span>, Temp <span class="kw">AS</span> <span class="at">y</span> <span class="kw">FROM</span> ggsql:airquality</span>
 <span id="cb6-2"><a href="#cb6-2" aria-hidden="true" tabindex="-1"></a><span class="kw">DRAW</span> <span class="dt">line</span></span>
 <span id="cb6-3"><a href="#cb6-3" aria-hidden="true" tabindex="-1"></a>  <span class="kw">REMAPPING</span> aggregate AS <span class="at">stroke</span></span>
@@ -917,6 +918,32 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <div>
 <figure class="figure">
 <p><a href="line_files/figure-html/cell-7-output-1.svg" class="lightbox" data-gallery="quarto-lightbox-gallery-6"><img src="line_files/figure-html/cell-7-output-1.svg" width="672" height="480" class="figure-img"></a></p>
+</figure>
+</div>
+</div>
+</div>
+<p>Set <code>interpolate</code> to connect the points with a spline instead of straight segments. Smooth lines work well for bump charts, where the exact values matter less than how the rankings flow over time.</p>
+<div id="5fada513" class="cell" data-execution_count="7">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb7"><pre class="sourceCode ggsql code-with-copy"><code class="sourceCode ggsql"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a><span class="kw">WITH</span> data(week, product, sold) <span class="kw">AS</span> (<span class="kw">VALUES</span></span>
+<span id="cb7-2"><a href="#cb7-2" aria-hidden="true" tabindex="-1"></a>  (<span class="dv">1</span>, <span class="st">'Alpha'</span>, <span class="dv">12</span>), (<span class="dv">1</span>, <span class="st">'Beta'</span>, <span class="dv">20</span>), (<span class="dv">1</span>, <span class="st">'Gamma'</span>, <span class="dv">8</span>),</span>
+<span id="cb7-3"><a href="#cb7-3" aria-hidden="true" tabindex="-1"></a>  (<span class="dv">2</span>, <span class="st">'Alpha'</span>, <span class="dv">15</span>), (<span class="dv">2</span>, <span class="st">'Beta'</span>, <span class="dv">14</span>), (<span class="dv">2</span>, <span class="st">'Gamma'</span>, <span class="dv">12</span>),</span>
+<span id="cb7-4"><a href="#cb7-4" aria-hidden="true" tabindex="-1"></a>  (<span class="dv">3</span>, <span class="st">'Alpha'</span>, <span class="dv">10</span>), (<span class="dv">3</span>, <span class="st">'Beta'</span>, <span class="dv">16</span>), (<span class="dv">3</span>, <span class="st">'Gamma'</span>, <span class="dv">18</span>),</span>
+<span id="cb7-5"><a href="#cb7-5" aria-hidden="true" tabindex="-1"></a>  (<span class="dv">4</span>, <span class="st">'Alpha'</span>, <span class="dv">22</span>), (<span class="dv">4</span>, <span class="st">'Beta'</span>, <span class="dv">12</span>), (<span class="dv">4</span>, <span class="st">'Gamma'</span>, <span class="dv">14</span>)</span>
+<span id="cb7-6"><a href="#cb7-6" aria-hidden="true" tabindex="-1"></a>)</span>
+<span id="cb7-7"><a href="#cb7-7" aria-hidden="true" tabindex="-1"></a><span class="kw">SELECT</span></span>
+<span id="cb7-8"><a href="#cb7-8" aria-hidden="true" tabindex="-1"></a>  week,</span>
+<span id="cb7-9"><a href="#cb7-9" aria-hidden="true" tabindex="-1"></a>  product,</span>
+<span id="cb7-10"><a href="#cb7-10" aria-hidden="true" tabindex="-1"></a>  <span class="fu">RANK</span>() <span class="kw">OVER</span> (<span class="kw">PARTITION</span> <span class="kw">BY</span> week <span class="kw">ORDER</span> <span class="kw">BY</span> sold <span class="kw">DESC</span>) <span class="kw">AS</span> <span class="fu">rank</span></span>
+<span id="cb7-11"><a href="#cb7-11" aria-hidden="true" tabindex="-1"></a><span class="kw">FROM</span> data</span>
+<span id="cb7-12"><a href="#cb7-12" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb7-13"><a href="#cb7-13" aria-hidden="true" tabindex="-1"></a><span class="kw">VISUALISE</span> week <span class="kw">AS</span> <span class="at">x</span>, rank <span class="kw">AS</span> <span class="at">y</span>, product <span class="kw">AS</span> <span class="at">colour</span></span>
+<span id="cb7-14"><a href="#cb7-14" aria-hidden="true" tabindex="-1"></a><span class="kw">DRAW</span> <span class="dt">line</span></span>
+<span id="cb7-15"><a href="#cb7-15" aria-hidden="true" tabindex="-1"></a>  <span class="kw">SETTING</span> interpolate <span class="op">=&gt;</span> <span class="st">'catmull-rom'</span></span>
+<span id="cb7-16"><a href="#cb7-16" aria-hidden="true" tabindex="-1"></a><span class="kw">DRAW</span> <span class="dt">point</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="cell-output cell-output-display" data-execution_count="7">
+<div>
+<figure class="figure">
+<p><a href="line_files/figure-html/cell-8-output-1.svg" class="lightbox" data-gallery="quarto-lightbox-gallery-7"><img src="line_files/figure-html/cell-8-output-1.svg" width="672" height="480" class="figure-img"></a></p>
 </figure>
 </div>
 </div>

@@ -25,6 +25,7 @@ The following aesthetics are recognised by the area layer.
 
 - `linecap`: The style of line endings, including the ends of dashes in dashed lines. One of `'butt'` (default), `'round'`, or `'square'`.
 - `linejoin`: The style of corners where line segments meet. One of `'miter'`/`'mitre'` (default), `'round'`, or `'bevel'`.
+- `interpolate`: How the points of the band’s edge curves are connected. One of `'linear'` (default, straight segments), `'bspline'` (an approximating B-spline), `'s9'`, or `'catmull-rom'` (splines passing through every point).
 - `position`: Position adjustment. One of `'identity'`, `'stack'` (default), `'dodge'`, or `'jitter'`
 - `orientation`: The orientation of the layer, see the [Orientation section](#orientation). One of the following:
   - `'aligned'` to align the layer’s primary axis with the coordinate system’s first axis.

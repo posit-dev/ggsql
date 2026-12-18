@@ -803,6 +803,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <ul>
 <li><code>linecap</code>: The style of line endings, including the ends of dashes in dashed lines. One of <code>'butt'</code> (default), <code>'round'</code>, or <code>'square'</code>.</li>
 <li><code>linejoin</code>: The style of corners where line segments meet. One of <code>'miter'</code>/<code>'mitre'</code> (default), <code>'round'</code>, or <code>'bevel'</code>.</li>
+<li><code>interpolate</code>: How the points of the band’s edge curves are connected. One of <code>'linear'</code> (default, straight segments), <code>'bspline'</code> (an approximating B-spline), <code>'s9'</code>, or <code>'catmull-rom'</code> (splines passing through every point).</li>
 <li><code>position</code>: Position adjustment. One of <code>'identity'</code> (default), <code>'stack'</code>, <code>'dodge'</code>, or <code>'jitter'</code></li>
 <li><code>aggregate</code> Aggregation functions to apply per group:
 <ul>
@@ -822,7 +823,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <section id="examples" class="level2">
 <h2 class="anchored" data-anchor-id="examples">Examples</h2>
 <p>A ribbon plot with arbitrary values as minima/maxima</p>
-<div id="d6d3e0c5" class="cell" data-execution_count="1">
+<div id="8194713e" class="cell" data-execution_count="1">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb1"><pre class="sourceCode ggsql code-with-copy"><code class="sourceCode ggsql"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="kw">VISUALISE</span> <span class="kw">FROM</span> ggsql:airquality</span>
 <span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a><span class="kw">DRAW</span> <span class="dt">ribbon</span></span>
 <span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a>  <span class="kw">MAPPING</span> Date AS <span class="at">x</span>, Wind AS <span class="at">ymin</span>, Temp AS <span class="at">ymax</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
@@ -835,7 +836,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 </div>
 </div>
 <p>Ribbon plots are great for showing the range of some aggregation.</p>
-<div id="1b8a8a16" class="cell" data-execution_count="2">
+<div id="5c96f62b" class="cell" data-execution_count="2">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb2"><pre class="sourceCode ggsql code-with-copy"><code class="sourceCode ggsql"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="op">//</span> Weekly aggregation of temperature</span>
 <span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a><span class="kw">SELECT</span></span>
 <span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a>  Week,</span>
@@ -860,7 +861,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 </div>
 </div>
 <p>Use aggregation to calculate bounds on the fly. The two untargeted aggregation functions target the <code>ymin</code> and <code>ymax</code> aesthetics automatically.</p>
-<div id="9fd43890" class="cell" data-execution_count="3">
+<div id="706eed2d" class="cell" data-execution_count="3">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb3"><pre class="sourceCode ggsql code-with-copy"><code class="sourceCode ggsql"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="kw">VISUALISE</span> Day <span class="kw">AS</span> <span class="at">x</span>, Temp <span class="kw">AS</span> <span class="at">ymin</span>, Temp <span class="kw">AS</span> <span class="at">ymax</span> <span class="kw">FROM</span> ggsql:airquality</span>
 <span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a><span class="kw">DRAW</span> <span class="dt">ribbon</span></span>
 <span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a>  <span class="kw">SETTING</span> aggregate <span class="op">=&gt;</span> (<span class="st">'min'</span>, <span class="st">'max'</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
@@ -868,6 +869,27 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <div>
 <figure class="figure">
 <p><a href="ribbon_files/figure-html/cell-4-output-1.svg" class="lightbox" data-gallery="quarto-lightbox-gallery-3"><img src="ribbon_files/figure-html/cell-4-output-1.svg" width="672" height="480" class="figure-img"></a></p>
+</figure>
+</div>
+</div>
+</div>
+<p>Set <code>interpolate</code> to smooth the ribbon’s edge curves with a spline. Splines behave best on gently varying data, such as the monthly temperature ranges below.</p>
+<div id="210952ea" class="cell" data-execution_count="4">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb4"><pre class="sourceCode ggsql code-with-copy"><code class="sourceCode ggsql"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="kw">SELECT</span></span>
+<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a>  Month,</span>
+<span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a>  <span class="fu">MIN</span>(<span class="kw">Temp</span>) <span class="kw">AS</span> MinTemp,</span>
+<span id="cb4-4"><a href="#cb4-4" aria-hidden="true" tabindex="-1"></a>  <span class="fu">MAX</span>(<span class="kw">Temp</span>) <span class="kw">AS</span> MaxTemp</span>
+<span id="cb4-5"><a href="#cb4-5" aria-hidden="true" tabindex="-1"></a><span class="kw">FROM</span> ggsql:airquality</span>
+<span id="cb4-6"><a href="#cb4-6" aria-hidden="true" tabindex="-1"></a><span class="kw">GROUP</span> <span class="kw">BY</span> Month</span>
+<span id="cb4-7"><a href="#cb4-7" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb4-8"><a href="#cb4-8" aria-hidden="true" tabindex="-1"></a><span class="kw">VISUALISE</span> Month <span class="kw">AS</span> <span class="at">x</span></span>
+<span id="cb4-9"><a href="#cb4-9" aria-hidden="true" tabindex="-1"></a><span class="kw">DRAW</span> <span class="dt">ribbon</span></span>
+<span id="cb4-10"><a href="#cb4-10" aria-hidden="true" tabindex="-1"></a>  <span class="kw">MAPPING</span> MinTemp AS <span class="at">ymin</span>, MaxTemp AS <span class="at">ymax</span></span>
+<span id="cb4-11"><a href="#cb4-11" aria-hidden="true" tabindex="-1"></a>  <span class="kw">SETTING</span> interpolate <span class="op">=&gt;</span> <span class="st">'s9'</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="cell-output cell-output-display" data-execution_count="4">
+<div>
+<figure class="figure">
+<p><a href="ribbon_files/figure-html/cell-5-output-1.svg" class="lightbox" data-gallery="quarto-lightbox-gallery-4"><img src="ribbon_files/figure-html/cell-5-output-1.svg" width="672" height="480" class="figure-img"></a></p>
 </figure>
 </div>
 </div>

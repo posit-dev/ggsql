@@ -521,14 +521,84 @@ gradient teal.
 </thead>
 <tbody>
 <tr class="odd">
-<td><code>postgres://</code></td>
-<td><code>postgresql://</code></td>
-<td>PostGIS used for spatial features</td>
+<td><code>adbc://</code></td>
+<td></td>
+<td><code>adbc://&lt;driver-name-or-path&gt;?uri=…</code> for any ADBC driver</td>
 </tr>
 <tr class="even">
-<td><code>mysql://</code></td>
+<td><code>aurora://</code></td>
+<td></td>
+<td>Uses the PostgreSQL dialect and ADBC driver; untested against a live server</td>
+</tr>
+<tr class="odd">
+<td><code>azuresql://</code></td>
+<td></td>
+<td>Uses the SQL Server dialect and ADBC driver; untested against a live server</td>
+</tr>
+<tr class="even">
+<td><code>bigquery://</code></td>
+<td></td>
+<td>Geography is WGS84-only; reprojection fails server-side</td>
+</tr>
+<tr class="odd">
+<td><code>chdb://</code></td>
+<td></td>
+<td>Embedded ClickHouse engine, in-process via <code>dbc install chdb</code>; spatial not supported</td>
+</tr>
+<tr class="even">
+<td><code>clickhouse://</code></td>
+<td></td>
+<td>Spatial not supported</td>
+</tr>
+<tr class="odd">
+<td><code>cockroachdb://</code></td>
+<td></td>
+<td>Uses the PostgreSQL dialect; ODBC only (the PostgreSQL ADBC driver’s binary-COPY reads are unimplemented)</td>
+</tr>
+<tr class="even">
+<td><code>databricks://</code></td>
 <td></td>
 <td></td>
+</tr>
+<tr class="odd">
+<td><code>datafusion://</code></td>
+<td></td>
+<td>Spatial not supported; in-memory cache added automatically</td>
+</tr>
+<tr class="even">
+<td><code>doris://</code></td>
+<td></td>
+<td>Uses the MySQL dialect and ADBC driver. Same stat-layer limitations as StarRocks, plus no temporal smooths (interval arithmetic stops at SECOND)</td>
+</tr>
+<tr class="odd">
+<td><code>drill://</code></td>
+<td></td>
+<td>Spatial not supported; in-memory cache added automatically</td>
+</tr>
+<tr class="even">
+<td><code>druid://</code></td>
+<td></td>
+<td>No date/time/boolean types; in-memory cache added automatically</td>
+</tr>
+<tr class="odd">
+<td><code>exasol://</code></td>
+<td></td>
+<td></td>
+</tr>
+<tr class="even">
+<td><code>fabric://</code></td>
+<td></td>
+<td>Uses the SQL Server dialect and ADBC driver; untested against a live server</td>
+</tr>
+<tr class="odd">
+<td><code>flightsql://</code></td>
+<td></td>
+<td>ADBC Flight SQL endpoint</td>
+</tr>
+<tr class="even">
+<td><code>greenplum://</code></td>
+<td></td>
+<td>Uses the PostgreSQL dialect and ADBC driver; untested against a live server</td>
 </tr>
 <tr class="odd">
 <td><code>mariadb://</code></td>
@@ -536,7 +606,7 @@ gradient teal.
 <td>Uses the MariaDB ADBC driver (<code>dbc install mariadb</code>)</td>
 </tr>
 <tr class="even">
-<td><code>snowflake://</code></td>
+<td><code>monetdb://</code></td>
 <td></td>
 <td></td>
 </tr>
@@ -546,77 +616,98 @@ gradient teal.
 <td>Spatial not supported</td>
 </tr>
 <tr class="even">
-<td><code>bigquery://</code></td>
-<td></td>
-<td>Geography is WGS84-only; reprojection fails server-side</td>
-</tr>
-<tr class="odd">
-<td><code>databricks://</code></td>
-<td><code>spark://</code></td>
-<td></td>
-</tr>
-<tr class="even">
-<td><code>redshift://</code></td>
+<td><code>mysql://</code></td>
 <td></td>
 <td></td>
-</tr>
-<tr class="odd">
-<td><code>clickhouse://</code></td>
-<td></td>
-<td>Spatial not supported</td>
-</tr>
-<tr class="even">
-<td><code>trino://</code></td>
-<td></td>
-<td>In-memory cache added automatically (no temp tables)</td>
-</tr>
-<tr class="odd">
-<td><code>oracle://</code></td>
-<td></td>
-<td>Spatial not supported</td>
-</tr>
-<tr class="even">
-<td><code>exasol://</code></td>
-<td></td>
-<td></td>
-</tr>
-<tr class="odd">
-<td><code>monetdb://</code></td>
-<td></td>
-<td></td>
-</tr>
-<tr class="even">
-<td><code>druid://</code></td>
-<td></td>
-<td>No date/time/boolean types; in-memory cache added automatically</td>
-</tr>
-<tr class="odd">
-<td><code>drill://</code></td>
-<td></td>
-<td>Spatial not supported; in-memory cache added automatically</td>
-</tr>
-<tr class="even">
-<td><code>datafusion://</code></td>
-<td></td>
-<td>Spatial not supported; in-memory cache added automatically</td>
-</tr>
-<tr class="odd">
-<td><code>flightsql://</code></td>
-<td></td>
-<td>ADBC Flight SQL endpoint</td>
-</tr>
-<tr class="even">
-<td><code>adbc://</code></td>
-<td></td>
-<td><code>adbc://&lt;driver-name-or-path&gt;?uri=…</code> for any ADBC driver</td>
 </tr>
 <tr class="odd">
 <td><code>odbc://</code></td>
 <td></td>
 <td>Raw ODBC connection string, e.g.&nbsp;<code>odbc://Driver=…;Server=…</code>; the dialect is detected from the driver or DBMS name</td>
 </tr>
+<tr class="even">
+<td><code>oracle://</code></td>
+<td></td>
+<td>Spatial not supported</td>
+</tr>
+<tr class="odd">
+<td><code>planetscale://</code></td>
+<td></td>
+<td>Uses the MySQL dialect and ADBC driver; untested against a live server</td>
+</tr>
+<tr class="even">
+<td><code>postgres://</code></td>
+<td><code>postgresql://</code></td>
+<td>PostGIS used for spatial features</td>
+</tr>
+<tr class="odd">
+<td><code>presto://</code></td>
+<td></td>
+<td>Uses the Trino dialect; Presto ADBC driver (<code>dbc install --pre presto</code>, prerelease). Plaintext connections only — TLS parameters are rejected (the driver picks TLS from the URI scheme, and ggsql rewrites <code>presto://</code> to <code>http://</code>; use <code>adbc://presto?uri=presto://…:8443/…&amp;ssl_ca=…</code> for TLS)</td>
+</tr>
+<tr class="even">
+<td><code>questdb://</code></td>
+<td></td>
+<td>Uses the PostgreSQL dialect; ODBC only (the PostgreSQL ADBC driver’s startup introspection fails)</td>
+</tr>
+<tr class="odd">
+<td><code>redshift://</code></td>
+<td></td>
+<td></td>
+</tr>
+<tr class="even">
+<td><code>singlestore://</code></td>
+<td></td>
+<td>Uses the MySQL dialect; SingleStore ADBC driver (<code>dbc install --pre singlestore</code>, prerelease). No density/violin layers (recursive CTEs unsupported)</td>
+</tr>
+<tr class="odd">
+<td><code>snowflake://</code></td>
+<td></td>
+<td></td>
+</tr>
+<tr class="even">
+<td><code>spark://</code></td>
+<td></td>
+<td>Uses the Databricks dialect; Spark ADBC driver (<code>dbc install spark</code>); untested against a live server</td>
+</tr>
+<tr class="odd">
+<td><code>starrocks://</code></td>
+<td></td>
+<td>Uses the MySQL dialect and ADBC driver. No boxplot/density/violin layers, percentile aggregates, or kernel smooths (correlated subqueries and recursive CTEs unsupported)</td>
+</tr>
+<tr class="even">
+<td><code>synapse://</code></td>
+<td></td>
+<td>Uses the SQL Server dialect and ADBC driver; untested against a live server</td>
+</tr>
+<tr class="odd">
+<td><code>tidb://</code></td>
+<td></td>
+<td>Uses the MySQL dialect and ADBC driver</td>
+</tr>
+<tr class="even">
+<td><code>timescaledb://</code></td>
+<td><code>timescale://</code></td>
+<td>Uses the PostgreSQL dialect and ADBC driver</td>
+</tr>
+<tr class="odd">
+<td><code>trino://</code></td>
+<td></td>
+<td>In-memory cache added automatically (no temp tables)</td>
+</tr>
+<tr class="even">
+<td><code>vitess://</code></td>
+<td></td>
+<td>Uses the MySQL dialect and ADBC driver; untested against a live server</td>
+</tr>
+<tr class="odd">
+<td><code>yugabytedb://</code></td>
+<td><code>yugabyte://</code></td>
+<td>Uses the PostgreSQL dialect; ODBC only (same binary-COPY limitation as CockroachDB)</td>
+</tr>
 </tbody>
 </table>
+<p>Two caveats on the table above. <em>Untested against a live server</em> means the scheme, dialect and driver wiring are verified but no live backend runs in CI — expect rough edges and please report them. Where a backend is noted as lacking certain layers (StarRocks, Doris, SingleStore), the limitation is the server’s SQL, not ggsql’s: those layers need correlated subqueries, recursive CTEs, or sub-second interval arithmetic the server rejects, so affected queries fail with a server error rather than returning wrong results. Everything else — filtering, grouping, ordering, temporal handling, aggregates — works fully.</p>
 <section id="reader-selection-adbc-first-odbc-fallback" class="level4">
 <h4 class="anchored" data-anchor-id="reader-selection-adbc-first-odbc-fallback">Reader selection: ADBC first, ODBC fallback</h4>
 <p>For the schemes above, ggsql first tries to load an ADBC driver library. If none is found, it falls back to ODBC automatically when the connection can be described — no flag required:</p>
