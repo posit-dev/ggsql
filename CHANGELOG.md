@@ -2,6 +2,31 @@
 
 ### Added
 
+- New connection backends riding existing dialects (#570): the PostgreSQL
+  wire family (`aurora://`, `timescaledb://`, `greenplum://`,
+  `cockroachdb://`, `yugabytedb://`, `questdb://`), the MySQL wire family
+  (`tidb://`, `singlestore://`, `starrocks://`, `doris://`, `planetscale://`,
+  `vitess://` — the Doris mapping also fixes its double-quoted-identifier
+  failures from #628), the SQL Server family (`azuresql://`, `fabric://`,
+  `synapse://`), `presto://` (Trino dialect, own ADBC driver), `spark://`
+  (Databricks dialect, own ADBC driver — previously a `databricks://` alias),
+  and `chdb://` (the embedded ClickHouse engine, in-process via
+  `dbc install chdb`). Each resolves to its family's dialect and ADBC driver
+  with no extra configuration, except CockroachDB, YugabyteDB and QuestDB,
+  which are ODBC-only: the PostgreSQL ADBC driver's binary-COPY result reads
+  (unimplemented on the former two) and startup introspection (rejected by
+  QuestDB) would fail at query time after a successful connect, so dispatch
+  falls through to ODBC directly. Live CI legs cover the container-available
+  members.
+- The line, path, area, ribbon and polygon layers accept an
+  `interpolate` setting selecting how their vertices are connected:
+  `'linear'` (the default, straight segments), `'bspline'` (an approximating
+  B-spline), `'s9'`, or `'catmull-rom'` (splines passing through every
+  point). The plot renderer fits each family with its own spline geom; the
+  Vega-Lite writer maps them onto its closest mark interpolations.
+- `SCALE` settings `breaks` and `minor_breaks` now reject invalid temporal
+  interval strings (e.g. `'2 moths'`) with a validation error, instead of
+  silently falling back to default breaks (#596).
 - Scales gained a `missing` setting, the equivalent of ggplot2's `na.value`:
   `SCALE color SETTING missing => 'gray'` maps missing (`null`) data to a
   fixed output value instead of leaving it unmapped (continuous/binned) or
@@ -24,6 +49,11 @@
 - **Breaking** `GgsqlError` gained a `Multiple` variant for reporting several
   errors as one value, each keeping its own kind and location; validation no
   longer flattens a failing query's errors into one message.
+- The histogram's `density` computed variable now divides the bin fraction
+  by the binwidth, so the histogram's total area is 1 and it aligns with
+  the density layer when both are remapped to density (#289). The previous
+  behaviour — the plain per-group fraction of the total count — is still
+  available under the new `fraction` computed variable.
 - **Breaking** query validation has been reworked to only parse the full query
   once. Generally, it has become more strict and no longer muffles errors
   about misspecified aesthetics.
@@ -72,9 +102,30 @@
 
 ### Fixed
 
-- `TIME` columns from DuckDB and ADBC connections now work with binned scales. 
+- A trailing semicolon on a plain SQL statement is now stripped before the
+  statement is sent to the backend. Backends that reject a terminator inside
+  the statement text, such as Presto/Trino over ODBC, no longer fail with a
+  syntax error on `SELECT ...;` (#648).
+- The Jupyter kernel's statement-completeness check (what decides whether the
+  console executes or waits on the continuation prompt) now ignores `--` and
+  `/* */` comments. A comment mentioning `VISUALISE` or containing an
+  unmatched quote no longer leaves a runnable statement stuck on `...` (#648).
+- The ODBC reader now speaks the wide (UTF-16) ODBC API for all text —
+  connection strings, SQL statements, bound parameters, column names,
+  diagnostics and fetched text values — instead of passing UTF-8 bytes
+  through the narrow ("ANSI") entry points. Non-ASCII string literals in
+  queries against MS SQL Server (and other drivers that convert narrow text
+  via the client locale) were corrupted to mojibake, so filters on values
+  like `Framkvæmdir` matched nothing (#650).
+- `TIME` columns from DuckDB and ADBC connections now work with binned scales.
   These backends send microsecond times, which the Vega-Lite writer rejected
   with "Expected Time64(Nanosecond) array, got Time64(Microsecond)" (#635).
+- `DRAW path` and `DRAW polygon` with a clause-level `ORDER BY` now preserve
+  the original row order within ties (#304). SQL's `ORDER BY` leaves the
+  order of equal keys unspecified, which could scramble the vertex sequence
+  of these order-sensitive layers (e.g. `DRAW path ORDER BY "group"`). The
+  executor now captures the pre-sort row sequence and appends it as an
+  `ORDER BY` tiebreaker.
 
 ## 0.6.0 - 2026-12-07
 

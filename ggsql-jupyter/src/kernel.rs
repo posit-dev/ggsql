@@ -1745,6 +1745,65 @@ fn query_of(code: &str) -> String {
     rest.trim().to_string()
 }
 
+/// Replace the contents of SQL comments with spaces, preserving newlines, so
+/// that downstream scanning never sees keywords, quotes or brackets that only
+/// appear inside comments. Handles `--` line comments and `/* */` block
+/// comments; comment openers inside a string literal are left alone.
+fn strip_sql_comments(code: &str) -> String {
+    let mut out = String::with_capacity(code.len());
+    let mut chars = code.chars().peekable();
+    let mut string_char: Option<char> = None;
+
+    while let Some(c) = chars.next() {
+        if let Some(q) = string_char {
+            out.push(c);
+            if c == q {
+                // A doubled quote ('' or "") is an escaped quote, not the end
+                if chars.peek() == Some(&q) {
+                    out.push(chars.next().unwrap());
+                } else {
+                    string_char = None;
+                }
+            }
+            continue;
+        }
+        match c {
+            '\'' | '"' => {
+                string_char = Some(c);
+                out.push(c);
+            }
+            '-' if chars.peek() == Some(&'-') => {
+                out.push(' ');
+                chars.next();
+                out.push(' ');
+                for c in chars.by_ref() {
+                    if c == '\n' {
+                        out.push('\n');
+                        break;
+                    }
+                    out.push(' ');
+                }
+            }
+            '/' if chars.peek() == Some(&'*') => {
+                out.push(' ');
+                chars.next();
+                out.push(' ');
+                let mut prev = ' ';
+                for c in chars.by_ref() {
+                    if prev == '*' && c == '/' {
+                        out.push(' ');
+                        break;
+                    }
+                    out.push(if c == '\n' { '\n' } else { ' ' });
+                    prev = c;
+                }
+            }
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
 /// Check if ggsql code is complete (balanced brackets, not in a string)
 /// If the code contains VISUALISE, it must also contain at least one DRAW layer
 fn is_code_complete(code: &str) -> bool {
@@ -1755,6 +1814,10 @@ fn is_code_complete(code: &str) -> bool {
         return false;
     }
 
+    // Scan with comments blanked out so keywords, quotes and brackets inside
+    // them don't affect the checks below
+    let stripped = strip_sql_comments(trimmed);
+
     // Check for balanced parentheses, brackets, and braces
     let mut paren_depth = 0i32;
     let mut bracket_depth = 0i32;
@@ -1762,7 +1825,7 @@ fn is_code_complete(code: &str) -> bool {
     let mut in_string = false;
     let mut string_char = ' ';
 
-    for c in trimmed.chars() {
+    for c in stripped.chars() {
         if in_string {
             if c == string_char {
                 in_string = false;
@@ -1790,7 +1853,7 @@ fn is_code_complete(code: &str) -> bool {
     }
 
     // If code contains VISUALISE/VISUALIZE, it must also contain DRAW
-    let upper = trimmed.to_uppercase();
+    let upper = stripped.to_uppercase();
     if upper.contains("VISUALISE") || upper.contains("VISUALIZE") {
         return upper.contains("DRAW");
     }
@@ -1822,5 +1885,74 @@ mod tests {
             ggsql::GgsqlError::validation("second"),
         ]));
         assert_eq!(error_name(&multiple), "MultipleError");
+    }
+}
+
+#[cfg(test)]
+mod completeness_tests {
+    use super::{is_code_complete, strip_sql_comments};
+
+    #[test]
+    fn comment_mentioning_visualise_does_not_require_draw() {
+        // Regression: keywords in -- comments used to trip the DRAW rule,
+        // leaving the console stuck on the continuation prompt (#648)
+        let code = "-- VISUALISE 语句末尾不能加分号，否则报 \"Parse tree contains errors\"\n\
+                    -- 分号规则：纯 SELECT 末尾必须加 ;，否则控制台停在 \"...\" 等待输入；\n\
+                    SELECT 1 AS ok";
+        assert!(is_code_complete(code));
+    }
+
+    #[test]
+    fn comment_with_unbalanced_quote_is_not_a_string() {
+        assert!(is_code_complete("-- an unmatched \" quote\nSELECT 1 AS ok"));
+        assert!(is_code_complete("-- it's a comment\nSELECT 1 AS ok"));
+    }
+
+    #[test]
+    fn comment_with_unbalanced_brackets_is_ignored() {
+        assert!(is_code_complete("-- TODO: fix (this\nSELECT 1 AS ok"));
+    }
+
+    #[test]
+    fn block_comments_are_skipped() {
+        assert!(is_code_complete("/* VISUALISE \" ( */ SELECT 1 AS ok"));
+        assert!(is_code_complete(
+            "/* multi\nline VISUALISE\ncomment */ SELECT 1 AS ok"
+        ));
+    }
+
+    #[test]
+    fn comment_opener_inside_string_is_not_a_comment() {
+        // The string still ends, so VISUALISE inside it is just data
+        assert!(is_code_complete("SELECT '-- not a comment' AS x"));
+        assert!(!is_code_complete("SELECT 'unterminated -- x"));
+    }
+
+    #[test]
+    fn escaped_quote_does_not_end_string_early() {
+        assert!(is_code_complete("SELECT 'it''s fine' AS x"));
+    }
+
+    #[test]
+    fn visualise_without_draw_is_still_incomplete() {
+        assert!(!is_code_complete("SELECT a FROM t VISUALISE a AS x"));
+        assert!(is_code_complete(
+            "SELECT a FROM t VISUALISE a AS x DRAW point"
+        ));
+    }
+
+    #[test]
+    fn strip_sql_comments_blanks_comment_text() {
+        let code = "SELECT 1 -- VISUALISE \" (";
+        let stripped = strip_sql_comments(code);
+        assert_eq!(stripped.len(), code.len());
+        assert_eq!(stripped, format!("SELECT 1 {}", " ".repeat(16)));
+
+        let code = "a /* x\ny */ b";
+        let stripped = strip_sql_comments(code);
+        assert_eq!(stripped.len(), code.len());
+        assert!(stripped.starts_with('a') && stripped.ends_with('b'));
+        assert!(stripped.contains('\n'));
+        assert!(!stripped.contains('x') && !stripped.contains('y'));
     }
 }

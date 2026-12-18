@@ -77,6 +77,25 @@ jobs:
           # DataFusion leg: in-process via the Foundry driver — no container;
           # the start script just exports GGSQL_TEST_DATAFUSION=1.
           - { backend: datafusion, driver: datafusion }
+          # Wire-protocol family legs (#570): same pseudo-leg pattern as
+          # redshift — the parent's ADBC driver against the member's
+          # container, exercising the shared dialect end-to-end.
+          - { backend: timescaledb, driver: postgresql }
+          # CockroachDB, YugabyteDB and QuestDB are ODBC-only backends (no
+          # ADBC entry at all — see the registry note): psqlODBC is
+          # installed below like in the odbc leg and the start scripts pass
+          # Driver={PostgreSQL Unicode} in the URI.
+          - { backend: cockroachdb, driver: "" }
+          - { backend: yugabytedb, driver: "" }
+          - { backend: questdb, driver: "" }
+          - { backend: tidb, driver: mysql }
+          - { backend: starrocks, driver: mysql }
+          - { backend: doris, driver: mysql }
+          - { backend: singlestore, driver: singlestore }
+          - { backend: presto, driver: presto }
+          # chDB leg: in-process via the Foundry driver, no container — the
+          # start script just exports GGSQL_TEST_CHDB=1.
+          - { backend: chdb, driver: chdb }
           # Oracle-over-ODBC leg: the Foundry oracle ADBC driver is
           # Columnar-commercial and private, so this leg uses Oracle Instant
           # Client ODBC (installed below) with ?reader=odbc and a
@@ -113,19 +132,22 @@ jobs:
         if: ${{ matrix.driver }}
         run: |
           curl -LsSf https://dbc.columnar.tech/install.sh | sh
-          # dbc install takes exactly one DRIVER per invocation. The druid
-          # driver is prerelease-only, so it needs the explicit --pre flag.
-          if [ "${{ matrix.backend }}" = "druid" ]; then
-            "$HOME/.local/bin/dbc" install --pre druid
+          # dbc install takes exactly one DRIVER per invocation. The druid,
+          # presto and singlestore drivers are prerelease-only, so they need
+          # the explicit --pre flag.
+          if [ "${{ matrix.backend }}" = "druid" ] || [ "${{ matrix.backend }}" = "presto" ] || [ "${{ matrix.backend }}" = "singlestore" ]; then
+            "$HOME/.local/bin/dbc" install --pre "${{ matrix.driver }}"
           else
             "$HOME/.local/bin/dbc" install ${{ matrix.driver }}
           fi
 
       - name: Install unixODBC and psqlODBC
-        # Only the odbc leg needs them: ggsql loads libodbc at runtime via
-        # libloading, and psqlODBC self-registers "PostgreSQL Unicode" in
-        # /etc/odbcinst.ini.
-        if: ${{ matrix.backend == 'odbc' }}
+        # The odbc leg and the pg-family members whose wire protocol the
+        # pgx-based ADBC driver can't drive (cockroachdb, yugabytedb,
+        # questdb — see the matrix) need these: ggsql loads libodbc at
+        # runtime via libloading, and psqlODBC self-registers "PostgreSQL
+        # Unicode" in /etc/odbcinst.ini.
+        if: ${{ matrix.backend == 'odbc' || matrix.backend == 'cockroachdb' || matrix.backend == 'yugabytedb' || matrix.backend == 'questdb' }}
         run: |
           sudo apt-get update
           sudo apt-get install -y unixodbc odbc-postgresql

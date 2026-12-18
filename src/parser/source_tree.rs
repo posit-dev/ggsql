@@ -15,6 +15,16 @@ pub struct SourceTree {
     pub language: Language,
 }
 
+/// Strip a trailing statement terminator (`;`) from SQL text. Some backends
+/// (e.g. Presto/Trino) reject a terminator sent as part of the statement.
+fn strip_trailing_terminator(sql: &str) -> &str {
+    let trimmed = sql.trim_end();
+    match trimmed.strip_suffix(';') {
+        Some(rest) => rest.trim_end(),
+        None => trimmed,
+    }
+}
+
 impl SourceTree {
     /// Parse source and create a new SourceTree
     pub fn new(source: impl Into<String>) -> Result<Self> {
@@ -276,7 +286,7 @@ impl SourceTree {
         // be allowed to feed into.
         let Some(first_stmt) = self.first_stmt(&root) else {
             // Neither VISUALISE nor TABULATE at all - return entire source as SQL
-            return Some(self.source.to_string());
+            return Some(strip_trailing_terminator(&self.source).to_string());
         };
 
         // Find sql_portion node and extract its text
@@ -333,6 +343,8 @@ impl SourceTree {
         );
 
         if let Some(from_identifier) = stmt_from {
+            // Keep a trailing `;` here: it separates the existing
+            // statement(s) from the appended SELECT.
             let result = if sql_text.trim().is_empty() {
                 format!("SELECT * FROM {}", from_identifier)
             } else {
@@ -340,7 +352,7 @@ impl SourceTree {
             };
             Some(result)
         } else {
-            let trimmed = sql_text.trim();
+            let trimmed = strip_trailing_terminator(&sql_text);
             if trimmed.is_empty() {
                 None
             } else {
@@ -585,6 +597,35 @@ mod tests {
 
         let viz = tree.extract_spec();
         assert!(viz.is_none());
+    }
+
+    #[test]
+    fn test_extract_sql_strips_trailing_semicolon() {
+        // Backends like Presto/Trino reject a terminator sent with the SQL
+        let query = "SELECT * FROM data WHERE x > 5;";
+        let tree = SourceTree::new(query).unwrap();
+        assert_eq!(
+            tree.extract_sql().unwrap(),
+            "SELECT * FROM data WHERE x > 5"
+        );
+
+        let query = "SELECT * FROM data WHERE x > 5;  \n";
+        let tree = SourceTree::new(query).unwrap();
+        assert_eq!(
+            tree.extract_sql().unwrap(),
+            "SELECT * FROM data WHERE x > 5"
+        );
+
+        // Between SQL and VISUALISE the grammar already consumes the `;`,
+        // but the sql_portion text can still carry one
+        let query = "SELECT * FROM data; VISUALISE x AS x DRAW point";
+        let tree = SourceTree::new(query).unwrap();
+        assert_eq!(tree.extract_sql().unwrap(), "SELECT * FROM data");
+
+        // A `;` inside a string literal is not a terminator
+        let query = "SELECT ';' FROM data";
+        let tree = SourceTree::new(query).unwrap();
+        assert_eq!(tree.extract_sql().unwrap(), query);
     }
 
     #[test]

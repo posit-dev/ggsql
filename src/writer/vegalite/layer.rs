@@ -55,6 +55,41 @@ pub fn geom_to_mark(geom: &Geom) -> Value {
     })
 }
 
+/// Set the mark's `interpolate` from the layer's `interpolate` setting, once
+/// the renderer has had its say. Vega-Lite has no B-spline or S9 marks, so the
+/// spline families map to their closest counterparts: `bspline` → `basis`,
+/// `s9` → `natural` (open) / `cardinal-closed` (closed), `catmull-rom` →
+/// `catmull-rom` (open) / `cardinal-closed` (closed — a cardinal spline at
+/// zero tension *is* Catmull-Rom). `linear` is Vega-Lite's default and sets
+/// nothing. Only `line` and `area` marks interpolate, and a densified layer
+/// keeps its `linear-closed` outline: its vertices are a projected straight
+/// edge, not a curve to smooth.
+pub fn apply_interpolate(layer_spec: &mut Value, layer: &Layer) {
+    let interpolate = layer
+        .parameters
+        .get("interpolate")
+        .and_then(ParameterValue::as_str);
+    let closed = layer.geom.geom_type() == GeomType::Polygon;
+    let value = match (interpolate, closed) {
+        (Some("bspline"), false) => "basis",
+        (Some("bspline"), true) => "basis-closed",
+        (Some("s9"), false) => "natural",
+        (Some("s9"), true) | (Some("catmull-rom"), true) => "cardinal-closed",
+        (Some("catmull-rom"), false) => "catmull-rom",
+        _ => return,
+    };
+    if ParameterValue::is_true(layer.parameters.get("densified")) {
+        return;
+    }
+    let mark = &mut layer_spec["mark"];
+    if matches!(
+        mark.get("type").and_then(Value::as_str),
+        Some("line") | Some("area")
+    ) {
+        mark["interpolate"] = json!(value);
+    }
+}
+
 /// Whether a `side` value falls on the positive half of the band, in the
 /// positive-right / positive-up convention every ggsql offset uses. Shared by
 /// violin and boxplot rendering; the caller handles `"both"` separately.

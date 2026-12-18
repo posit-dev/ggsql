@@ -18,13 +18,13 @@ pub(crate) fn extract_diagnostic(handle_type: SqlSmallInt, handle: SqlHandle) ->
     // Drivers may stack several records; the first is not always the most
     // specific (unixODBC translation errors can shadow the driver's record).
     for rec in 1..=8u16 {
-        let mut state = [0u8; 6];
+        let mut state = [0u16; 6];
         let mut native_error: SqlInteger = 0;
-        let mut buf = vec![0u8; 1024];
+        let mut buf = vec![0u16; 1024];
         let mut text_len: SqlSmallInt = 0;
 
         let rc = unsafe {
-            (f.SQLGetDiagRec)(
+            (f.SQLGetDiagRecW)(
                 handle_type,
                 handle,
                 rec as SqlSmallInt,
@@ -50,7 +50,7 @@ pub(crate) fn extract_diagnostic(handle_type: SqlSmallInt, handle: SqlHandle) ->
             buf.resize(new_len, 0);
             let mut text_len2: SqlSmallInt = 0;
             let rc2 = unsafe {
-                (f.SQLGetDiagRec)(
+                (f.SQLGetDiagRecW)(
                     handle_type,
                     handle,
                     rec as SqlSmallInt,
@@ -67,8 +67,8 @@ pub(crate) fn extract_diagnostic(handle_type: SqlSmallInt, handle: SqlHandle) ->
         }
 
         let n = (text_len.max(0) as usize).min(buf.len());
-        let state_str = std::str::from_utf8(&state[..5]).unwrap_or("?????");
-        let msg = std::str::from_utf8(&buf[..n]).unwrap_or("(invalid UTF-8)");
+        let state_str = wide_to_string(&state[..5]);
+        let msg = String::from_utf16_lossy(&buf[..n]);
         parts.push(format!("[{state_str}] (native {native_error}) {msg}"));
     }
 
@@ -93,11 +93,11 @@ fn check(rc: SqlReturn, handle_type: SqlSmallInt, handle: SqlHandle, context: &s
 /// Check if the SQLSTATE from the last operation matches a specific code.
 fn sqlstate_is(handle_type: SqlSmallInt, handle: SqlHandle, expected: &[u8; 5]) -> bool {
     let f = fns();
-    let mut state = [0u8; 6];
+    let mut state = [0u16; 6];
     let mut native_error: SqlInteger = 0;
     let mut text_len: SqlSmallInt = 0;
     let rc = unsafe {
-        (f.SQLGetDiagRec)(
+        (f.SQLGetDiagRecW)(
             handle_type,
             handle,
             1,
@@ -108,7 +108,30 @@ fn sqlstate_is(handle_type: SqlSmallInt, handle: SqlHandle, expected: &[u8; 5]) 
             &mut text_len,
         )
     };
-    succeeded(rc) && state[..5] == expected[..]
+    succeeded(rc)
+        && state[..5]
+            .iter()
+            .map(|&c| c as u8)
+            .eq(expected.iter().copied())
+}
+
+// ============================================================================
+// UTF-16 helpers for the wide ODBC entry points
+// ============================================================================
+
+/// Decode UTF-16 code units as a string, tolerating unpaired surrogates.
+fn wide_to_string(units: &[u16]) -> String {
+    String::from_utf16_lossy(units)
+}
+
+/// Encode `s` as UTF-16 without a terminator; interior NUL is an error.
+fn str_to_wide(s: &str) -> Result<Vec<u16>> {
+    if s.contains('\0') {
+        return Err(GgsqlError::reader(
+            "ODBC string argument contains null byte",
+        ));
+    }
+    Ok(s.encode_utf16().collect())
 }
 
 // ============================================================================
@@ -233,14 +256,14 @@ impl Connection {
             ));
         }
 
-        let conn_cstr = std::ffi::CString::new(conn_str)
+        let conn_wide = str_to_wide(conn_str)
             .map_err(|_| GgsqlError::reader("Connection string contains null byte"))?;
         let rc = unsafe {
-            (f.SQLDriverConnect)(
+            (f.SQLDriverConnectW)(
                 handle,
                 std::ptr::null_mut(), // no window handle
-                conn_cstr.as_ptr() as *const SqlChar,
-                conn_str.len() as SqlSmallInt,
+                conn_wide.as_ptr(),
+                conn_wide.len() as SqlSmallInt,
                 std::ptr::null_mut(), // no output buffer
                 0,
                 std::ptr::null_mut(),
@@ -268,14 +291,10 @@ impl Connection {
         let f = fns();
         let stmt_handle = alloc_stmt(self, "Failed to allocate statement")?;
 
-        let sql_cstr = std::ffi::CString::new(sql)
-            .map_err(|_| GgsqlError::reader("SQL string contains null byte"))?;
+        let sql_wide =
+            str_to_wide(sql).map_err(|_| GgsqlError::reader("SQL string contains null byte"))?;
         let rc = unsafe {
-            (f.SQLExecDirect)(
-                stmt_handle,
-                sql_cstr.as_ptr() as *const SqlChar,
-                sql.len() as SqlInteger,
-            )
+            (f.SQLExecDirectW)(stmt_handle, sql_wide.as_ptr(), sql_wide.len() as SqlInteger)
         };
 
         match rc {
@@ -317,14 +336,10 @@ impl Connection {
         let f = fns();
         let stmt_handle = alloc_stmt(self, "Failed to allocate statement")?;
 
-        let sql_cstr = std::ffi::CString::new(sql)
-            .map_err(|_| GgsqlError::reader("SQL string contains null byte"))?;
+        let sql_wide =
+            str_to_wide(sql).map_err(|_| GgsqlError::reader("SQL string contains null byte"))?;
         let rc = unsafe {
-            (f.SQLPrepare)(
-                stmt_handle,
-                sql_cstr.as_ptr() as *const SqlChar,
-                sql.len() as SqlInteger,
-            )
+            (f.SQLPrepareW)(stmt_handle, sql_wide.as_ptr(), sql_wide.len() as SqlInteger)
         };
         if !succeeded(rc) {
             let diag = extract_diagnostic(SQL_HANDLE_STMT, stmt_handle);
@@ -337,23 +352,24 @@ impl Connection {
         })
     }
 
-    /// Get DBMS name via SQLGetInfo.
+    /// Get DBMS name via SQLGetInfoW.
     pub fn dbms_name(&self) -> Option<String> {
         let f = fns();
-        let mut buf = vec![0u8; 256];
+        let mut buf = vec![0u16; 256];
         let mut len: SqlSmallInt = 0;
         let rc = unsafe {
-            (f.SQLGetInfo)(
+            (f.SQLGetInfoW)(
                 self.handle,
                 SQL_DBMS_NAME,
                 buf.as_mut_ptr() as SqlPointer,
-                buf.len() as SqlSmallInt,
+                (buf.len() * 2) as SqlSmallInt, // byte length, even for W
                 &mut len,
             )
         };
         if succeeded(rc) && len > 0 {
-            let s = std::str::from_utf8(&buf[..len as usize]).ok()?.to_string();
-            Some(s)
+            // SQLGetInfo reports string lengths in bytes, not characters.
+            let units = (len as usize / 2).min(buf.len());
+            Some(wide_to_string(&buf[..units]))
         } else {
             None
         }
@@ -408,7 +424,7 @@ impl Statement {
         col: u16,
     ) -> Result<(String, SqlSmallInt, SqlULen, SqlSmallInt, bool)> {
         let f = fns();
-        let mut name_buf = vec![0u8; 256];
+        let mut name_buf = vec![0u16; 256];
         let mut name_len: SqlSmallInt = 0;
         let mut data_type: SqlSmallInt = 0;
         let mut col_size: SqlULen = 0;
@@ -416,7 +432,7 @@ impl Statement {
         let mut nullable: SqlSmallInt = 0;
 
         let rc = unsafe {
-            (f.SQLDescribeCol)(
+            (f.SQLDescribeColW)(
                 self.handle,
                 col,
                 name_buf.as_mut_ptr(),
@@ -435,9 +451,8 @@ impl Statement {
             "Failed to describe column",
         )?;
 
-        let name = std::str::from_utf8(&name_buf[..name_len as usize])
-            .unwrap_or("?")
-            .to_string();
+        // name_len is in characters for the W entry point.
+        let name = wide_to_string(&name_buf[..(name_len.max(0) as usize).min(name_buf.len())]);
 
         Ok((
             name,
@@ -519,15 +534,15 @@ pub struct PreparedStatement {
 }
 
 impl PreparedStatement {
-    /// Bind a text parameter (1-based index).
+    /// Bind a text parameter (1-based index) as UTF-16 (`SQL_C_WCHAR`).
     ///
     /// # Safety
     /// `value_ptr` and `indicator` must remain valid until execute() or reset_params().
     pub unsafe fn bind_text_parameter(
         &self,
         param_num: u16,
-        value_ptr: *const u8,
-        buffer_len: SqlLen,
+        value_ptr: *const SqlWChar,
+        len_chars: SqlLen,
         indicator: *mut SqlLen,
     ) -> Result<()> {
         let f = fns();
@@ -536,12 +551,12 @@ impl PreparedStatement {
                 self.handle,
                 param_num,
                 SQL_PARAM_INPUT,
-                SQL_C_CHAR,
-                SQL_VARCHAR,
-                buffer_len as SqlULen,
+                SQL_C_WCHAR,
+                SQL_WVARCHAR,
+                len_chars as SqlULen, // column size in characters
                 0,
                 value_ptr as SqlPointer,
-                buffer_len,
+                len_chars * 2, // buffer length in bytes
                 indicator,
             )
         };
@@ -592,21 +607,21 @@ pub fn sql_tables(
     let f = fns();
     let stmt_handle = alloc_stmt(conn, "Failed to allocate statement for SQLTables")?;
 
-    let (cat_cs, cat_len) = str_to_odbc_cstring(catalog)?;
-    let (sch_cs, sch_len) = str_to_odbc_cstring(schema)?;
-    let (tbl_cs, tbl_len) = str_to_odbc_cstring(table)?;
-    let (typ_cs, typ_len) = str_to_odbc_cstring(table_type)?;
+    let (cat_cs, cat_len) = str_to_odbc_wide(catalog)?;
+    let (sch_cs, sch_len) = str_to_odbc_wide(schema)?;
+    let (tbl_cs, tbl_len) = str_to_odbc_wide(table)?;
+    let (typ_cs, typ_len) = str_to_odbc_wide(table_type)?;
 
     let rc = unsafe {
-        (f.SQLTables)(
+        (f.SQLTablesW)(
             stmt_handle,
-            cstring_ptr(&cat_cs),
+            wide_ptr(&cat_cs),
             cat_len,
-            cstring_ptr(&sch_cs),
+            wide_ptr(&sch_cs),
             sch_len,
-            cstring_ptr(&tbl_cs),
+            wide_ptr(&tbl_cs),
             tbl_len,
-            cstring_ptr(&typ_cs),
+            wide_ptr(&typ_cs),
             typ_len,
         )
     };
@@ -632,21 +647,21 @@ pub fn sql_columns(
     let f = fns();
     let stmt_handle = alloc_stmt(conn, "Failed to allocate statement for SQLColumns")?;
 
-    let (cat_cs, cat_len) = str_to_odbc_cstring(catalog)?;
-    let (sch_cs, sch_len) = str_to_odbc_cstring(schema)?;
-    let (tbl_cs, tbl_len) = str_to_odbc_cstring(table)?;
-    let (col_cs, col_len) = str_to_odbc_cstring(column)?;
+    let (cat_cs, cat_len) = str_to_odbc_wide(catalog)?;
+    let (sch_cs, sch_len) = str_to_odbc_wide(schema)?;
+    let (tbl_cs, tbl_len) = str_to_odbc_wide(table)?;
+    let (col_cs, col_len) = str_to_odbc_wide(column)?;
 
     let rc = unsafe {
-        (f.SQLColumns)(
+        (f.SQLColumnsW)(
             stmt_handle,
-            cstring_ptr(&cat_cs),
+            wide_ptr(&cat_cs),
             cat_len,
-            cstring_ptr(&sch_cs),
+            wide_ptr(&sch_cs),
             sch_len,
-            cstring_ptr(&tbl_cs),
+            wide_ptr(&tbl_cs),
             tbl_len,
-            cstring_ptr(&col_cs),
+            wide_ptr(&col_cs),
             col_len,
         )
     };
@@ -661,21 +676,21 @@ pub fn sql_columns(
     })
 }
 
-fn str_to_odbc_cstring(s: Option<&str>) -> Result<(Option<std::ffi::CString>, SqlSmallInt)> {
+fn str_to_odbc_wide(s: Option<&str>) -> Result<(Option<Vec<SqlWChar>>, SqlSmallInt)> {
     match s {
         Some(s) => {
-            let cs = std::ffi::CString::new(s)
+            let wide = str_to_wide(s)
                 .map_err(|_| GgsqlError::reader("ODBC catalog argument contains null byte"))?;
-            let len = s.len() as SqlSmallInt;
-            Ok((Some(cs), len))
+            let len = wide.len() as SqlSmallInt;
+            Ok((Some(wide), len))
         }
         None => Ok((None, 0)),
     }
 }
 
-fn cstring_ptr(cs: &Option<std::ffi::CString>) -> *const SqlChar {
+fn wide_ptr(cs: &Option<Vec<SqlWChar>>) -> *const SqlWChar {
     match cs {
-        Some(cs) => cs.as_ptr() as *const SqlChar,
+        Some(cs) => cs.as_ptr(),
         None => std::ptr::null(),
     }
 }

@@ -91,25 +91,45 @@ Beyond `duckdb://` and `sqlite://`, ggsql speaks directly to the databases below
 
 | Scheme | Aliases | Notes |
 | --- | --- | --- |
-| `postgres://` | `postgresql://` | PostGIS used for spatial features |
-| `mysql://` | | |
-| `mariadb://` | | Uses the MariaDB ADBC driver (`dbc install mariadb`) |
-| `snowflake://` | | |
-| `mssql://` | `sqlserver://` | Spatial not supported |
-| `bigquery://` | | Geography is WGS84-only; reprojection fails server-side |
-| `databricks://` | `spark://` | |
-| `redshift://` | | |
-| `clickhouse://` | | Spatial not supported |
-| `trino://` | | In-memory cache added automatically (no temp tables) |
-| `oracle://` | | Spatial not supported |
-| `exasol://` | | |
-| `monetdb://` | | |
-| `druid://` | | No date/time/boolean types; in-memory cache added automatically |
-| `drill://` | | Spatial not supported; in-memory cache added automatically |
-| `datafusion://` | | Spatial not supported; in-memory cache added automatically |
-| `flightsql://` | | ADBC Flight SQL endpoint |
 | `adbc://` | | `adbc://<driver-name-or-path>?uri=…` for any ADBC driver |
+| `aurora://` | | Uses the PostgreSQL dialect and ADBC driver; untested against a live server |
+| `azuresql://` | | Uses the SQL Server dialect and ADBC driver; untested against a live server |
+| `bigquery://` | | Geography is WGS84-only; reprojection fails server-side |
+| `chdb://` | | Embedded ClickHouse engine, in-process via `dbc install chdb`; spatial not supported |
+| `clickhouse://` | | Spatial not supported |
+| `cockroachdb://` | | Uses the PostgreSQL dialect; ODBC only (the PostgreSQL ADBC driver's binary-COPY reads are unimplemented) |
+| `databricks://` | | |
+| `datafusion://` | | Spatial not supported; in-memory cache added automatically |
+| `doris://` | | Uses the MySQL dialect and ADBC driver. Same stat-layer limitations as StarRocks, plus no temporal smooths (interval arithmetic stops at SECOND) |
+| `drill://` | | Spatial not supported; in-memory cache added automatically |
+| `druid://` | | No date/time/boolean types; in-memory cache added automatically |
+| `exasol://` | | |
+| `fabric://` | | Uses the SQL Server dialect and ADBC driver; untested against a live server |
+| `flightsql://` | | ADBC Flight SQL endpoint |
+| `greenplum://` | | Uses the PostgreSQL dialect and ADBC driver; untested against a live server |
+| `mariadb://` | | Uses the MariaDB ADBC driver (`dbc install mariadb`) |
+| `monetdb://` | | |
+| `mssql://` | `sqlserver://` | Spatial not supported |
+| `mysql://` | | |
 | `odbc://` | | Raw ODBC connection string, e.g. `odbc://Driver=…;Server=…`; the dialect is detected from the driver or DBMS name |
+| `oracle://` | | Spatial not supported |
+| `planetscale://` | | Uses the MySQL dialect and ADBC driver; untested against a live server |
+| `postgres://` | `postgresql://` | PostGIS used for spatial features |
+| `presto://` | | Uses the Trino dialect; Presto ADBC driver (`dbc install --pre presto`, prerelease). Plaintext connections only — TLS parameters are rejected (the driver picks TLS from the URI scheme, and ggsql rewrites `presto://` to `http://`; use `adbc://presto?uri=presto://…:8443/…&ssl_ca=…` for TLS) |
+| `questdb://` | | Uses the PostgreSQL dialect; ODBC only (the PostgreSQL ADBC driver's startup introspection fails) |
+| `redshift://` | | |
+| `singlestore://` | | Uses the MySQL dialect; SingleStore ADBC driver (`dbc install --pre singlestore`, prerelease). No density/violin layers (recursive CTEs unsupported) |
+| `snowflake://` | | |
+| `spark://` | | Uses the Databricks dialect; Spark ADBC driver (`dbc install spark`); untested against a live server |
+| `starrocks://` | | Uses the MySQL dialect and ADBC driver. No boxplot/density/violin layers, percentile aggregates, or kernel smooths (correlated subqueries and recursive CTEs unsupported) |
+| `synapse://` | | Uses the SQL Server dialect and ADBC driver; untested against a live server |
+| `tidb://` | | Uses the MySQL dialect and ADBC driver |
+| `timescaledb://` | `timescale://` | Uses the PostgreSQL dialect and ADBC driver |
+| `trino://` | | In-memory cache added automatically (no temp tables) |
+| `vitess://` | | Uses the MySQL dialect and ADBC driver; untested against a live server |
+| `yugabytedb://` | `yugabyte://` | Uses the PostgreSQL dialect; ODBC only (same binary-COPY limitation as CockroachDB) |
+
+Two caveats on the table above. *Untested against a live server* means the scheme, dialect and driver wiring are verified but no live backend runs in CI — expect rough edges and please report them. Where a backend is noted as lacking certain layers (StarRocks, Doris, SingleStore), the limitation is the server's SQL, not ggsql's: those layers need correlated subqueries, recursive CTEs, or sub-second interval arithmetic the server rejects, so affected queries fail with a server error rather than returning wrong results. Everything else — filtering, grouping, ordering, temporal handling, aggregates — works fully.
 
 #### Reader selection: ADBC first, ODBC fallback
 

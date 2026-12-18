@@ -309,6 +309,28 @@ mod tests {
     }
 
     #[test]
+    fn renders_interpolate_splines() {
+        // Each spline family on each of the three surfaces it has a geom for:
+        // line, band (ribbon), and polygon.
+        for family in ["bspline", "s9", "catmull-rom"] {
+            assert_renders(&format!(
+                "SELECT x, y FROM (VALUES (0,0),(1,2),(2,1),(3,3),(4,0)) t(x, y) \
+                 VISUALISE x AS x, y AS y DRAW line SETTING interpolate => '{family}'",
+            ));
+            assert_renders(&format!(
+                "SELECT x, ymin, ymax FROM (VALUES (0,0,1),(1,1,3),(2,0,2),(3,2,4),(4,0,1)) \
+                 t(x, ymin, ymax) \
+                 VISUALISE x AS x, ymin AS ymin, ymax AS ymax \
+                 DRAW ribbon SETTING interpolate => '{family}'",
+            ));
+            assert_renders(&format!(
+                "SELECT x, y FROM (VALUES (0,0),(2,0),(3,2),(1,3),(0,2)) t(x, y) \
+                 VISUALISE x AS x, y AS y DRAW polygon SETTING interpolate => '{family}'",
+            ));
+        }
+    }
+
+    #[test]
     fn renders_bar() {
         assert_renders(
             "SELECT 'a' AS cat, 3 AS v UNION ALL SELECT 'b', 5 UNION ALL SELECT 'c', 2 \

@@ -174,6 +174,20 @@ pub enum MetaCommand {
     Uncache,
 }
 
+/// `s` with every byte but newlines replaced by a space. Byte-for-byte
+/// replacement, so byte offsets and line structure are preserved.
+pub(crate) fn blank_keep_newlines(s: &str) -> String {
+    s.bytes()
+        .map(|b| {
+            if b == b'\n' || b == b'\r' {
+                b as char
+            } else {
+                ' '
+            }
+        })
+        .collect()
+}
+
 /// Split `code` into its first line and the remainder.
 /// Handles `\n`, `\r\n`, and a lone `\r`.
 fn split_first_line(code: &str) -> (&str, &str) {
@@ -276,13 +290,7 @@ impl QueryExecutor {
             }
             // Blank the consumed lines byte for byte rather than stripping
             // them, so locations in errors from the library match the cell's.
-            blanked.extend(code[..code.len() - rest.len()].bytes().map(|b| {
-                if b == b'\n' || b == b'\r' {
-                    b as char
-                } else {
-                    ' '
-                }
-            }));
+            blanked.push_str(&blank_keep_newlines(&code[..code.len() - rest.len()]));
             code = rest;
         }
         let code = format!("{}{}", blanked, code);

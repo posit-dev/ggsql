@@ -229,14 +229,42 @@ macro_rules! per_dialect {
 // One test per golden file. `goldens_cover_registry` fails if this list
 // and the registry drift apart (a new dialect needs its golden blessed).
 per_dialect!(
-    ansi, bigquery, clickhouse, databricks, datafusion, drill, druid, duckdb, exasol, mariadb,
-    monetdb, mssql, mysql, oracle, postgres, redshift, snowflake, sqlite, trino,
+    ansi, bigquery, clickhouse, databricks, datafusion, drill, druid, duckdb, exasol, monetdb,
+    mssql, mysql, oracle, postgres, redshift, snowflake, sqlite, trino,
 );
 
-/// The golden file set must match the registry exactly: every canonical
-/// scheme has a golden (flightsql excepted — its dialect *is*
-/// AnsiDialect, covered by ansi.sql), and every golden file except the
-/// ansi baseline names a canonical scheme.
+/// Registry entries that deliberately share another entry's dialect
+/// instance — wire-protocol-compatible backends speaking a dialect that
+/// already has a golden (the second scheme). Sharing entries get no golden
+/// of their own; the declaration exists so an accidental dialect paste into
+/// the wrong entry fails here rather than silently emitting wrong SQL.
+const SHARED_DIALECTS: &[(&str, &str)] = &[
+    ("azuresql", "mssql"),
+    ("fabric", "mssql"),
+    ("synapse", "mssql"),
+    ("presto", "trino"),
+    ("spark", "databricks"),
+    ("aurora", "postgres"),
+    ("timescaledb", "postgres"),
+    ("greenplum", "postgres"),
+    ("cockroachdb", "postgres"),
+    ("yugabytedb", "postgres"),
+    ("questdb", "postgres"),
+    ("tidb", "mysql"),
+    ("singlestore", "mysql"),
+    ("starrocks", "mysql"),
+    ("doris", "mysql"),
+    ("planetscale", "mysql"),
+    ("vitess", "mysql"),
+    ("mariadb", "mysql"),
+    ("chdb", "clickhouse"),
+];
+
+/// One golden file per distinct dialect in the registry: every canonical
+/// scheme either has a golden named after it or is declared in
+/// [`SHARED_DIALECTS`] (flightsql excepted — its dialect *is* AnsiDialect,
+/// covered by ansi.sql), and every golden file except the ansi baseline
+/// names a non-sharing canonical scheme.
 #[test]
 fn goldens_cover_registry() {
     let mut files: Vec<String> = std::fs::read_dir(golden_dir())
@@ -252,19 +280,35 @@ fn goldens_cover_registry() {
         .collect();
     files.sort();
 
+    let sharing: std::collections::HashSet<&str> =
+        SHARED_DIALECTS.iter().map(|(s, _)| *s).collect();
     let mut expected: Vec<&str> = registry::REGISTRY
         .iter()
         .map(|e| e.scheme)
-        .filter(|s| *s != "flightsql")
+        .filter(|s| *s != "flightsql" && !sharing.contains(s))
         .chain(["ansi"])
         .collect();
     expected.sort_unstable();
 
     assert_eq!(
         files, expected,
-        "golden files and registry schemes diverged — bless the new dialect's golden \
-         (GGSQL_BLESS=1 cargo test -p ggsql --lib golden::<scheme>) or remove the stale file"
+        "golden files and registry dialects diverged — bless the new dialect's golden \
+         (GGSQL_BLESS=1 cargo test -p ggsql --lib golden::<scheme>), declare the sharing in \
+         SHARED_DIALECTS, or remove the stale file"
     );
+
+    // Every declared sharing must be real: both schemes resolve, and their
+    // entries hold the same dialect instance.
+    for (scheme, parent) in SHARED_DIALECTS {
+        let entry = registry::by_scheme(scheme)
+            .unwrap_or_else(|| panic!("SHARED_DIALECTS names unknown scheme '{scheme}'"));
+        let parent_entry = registry::by_scheme(parent)
+            .unwrap_or_else(|| panic!("SHARED_DIALECTS names unknown parent '{parent}'"));
+        assert!(
+            std::ptr::eq(entry.dialect(), parent_entry.dialect()),
+            "{scheme} is declared as sharing {parent}'s dialect but holds its own instance"
+        );
+    }
 }
 
 /// Byte-identical goldens mean a dialect's overrides are never exercised
@@ -274,8 +318,6 @@ const IDENTICAL_ALLOWLIST: &[(&str, &str)] = &[
     // Exasol's overrides (schema handling, quoting) don't surface in any
     // current battery case; its SQL is ANSI-identical.
     ("ansi", "exasol"),
-    // MariaDB runs on MySqlDialect verbatim, so its SQL is mysql-identical.
-    ("mariadb", "mysql"),
 ];
 
 #[test]

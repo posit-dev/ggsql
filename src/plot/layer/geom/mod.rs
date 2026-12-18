@@ -224,6 +224,14 @@ pub trait GeomTrait: std::fmt::Debug + std::fmt::Display + Send + Sync {
         self.aggregate_domain_aesthetics().is_some()
     }
 
+    /// Whether the geom renders by connecting vertices in row order (path,
+    /// polygon), so the pre-sort row sequence must survive a clause-level
+    /// `ORDER BY`. When true, the executor captures the original row order
+    /// in `naming::ORDER_COLUMN` and appends it as an `ORDER BY` tiebreaker.
+    fn preserves_row_order(&self) -> bool {
+        false
+    }
+
     /// Apply statistical transformation to the layer query.
     ///
     /// The default implementation:
@@ -776,6 +784,11 @@ impl Geom {
     /// Get the geom type
     pub fn geom_type(&self) -> GeomType {
         self.0.geom_type()
+    }
+
+    /// Whether the geom renders by connecting vertices in row order
+    pub fn preserves_row_order(&self) -> bool {
+        self.0.preserves_row_order()
     }
 
     /// Get aesthetics information

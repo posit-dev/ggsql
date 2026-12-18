@@ -811,8 +811,6 @@ fn add_discrete_columns_to_partition_by(
 /// - Partition columns (for Vega-Lite detail encoding)
 /// - Order column for Path geoms
 fn collect_layer_required_columns(layer: &Layer, spec: &Plot) -> HashSet<String> {
-    use crate::plot::layer::geom::GeomType;
-
     let mut required = HashSet::new();
 
     // Facet aesthetic columns (shared across all layers)
@@ -845,8 +843,8 @@ fn collect_layer_required_columns(layer: &Layer, spec: &Plot) -> HashSet<String>
         required.insert(col.clone());
     }
 
-    // Order column for Path geoms
-    if layer.geom.geom_type() == GeomType::Path {
+    // Order column for geoms that connect vertices in row order
+    if layer.geom.preserves_row_order() {
         required.insert(naming::ORDER_COLUMN.to_string());
     }
 
@@ -1139,6 +1137,15 @@ pub(crate) fn prepare_plot_data(
     // This must happen BEFORE build_layer_query because stat transforms remove consumed aesthetics
     let aesthetic_ctx = specs[0].get_aesthetic_context();
     validate_layers(&specs[0].layers, &layer_schemas, &aesthetic_ctx)?;
+
+    // Validate explicit SCALE clauses (e.g. temporal interval strings for
+    // breaks) — a typo here would otherwise silently fall back to defaults.
+    let scale_ctx = specs[0].get_aesthetic_context();
+    for scale in &specs[0].scales {
+        if let Some(e) = scale.validate(&scale_ctx).into_iter().next() {
+            return Err(GgsqlError::validation(e));
+        }
+    }
 
     // Allow geoms to adjust mappings based on their specific logic
     // (e.g., rule geom converts pos1/pos2 to AnnotationColumn when slope is present)
@@ -3241,6 +3248,56 @@ mod tests {
             result.is_ok(),
             "Uppercase PARTITION BY should resolve to lowercase schema: {:?}",
             result.err()
+        );
+    }
+
+    /// Regression test for #304: `DRAW path ORDER BY grp` must keep the
+    /// original row order within each group — SQL's ORDER BY alone leaves
+    /// tie order unspecified, which would scramble the vertex sequence of
+    /// an order-sensitive geom.
+    #[cfg(feature = "duckdb")]
+    #[test]
+    fn test_path_order_by_preserves_within_group_row_order() {
+        let reader = DuckDBReader::from_connection_string("duckdb://memory").unwrap();
+        reader
+            .connection()
+            .execute(
+                "CREATE TABLE pts AS SELECT * FROM (VALUES \
+                 (1, 10, 'a'), (1, 20, 'b'), \
+                 (2, 30, 'a'), (2, 40, 'b'), \
+                 (3, 50, 'a'), (3, 60, 'b')) AS t(x, y, grp)",
+                duckdb::params![],
+            )
+            .unwrap();
+
+        let query = r#"
+            SELECT x, y, grp FROM pts
+            VISUALISE x AS x, y AS y, grp AS color
+            DRAW path
+            ORDER BY grp
+        "#;
+
+        let result = prepare_data_with_reader(query, &reader);
+        assert!(
+            result.is_ok(),
+            "path with ORDER BY should execute: {:?}",
+            result.err()
+        );
+
+        let prepared = result.unwrap();
+        let layer = &prepared.specs[0].layers[0];
+        let df = prepared.data.get(layer.data_key.as_ref().unwrap()).unwrap();
+        let pos1 = df.column("__ggsql_aes_pos1__").unwrap();
+        let pos1 = arrow::compute::cast(pos1, &arrow::datatypes::DataType::Int64).unwrap();
+        let pos1 = pos1
+            .as_any()
+            .downcast_ref::<arrow::array::Int64Array>()
+            .unwrap();
+        let seq: Vec<i64> = pos1.iter().map(|v| v.unwrap()).collect();
+        assert_eq!(
+            seq,
+            vec![1, 2, 3, 1, 2, 3],
+            "within-group vertex order must follow the original row sequence"
         );
     }
 

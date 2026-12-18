@@ -305,22 +305,23 @@ impl OdbcReader {
             })?;
 
             for row_idx in 0..num_rows {
-                let row_values: Vec<Option<&[u8]>> = string_columns
+                let row_values: Vec<Option<Vec<u16>>> = string_columns
                     .iter()
-                    .map(|col| col[row_idx].as_ref().map(|s| s.as_bytes()))
+                    .map(|col| col[row_idx].as_ref().map(|s| s.encode_utf16().collect()))
                     .collect();
 
+                // StrLen_or_Ind is in bytes for character data.
                 let mut indicators: Vec<SqlLen> = row_values
                     .iter()
                     .map(|v| match v {
-                        Some(bytes) => bytes.len() as SqlLen,
+                        Some(units) => (units.len() * 2) as SqlLen,
                         None => SQL_NULL_DATA,
                     })
                     .collect();
 
                 for (col_idx, value) in row_values.iter().enumerate() {
                     let (ptr, len) = match value {
-                        Some(bytes) => (bytes.as_ptr(), bytes.len() as SqlLen),
+                        Some(units) => (units.as_ptr(), units.len() as SqlLen),
                         None => (std::ptr::null(), 0),
                     };
                     unsafe {
@@ -596,7 +597,7 @@ impl ColumnBuilder {
             Self::Date(_) => SQL_C_TYPE_DATE,
             Self::Time(_) => SQL_C_TYPE_TIME,
             Self::Timestamp(_) => SQL_C_TYPE_TIMESTAMP,
-            Self::Text(_) => SQL_C_CHAR,
+            Self::Text(_) => SQL_C_WCHAR,
         }
     }
 
@@ -673,15 +674,25 @@ fn odbc_timestamp_to_micros(ts: &SqlTimestampStruct) -> Option<i64> {
 // ============================================================================
 
 const BATCH_SIZE: usize = 1000;
-/// Per-cell text fetch buffer. Values longer than this are an explicit
-/// error (see the `ColumnBuilder::Text` arm of `extract_batch`) rather than
-/// silently truncated; 16 KiB keeps a 1000-row batch of one text column at
-/// 16 MiB.
+/// Per-cell text fetch buffer, in UTF-16 code units (text binds as
+/// `SQL_C_WCHAR`). Values longer than this are an explicit error (see the
+/// `ColumnBuilder::Text` arm of `extract_batch`) rather than silently
+/// truncated; 16 Ki units keeps a 1000-row batch of one text column at
+/// 32 MiB.
 const DEFAULT_TEXT_BUF_SIZE: usize = 16384;
 /// Cap on the per-cell text buffer sized from the driver-reported column
 /// size, bounding batch memory (a 1000-row batch of one text column at the
-/// cap is ~1 GiB; values beyond the buffer size are an explicit error).
+/// cap is ~2 GiB; values beyond the buffer size are an explicit error).
 const MAX_TEXT_BUF_SIZE: usize = 1024 * 1024;
+
+/// Reinterpret native-endian bytes as UTF-16 code units, dropping a
+/// trailing odd byte if present.
+fn u16_units(bytes: &[u8]) -> Vec<u16> {
+    bytes
+        .chunks_exact(2)
+        .map(|c| u16::from_ne_bytes([c[0], c[1]]))
+        .collect()
+}
 
 struct ColumnBuffer {
     data: Vec<u8>,
@@ -728,21 +739,21 @@ fn cursor_to_dataframe(
         .map(|(i, builder)| {
             let (elem_size, text_buf_size) = if matches!(builder, ColumnBuilder::Text(_)) {
                 // Size the per-cell buffer from the driver-reported column
-                // size when available (×4 for UTF-8 expansion), so a
+                // size when available (×2 for UTF-16 surrogate pairs), so a
                 // VARCHAR(4000) doesn't pay the default and long values in
                 // sized columns fit. Unsized columns (LONG/CLOB) get the
                 // default; anything longer is an explicit error, never a
-                // silent truncation. +2: null terminator, and keep the bind
-                // length even — some Unicode drivers (Oracle) reject odd
-                // buffer lengths with HY090.
+                // silent truncation. +1 unit for the null terminator; the
+                // buffer holds u16 code units in a byte vector, so the byte
+                // size is always even.
                 let size = if col_sizes[i] > 0 {
                     col_sizes[i]
-                        .saturating_mul(4)
+                        .saturating_mul(2)
                         .clamp(DEFAULT_TEXT_BUF_SIZE, MAX_TEXT_BUF_SIZE)
                 } else {
                     DEFAULT_TEXT_BUF_SIZE
                 };
-                (size + 2, size)
+                ((size + 1) * 2, size)
             } else {
                 (builder.element_size(), 0)
             };
@@ -768,7 +779,7 @@ fn cursor_to_dataframe(
         let col_num = (i + 1) as u16;
         let c_type = builder.c_type();
         let elem_size = if matches!(builder, ColumnBuilder::Text(_)) {
-            (buf.text_buf_size + 2) as SqlLen
+            ((buf.text_buf_size + 1) * 2) as SqlLen
         } else {
             builder.element_size() as SqlLen
         };
@@ -928,23 +939,27 @@ fn extract_batch(
                 if is_null {
                     v.push(None);
                 } else {
-                    let elem_size = buf.text_buf_size + 2;
+                    // Text is bound as SQL_C_WCHAR: the buffer holds u16
+                    // code units and the indicator reports bytes.
+                    let elem_size = (buf.text_buf_size + 1) * 2;
                     let offset = row * elem_size;
                     // indicator is the actual byte length, but may be
                     // SQL_NO_TOTAL (-4) if the driver can't determine length.
-                    // In that case, scan for null terminator in the buffer.
-                    let actual_len = if indicator >= 0 {
-                        if indicator as usize > buf.text_buf_size {
+                    // In that case, scan for the null terminator (0u16).
+                    let actual_units = if indicator >= 0 {
+                        if indicator as usize > buf.text_buf_size * 2 {
                             return Err(GgsqlError::reader(format!(
                                 "ODBC text value in column '{}' is {} bytes, exceeding the \
                                  {}-byte fetch buffer; refusing to return a truncated value",
-                                col_name, indicator, buf.text_buf_size,
+                                col_name,
+                                indicator,
+                                buf.text_buf_size * 2,
                             )));
                         }
-                        indicator as usize
+                        indicator as usize / 2
                     } else {
-                        let slice = &buf.data[offset..offset + buf.text_buf_size];
-                        match slice.iter().position(|&b| b == 0) {
+                        let units = u16_units(&buf.data[offset..offset + buf.text_buf_size * 2]);
+                        match units.iter().position(|&u| u == 0) {
                             Some(pos) => pos,
                             // No terminator: the value filled the buffer and
                             // the driver can't tell us its true length —
@@ -954,13 +969,14 @@ fn extract_batch(
                                     "ODBC text value in column '{}' exceeds the {}-byte fetch \
                                      buffer (driver reports SQL_NO_TOTAL); refusing to return \
                                      a truncated value",
-                                    col_name, buf.text_buf_size,
+                                    col_name,
+                                    buf.text_buf_size * 2,
                                 )))
                             }
                         }
                     };
-                    let bytes = &buf.data[offset..offset + actual_len];
-                    let s = String::from_utf8_lossy(bytes).into_owned();
+                    let units = u16_units(&buf.data[offset..offset + actual_units * 2]);
+                    let s = String::from_utf16_lossy(&units);
                     v.push(Some(s));
                 }
             }
@@ -1111,7 +1127,7 @@ mod tests {
             ColumnBuilder::Timestamp(vec![]).c_type(),
             SQL_C_TYPE_TIMESTAMP
         );
-        assert_eq!(ColumnBuilder::Text(vec![]).c_type(), SQL_C_CHAR);
+        assert_eq!(ColumnBuilder::Text(vec![]).c_type(), SQL_C_WCHAR);
     }
 
     #[test]

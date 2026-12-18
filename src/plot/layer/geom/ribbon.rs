@@ -46,6 +46,7 @@ impl GeomTrait for Ribbon {
             super::types::LINECAP_PARAM,
             super::types::LINEJOIN_PARAM,
             super::types::AGGREGATE_PARAM,
+            super::types::INTERPOLATE_PARAM,
         ];
         PARAMS
     }

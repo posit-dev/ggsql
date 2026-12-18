@@ -33,6 +33,10 @@ impl GeomTrait for Polygon {
         }
     }
 
+    fn preserves_row_order(&self) -> bool {
+        true
+    }
+
     fn default_params(&self) -> &'static [ParamDefinition] {
         const PARAMS: &[ParamDefinition] = &[
             ParamDefinition {
@@ -42,6 +46,7 @@ impl GeomTrait for Polygon {
             },
             super::types::LINECAP_PARAM,
             super::types::LINEJOIN_PARAM,
+            super::types::INTERPOLATE_PARAM,
         ];
         PARAMS
     }

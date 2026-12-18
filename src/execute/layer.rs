@@ -484,6 +484,29 @@ where
     // Clone order_by early to avoid borrow conflicts
     let order_by = layer.order_by.clone();
 
+    // Capture the original row sequence for geoms that connect vertices in
+    // row order (path, polygon), so a clause-level ORDER BY can restore
+    // within-group order via a tiebreaker below. The window's ORDER BY
+    // (SELECT NULL) pins down the base query's physical row order — the
+    // order these geoms already rely on when there is no ORDER BY — while
+    // staying valid on backends that reject a bare OVER () (T-SQL).
+    let order_capture;
+    let base_query = if layer.geom.preserves_row_order() {
+        order_capture = crate::sql::Select::new(dialect)
+            .select_star_plus(
+                &[format!(
+                    "ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS {}",
+                    dialect.quote_ident(naming::ORDER_COLUMN)
+                )],
+                "__ggsql_ordered__",
+            )
+            .from_aliased(crate::sql::FromItem::Query(base_query), "__ggsql_ordered__")
+            .build();
+        &order_capture
+    } else {
+        base_query
+    };
+
     // Orientation detection and initial flip was already done in mod.rs before
     // build_layer_base_query. We just check if we need to flip back after stat.
     let needs_flip = is_transposed(layer);
@@ -745,6 +768,11 @@ where
         ordering.push(o.as_str().to_string());
     }
     ordering.extend(stat_order_by.iter().cloned());
+    // Order-sensitive geoms break remaining ties by the original row
+    // sequence, so within-group vertex order is preserved.
+    if layer.geom.preserves_row_order() && !ordering.is_empty() {
+        ordering.push(dialect.quote_ident(naming::ORDER_COLUMN));
+    }
     let final_query = if ordering.is_empty() {
         final_query
     } else {

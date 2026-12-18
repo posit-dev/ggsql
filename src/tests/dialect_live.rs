@@ -59,6 +59,39 @@
 //! The DataFusion case runs in-process via the Foundry ADBC driver and
 //! needs no container, so one non-DuckDB engine always runs in CI.
 //!
+//! Wire-protocol family legs (#570) — each shares its parent's dialect and,
+//! unless noted, its ADBC driver:
+//! - `GGSQL_TEST_URI_AZURESQL`    e.g. `azuresql://u:p@host:1433/db` (no CI leg: no public endpoint)
+//! - `GGSQL_TEST_URI_FABRIC`      e.g. `fabric://u:p@host:1433/db` (no CI leg)
+//! - `GGSQL_TEST_URI_SYNAPSE`     e.g. `synapse://u:p@host:1433/db` (no CI leg)
+//! - `GGSQL_TEST_URI_PRESTO`      e.g. `presto://localhost:8080/memory/default?username=test`
+//!   (own Foundry `presto` driver)
+//! - `GGSQL_TEST_URI_SPARK`       e.g. `spark://localhost:10000/default` (own
+//!   Foundry `spark` driver; no CI leg yet)
+//! - `GGSQL_TEST_URI_AURORA`      e.g. `aurora://u:p@host:5432/db` (no CI leg:
+//!   needs a real Aurora cluster)
+//! - `GGSQL_TEST_URI_TIMESCALEDB` e.g. `timescaledb://postgres:postgres@localhost:5432/ggsql`
+//! - `GGSQL_TEST_URI_GREENPLUM`   e.g. `greenplum://gpadmin:gpadmin@localhost:5432/ggsql`
+//!   (no CI leg: no maintained container)
+//! - `GGSQL_TEST_URI_COCKROACHDB` e.g. `cockroachdb://root@localhost:26257/defaultdb?Driver=...`
+//!   (ODBC-only backend: the pgx-based ADBC driver reads results via
+//!   binary COPY TO, which CockroachDB doesn't implement, so the registry
+//!   carries no ADBC entry and dispatch falls through to ODBC)
+//! - `GGSQL_TEST_URI_YUGABYTEDB`  e.g. `yugabytedb://yugabyte@localhost:5433/yugabyte?Driver=...`
+//!   (ODBC-only for the same binary-COPY reason as CockroachDB)
+//! - `GGSQL_TEST_URI_QUESTDB`     e.g. `questdb://admin:quest@localhost:8812/qdb?Driver=...`
+//!   (ODBC-only: the pgx-based driver's startup type-introspection query
+//!   fails on QuestDB's pgwire implementation)
+//! - `GGSQL_TEST_URI_TIDB`        e.g. `tidb://root@localhost:4000/test`
+//! - `GGSQL_TEST_URI_SINGLESTORE` e.g. `singlestore://root:x@localhost:3306/ggsql`
+//!   (own Foundry `singlestore` driver)
+//! - `GGSQL_TEST_URI_STARROCKS`   e.g. `starrocks://root@localhost:9030/ggsql`
+//! - `GGSQL_TEST_URI_DORIS`       e.g. `doris://root@localhost:9030/ggsql`
+//! - `GGSQL_TEST_URI_PLANETSCALE` e.g. `planetscale://u:p@host/db` (no CI leg)
+//! - `GGSQL_TEST_URI_VITESS`      e.g. `vitess://root@localhost:15306/ggsql`
+//! - `GGSQL_TEST_CHDB=1`          in-process via the Foundry `chdb` driver
+//!   (`chdb://`, no container)
+//!
 //! Drill has no live leg at all: it is covered by golden SQL-shape tests
 //! only (there is no GGSQL_TEST_URI_DRILL).
 //!
@@ -190,8 +223,10 @@ fn insert_sql(scheme: &str, table: &str) -> String {
 fn date_literal(scheme: &str, day_epoch: i32) -> String {
     let iso = battery::day_iso(day_epoch);
     match scheme {
-        "mssql" => format!("'{}'", iso.replace('-', "")),
-        "clickhouse" | "sqlite" => format!("'{iso}'"),
+        "mssql" | "azuresql" | "fabric" | "synapse" => format!("'{}'", iso.replace('-', "")),
+        // SingleStore rejects the ANSI DATE '...' literal; a bare ISO
+        // string coerces to DATE.
+        "clickhouse" | "chdb" | "sqlite" | "singlestore" => format!("'{iso}'"),
         _ => format!("DATE '{iso}'"),
     }
 }
@@ -201,7 +236,8 @@ fn date_literal(scheme: &str, day_epoch: i32) -> String {
 /// itself re-quotes via the dialect; this is only for the raw DDL here.
 fn ddl_quote(scheme: &str) -> char {
     match scheme {
-        "mysql" | "mariadb" | "clickhouse" | "bigquery" | "databricks" => '`',
+        "mysql" | "mariadb" | "tidb" | "singlestore" | "starrocks" | "doris" | "planetscale"
+        | "vitess" | "clickhouse" | "chdb" | "bigquery" | "databricks" | "spark" => '`',
         _ => '"',
     }
 }
@@ -217,18 +253,33 @@ fn create_table_sql(scheme: &str, table: &str) -> String {
         )
     };
     match scheme {
-        "postgres" => ddl("INT", "DOUBLE PRECISION", "VARCHAR(16)", "DATE"),
-        "trino" => ddl("INTEGER", "DOUBLE", "VARCHAR(16)", "DATE"),
+        "postgres" | "aurora" | "timescaledb" | "greenplum" | "cockroachdb" | "yugabytedb" => {
+            ddl("INT", "DOUBLE PRECISION", "VARCHAR(16)", "DATE")
+        }
+        // QuestDB's VARCHAR takes no length parameter.
+        "questdb" => ddl("INT", "DOUBLE", "VARCHAR", "DATE"),
+        "trino" | "presto" => ddl("INTEGER", "DOUBLE", "VARCHAR(16)", "DATE"),
         // Date32 rather than Date: the ADBC driver surfaces the 2-byte Date
         // as its native UInt16 (not Arrow Date32), so temporal columns are
         // not recognised as dates downstream.
-        "clickhouse" => format!(
+        "clickhouse" | "chdb" => format!(
             "{ddl} ENGINE = Memory",
             ddl = ddl("Int32", "Float64", "String", "Date32")
         ),
-        "mysql" | "mariadb" => ddl("INT", "DOUBLE", "VARCHAR(16)", "DATE"),
+        "mysql" | "mariadb" | "tidb" | "singlestore" | "starrocks" | "planetscale" | "vitess" => {
+            ddl("INT", "DOUBLE", "VARCHAR(16)", "DATE")
+        }
+        // Doris defaults to 3 replicas per tablet, which the single-backend
+        // all-in-one container cannot satisfy ("Failed to find enough
+        // backend"); the key model and distribution are explicit so the
+        // DDL does not depend on server auto-* settings.
+        "doris" => format!(
+            "{ddl} DUPLICATE KEY(id) DISTRIBUTED BY HASH(id) BUCKETS 1 \
+             PROPERTIES (\"replication_num\" = \"1\")",
+            ddl = ddl("INT", "DOUBLE", "VARCHAR(16)", "DATE")
+        ),
         // T-SQL has no DOUBLE; FLOAT is the 64-bit type.
-        "mssql" => ddl("INT", "FLOAT", "VARCHAR(16)", "DATE"),
+        "mssql" | "azuresql" | "fabric" | "synapse" => ddl("INT", "FLOAT", "VARCHAR(16)", "DATE"),
         "exasol" => ddl("INT", "DOUBLE PRECISION", "VARCHAR(16)", "DATE"),
         // Pseudo-leg: CI points this at a PostgreSQL container (see header).
         "redshift" => ddl("INT", "DOUBLE PRECISION", "VARCHAR(16)", "DATE"),
@@ -253,7 +304,7 @@ fn create_table_sql(scheme: &str, table: &str) -> String {
         "bigquery" => ddl("INT64", "FLOAT64", "STRING", "DATE"),
         // Delta rejects the space in `mixed Case` unless column mapping is
         // enabled on the table (name mode rewrites physical file columns).
-        "databricks" => format!(
+        "databricks" | "spark" => format!(
             "{ddl} TBLPROPERTIES ('delta.columnMapping.mode' = 'name')",
             ddl = ddl("INT", "DOUBLE", "STRING", "DATE")
         ),
@@ -622,6 +673,109 @@ fn live_bigquery() {
 #[test]
 fn live_databricks() {
     live_backend("databricks");
+}
+
+// Wire-protocol family legs (#570): each reuses its parent's dialect and
+// ADBC driver — the postgres-driver legs (aurora/questdb excluded from CI,
+// see the workflow), the mysql-driver legs, the mssql-driver Azure legs,
+// and presto/spark on their own drivers. Schemes without a public container
+// or endpoint have a hook here but no CI leg.
+#[test]
+fn live_azuresql() {
+    live_backend("azuresql");
+}
+#[test]
+fn live_fabric() {
+    live_backend("fabric");
+}
+#[test]
+fn live_synapse() {
+    live_backend("synapse");
+}
+#[test]
+fn live_presto() {
+    live_backend("presto");
+}
+#[test]
+fn live_spark() {
+    live_backend("spark");
+}
+#[test]
+fn live_aurora() {
+    live_backend("aurora");
+}
+#[test]
+fn live_timescaledb() {
+    live_backend("timescaledb");
+}
+#[test]
+fn live_greenplum() {
+    live_backend("greenplum");
+}
+#[test]
+fn live_cockroachdb() {
+    live_backend("cockroachdb");
+}
+#[test]
+fn live_yugabytedb() {
+    live_backend("yugabytedb");
+}
+#[test]
+fn live_questdb() {
+    live_backend("questdb");
+}
+#[test]
+fn live_tidb() {
+    live_backend("tidb");
+}
+#[test]
+fn live_singlestore() {
+    live_backend("singlestore");
+}
+#[test]
+fn live_starrocks() {
+    live_backend("starrocks");
+}
+#[test]
+fn live_doris() {
+    live_backend("doris");
+}
+#[test]
+fn live_planetscale() {
+    live_backend("planetscale");
+}
+#[test]
+fn live_vitess() {
+    live_backend("vitess");
+}
+
+/// chDB runs in-process through its ADBC driver (`dbc install chdb`) and
+/// needs no infrastructure; gated behind `GGSQL_TEST_CHDB=1` like the
+/// DataFusion leg. The table is populated by SQL because the fixture DDL
+/// uses ClickHouse's Memory engine.
+#[cfg(feature = "adbc")]
+#[test]
+fn live_chdb() {
+    if std::env::var("GGSQL_TEST_CHDB").is_err() {
+        require_backend("GGSQL_TEST_CHDB");
+        eprintln!("skipping chdb: GGSQL_TEST_CHDB is not set");
+        return;
+    }
+    let reader =
+        ggsql::reader::adbc::AdbcReader::from_connection_string("chdb://").expect("chdb init");
+    reader
+        .execute_sql(&format!("DROP TABLE IF EXISTS {TABLE}"))
+        .expect("chdb drop");
+    reader
+        .execute_sql(&create_table_sql("chdb", TABLE))
+        .expect("chdb create table");
+    reader
+        .execute_sql(&insert_sql("chdb", TABLE))
+        .expect("chdb insert");
+
+    run_battery(&reader, "chdb", TABLE);
+
+    let _ = reader.execute_sql(&format!("DROP TABLE IF EXISTS {TABLE}"));
 }
 
 /// DataFusion runs in-process through its ADBC driver and needs no
