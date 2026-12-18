@@ -74,11 +74,18 @@ DRAW ribbon
   SETTING aggregate => ('min', 'max')
 ```
 
-Set `interpolate` to smooth the ribbon's edge curves with a spline.
+Set `interpolate` to smooth the ribbon's edge curves with a spline. Splines behave best on gently varying data, such as the monthly temperature ranges below.
 
 ```{ggsql}
-VISUALISE FROM ggsql:airquality
+SELECT
+  Month,
+  MIN(Temp) AS MinTemp,
+  MAX(Temp) AS MaxTemp
+FROM ggsql:airquality
+GROUP BY Month
+
+VISUALISE Month AS x
 DRAW ribbon
-  MAPPING Date AS x, Wind AS ymin, Temp AS ymax
+  MAPPING MinTemp AS ymin, MaxTemp AS ymax
   SETTING interpolate => 's9'
 ```

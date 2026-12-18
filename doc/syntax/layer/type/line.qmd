@@ -110,11 +110,23 @@ DRAW line
 DRAW point
 ```
 
-Set `interpolate` to connect the points with a spline instead of straight segments.
+Set `interpolate` to connect the points with a spline instead of straight segments. Smooth lines work well for bump charts, where the exact values matter less than how the rankings flow over time.
 
 ```{ggsql}
-VISUALISE FROM ggsql:airquality
+WITH data(week, product, sold) AS (VALUES
+  (1, 'Alpha', 12), (1, 'Beta', 20), (1, 'Gamma', 8),
+  (2, 'Alpha', 15), (2, 'Beta', 14), (2, 'Gamma', 12),
+  (3, 'Alpha', 10), (3, 'Beta', 16), (3, 'Gamma', 18),
+  (4, 'Alpha', 22), (4, 'Beta', 12), (4, 'Gamma', 14)
+)
+SELECT
+  week,
+  product,
+  RANK() OVER (PARTITION BY week ORDER BY sold DESC) AS rank
+FROM data
+
+VISUALISE week AS x, rank AS y, product AS colour
 DRAW line
-  MAPPING Date AS x, Temp AS y
   SETTING interpolate => 'catmull-rom'
+DRAW point
 ```
