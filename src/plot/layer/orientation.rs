@@ -25,8 +25,7 @@
 
 use super::geom::{Geom, GeomType};
 use super::Layer;
-use crate::plot::aesthetic::{is_position_aesthetic, AestheticContext};
-use crate::plot::scale::ScaleTypeKind;
+use crate::plot::aesthetic::{is_position_aesthetic, parse_position, AestheticContext};
 use crate::plot::{AestheticValue, DefaultAestheticValue, Mappings, Scale};
 use crate::{naming, DataFrame};
 
@@ -87,6 +86,46 @@ pub fn is_transposed_params(parameters: &crate::plot::Parameters) -> bool {
         .and_then(|v| v.as_str())
         .map(|s| s == TRANSPOSED)
         .unwrap_or(false)
+}
+
+/// Validate that each required position aesthetic occupies the slot that
+/// supplies it in user orientation, given a resolved orientation.
+///
+/// `Layer::validate_mapping` checks position requirements bidirectionally
+/// because orientation is only detected at execution; once resolved, the
+/// supplying slot is known exactly (the flipped key when transposed).
+pub fn validate_required_positions(
+    layer: &Layer,
+    context: &AestheticContext,
+    transposed: bool,
+) -> std::result::Result<(), String> {
+    let missing: Vec<String> = layer
+        .geom
+        .aesthetics()
+        .required()
+        .iter()
+        .filter(|name| parse_position(name).is_some())
+        .map(|name| {
+            if transposed {
+                context.flip_position(name)
+            } else {
+                name.to_string()
+            }
+        })
+        .filter(|key| !layer.mappings.contains_key(key))
+        .map(|key| format!("`{}`", context.map_internal_to_user(&key)))
+        .collect();
+
+    if missing.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "Layer '{}' mapping requires the {} aesthetic{s}.",
+            layer.geom,
+            missing.join(", "),
+            s = if missing.len() > 1 { "s" } else { "" }
+        ))
+    }
 }
 
 /// Check if a geom type supports orientation auto-detection.
@@ -182,7 +221,7 @@ fn detect_from_scales(
                 Geom::from_type(*geom).aesthetics().get("pos1"),
                 Some(DefaultAestheticValue::Dummy)
             );
-            if !pos1_is_dummy || has_pos1_mapping || pos2_scale.is_some_and(is_discrete_scale) {
+            if !pos1_is_dummy || has_pos1_mapping || pos2_scale.is_some_and(Scale::is_discrete) {
                 return TRANSPOSED;
             }
         } else if has_pos1 && !has_pos2 {
@@ -191,8 +230,8 @@ fn detect_from_scales(
     }
 
     // Both scales present
-    let pos1_continuous = pos1_scale.is_some_and(is_continuous_scale);
-    let pos2_continuous = pos2_scale.is_some_and(is_continuous_scale);
+    let pos1_continuous = pos1_scale.is_some_and(Scale::is_continuous);
+    let pos2_continuous = pos2_scale.is_some_and(Scale::is_continuous);
 
     // Rule 2: Both continuous - range mapping axis is secondary
     // Range mappings include min/max pairs and primary/end pairs
@@ -211,8 +250,8 @@ fn detect_from_scales(
     }
 
     // Rule 3: Mixed types - discrete axis is primary
-    let pos1_discrete = pos1_scale.is_some_and(is_discrete_scale);
-    let pos2_discrete = pos2_scale.is_some_and(is_discrete_scale);
+    let pos1_discrete = pos1_scale.is_some_and(Scale::is_discrete);
+    let pos2_discrete = pos2_scale.is_some_and(Scale::is_discrete);
 
     if pos1_continuous && pos2_discrete {
         return TRANSPOSED;
@@ -223,27 +262,6 @@ fn detect_from_scales(
 
     // Default
     ALIGNED
-}
-
-/// Check if a scale is continuous (numeric/temporal).
-fn is_continuous_scale(scale: &Scale) -> bool {
-    scale
-        .scale_type
-        .as_ref()
-        .is_some_and(|st| st.scale_type_kind() == ScaleTypeKind::Continuous)
-}
-
-/// Check if a scale is discrete for orientation purposes.
-///
-/// Includes categorical, ordinal, and binned scales - all represent
-/// discrete categories rather than continuous values.
-fn is_discrete_scale(scale: &Scale) -> bool {
-    scale.scale_type.as_ref().is_some_and(|st| {
-        matches!(
-            st.scale_type_kind(),
-            ScaleTypeKind::Discrete | ScaleTypeKind::Ordinal | ScaleTypeKind::Binned
-        )
-    })
 }
 
 /// Swap position aesthetic pairs in an aesthetics map.
@@ -338,6 +356,36 @@ mod tests {
     fn test_orientation_constants() {
         assert_eq!(ALIGNED, "aligned");
         assert_eq!(TRANSPOSED, "transposed");
+    }
+
+    #[test]
+    fn test_validate_required_positions_aligned() {
+        // Boxplot requires pos2; a pos1-only mapping passes the bidirectional
+        // check but not the exact aligned check — the value axis is missing.
+        let ctx = AestheticContext::from_static(&["x", "y"], &[]);
+        let mut layer = Layer::new(Geom::boxplot());
+        layer
+            .mappings
+            .insert("pos1", AestheticValue::standard_column("v".to_string()));
+
+        assert!(layer.validate_mapping(&ctx, false).is_ok());
+        let err = validate_required_positions(&layer, &ctx, false).unwrap_err();
+        assert_eq!(err, "Layer 'boxplot' mapping requires the `y` aesthetic.");
+    }
+
+    #[test]
+    fn test_validate_required_positions_transposed_flips_slot() {
+        // Transposed, the value axis comes from pos1: pos2 alone satisfies
+        // the aligned check but not the transposed one.
+        let ctx = AestheticContext::from_static(&["x", "y"], &[]);
+        let mut layer = Layer::new(Geom::boxplot());
+        layer
+            .mappings
+            .insert("pos2", AestheticValue::standard_column("v".to_string()));
+
+        assert!(validate_required_positions(&layer, &ctx, false).is_ok());
+        let err = validate_required_positions(&layer, &ctx, true).unwrap_err();
+        assert_eq!(err, "Layer 'boxplot' mapping requires the `x` aesthetic.");
     }
 
     #[test]

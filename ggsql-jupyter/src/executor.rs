@@ -10,11 +10,11 @@
 
 use anyhow::Result;
 use ggsql::{
+    parser::SourceTree,
     reader::{
         connection::{extract_odbc_value, reader_from_uri},
         Reader, ResolvedPlot, ResolvedSpec,
     },
-    validate::validate,
     writer::{HtmlWriter, Writer},
     DataFrame,
 };
@@ -286,11 +286,8 @@ impl QueryExecutor {
             return Ok(ExecutionResult::DataFrame(DataFrame::empty()));
         }
 
-        // 1. Validate to check if there's a visualization
-        let validated = validate(code)?;
-
-        // 2. Check if there's a visualization
-        if !validated.has_spec() {
+        // Pure SQL or visualization?
+        if !SourceTree::new(code)?.has_spec() {
             // Pure SQL query - execute directly and return DataFrame.
             let df = self.reader.execute_sql(code)?;
             tracing::info!(

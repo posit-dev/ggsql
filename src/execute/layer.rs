@@ -5,7 +5,9 @@
 
 use crate::plot::aesthetic::{self, AestheticContext};
 use crate::plot::layer::is_transposed;
-use crate::plot::layer::orientation::{flip_position_aesthetics, resolve_orientation};
+use crate::plot::layer::orientation::{
+    flip_position_aesthetics, resolve_orientation, validate_required_positions,
+};
 use crate::plot::{
     AestheticValue, DefaultAestheticValue, Layer, ParameterValue, Scale, Schema, StatResult,
 };
@@ -482,6 +484,29 @@ where
     // Clone order_by early to avoid borrow conflicts
     let order_by = layer.order_by.clone();
 
+    // Capture the original row sequence for geoms that connect vertices in
+    // row order (path, polygon), so a clause-level ORDER BY can restore
+    // within-group order via a tiebreaker below. The window's ORDER BY
+    // (SELECT NULL) pins down the base query's physical row order — the
+    // order these geoms already rely on when there is no ORDER BY — while
+    // staying valid on backends that reject a bare OVER () (T-SQL).
+    let order_capture;
+    let base_query = if layer.geom.preserves_row_order() {
+        order_capture = crate::sql::Select::new(dialect)
+            .select_star_plus(
+                &[format!(
+                    "ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS {}",
+                    dialect.quote_ident(naming::ORDER_COLUMN)
+                )],
+                "__ggsql_ordered__",
+            )
+            .from_aliased(crate::sql::FromItem::Query(base_query), "__ggsql_ordered__")
+            .build();
+        &order_capture
+    } else {
+        base_query
+    };
+
     // Orientation detection and initial flip was already done in mod.rs before
     // build_layer_base_query. We just check if we need to flip back after stat.
     let needs_flip = is_transposed(layer);
@@ -743,6 +768,11 @@ where
         ordering.push(o.as_str().to_string());
     }
     ordering.extend(stat_order_by.iter().cloned());
+    // Order-sensitive geoms break remaining ties by the original row
+    // sequence, so within-group vertex order is preserved.
+    if layer.geom.preserves_row_order() && !ordering.is_empty() {
+        ordering.push(dialect.quote_ident(naming::ORDER_COLUMN));
+    }
     let final_query = if ordering.is_empty() {
         final_query
     } else {
@@ -780,39 +810,7 @@ fn process_annotation_layer(layer: &mut Layer, dialect: &dyn SqlDialect) -> Resu
     // Step 1: Identify which parameters to use for annotation data
     // Only process position aesthetics, required aesthetics, and array parameters
     // (material non-required scalars stay in parameters as geom settings)
-    let required_aesthetics = layer.geom.aesthetics().required();
-    let supported_aesthetics = layer.geom.aesthetics().supported();
-    let param_keys: Vec<String> = layer.parameters.keys().cloned().collect();
-
-    // Collect parameters we'll use, checking criteria and filtering NULLs
-    let mut annotation_params: Vec<(String, ParameterValue)> = Vec::new();
-
-    for param_name in param_keys {
-        // Skip if already in mappings
-        if layer.mappings.contains_key(&param_name) {
-            continue;
-        }
-
-        let Some(value) = layer.parameters.get(&param_name) else {
-            continue;
-        };
-
-        // Filter out NULL aesthetics - they mean "use geom default"
-        if value.is_null() {
-            continue;
-        }
-
-        // Check if this is a position aesthetic OR a required aesthetic OR an array for supported aesthetic
-        let is_position = crate::plot::aesthetic::is_position_aesthetic(&param_name);
-        let is_required = required_aesthetics.contains(&param_name.as_str());
-        let is_array = matches!(value, ParameterValue::Array(_))
-            && supported_aesthetics.contains(&param_name.as_str());
-
-        // Only process position/required/array parameters
-        if is_position || is_required || is_array {
-            annotation_params.push((param_name.clone(), value.clone()));
-        }
-    }
+    let mut annotation_params: Vec<(String, ParameterValue)> = layer.annotation_promotions();
 
     // Step 2: Handle empty annotation_params by adding a dummy column
     // This occurs when geoms have no required aesthetics and user provides only
@@ -822,29 +820,12 @@ fn process_annotation_layer(layer: &mut Layer, dialect: &dyn SqlDialect) -> Resu
         annotation_params.push(("__ggsql_dummy__".to_string(), 1.0.into()));
     }
 
-    // Step 3: Determine max array length from all annotation parameters
+    // Step 3: Determine max array length from all annotation parameters.
+    // Lengths are compatible (Layer::validate checked the recycling rule).
     let mut max_length = 1;
-
-    for (aesthetic, value) in &annotation_params {
-        // Only check array values
-        let ParameterValue::Array(arr) = value else {
-            continue;
-        };
-
-        let len = arr.len();
-        if len <= 1 {
-            continue;
-        }
-
-        if max_length > 1 && len != max_length {
-            // Multiple different non-1 lengths - error
-            return Err(GgsqlError::ValidationError(format!(
-                "PLACE annotation layer has mismatched array lengths: '{}' has length {}, but another has length {}",
-                aesthetic, len, max_length
-            )));
-        }
-        if len > max_length {
-            max_length = len;
+    for (_, value) in &annotation_params {
+        if let ParameterValue::Array(arr) = value {
+            max_length = max_length.max(arr.len());
         }
     }
 
@@ -954,8 +935,11 @@ fn normalize_mapping_column_names(layer: &mut Layer) {
 /// This function:
 /// 1. Resolves orientation via auto-detection or explicit setting
 /// 2. Stores resolved orientation in layer parameters
-/// 3. Flips mappings for transposed layers
-/// 4. Flips type_info column names to match flipped mappings
+/// 3. Checks required position aesthetics against the resolved orientation
+///    (`Layer::validate_mapping` accepts either slot, since detection has
+///    not run yet)
+/// 4. Flips mappings for transposed layers
+/// 5. Flips type_info column names to match flipped mappings
 ///
 /// Must be called BEFORE building base queries, since build_layer_base_query
 /// uses layer.mappings to create SQL like `column AS __ggsql_aes_pos1__`.
@@ -967,7 +951,7 @@ pub fn resolve_orientations(
     scales: &[Scale],
     layer_type_info: &mut [Vec<super::schema::TypeInfo>],
     aesthetic_ctx: &AestheticContext,
-) {
+) -> Result<()> {
     for (layer_idx, layer) in layers.iter_mut().enumerate() {
         let orientation = resolve_orientation(layer, scales);
         // Store resolved orientation in parameters for downstream use (writers need it)
@@ -975,6 +959,11 @@ pub fn resolve_orientations(
             "orientation".to_string(),
             ParameterValue::String(orientation.to_string()),
         );
+        // With the orientation resolved, check required position aesthetics
+        // exactly (validate_mapping accepts either slot, since detection has
+        // not run yet). Mappings are still in user orientation here.
+        validate_required_positions(layer, aesthetic_ctx, is_transposed(layer))
+            .map_err(|e| GgsqlError::ValidationError(format!("Layer {}: {}", layer_idx + 1, e)))?;
         if is_transposed(layer) {
             flip_position_aesthetics(&mut layer.mappings.aesthetics);
             // Also flip column names in type_info to match the flipped mappings
@@ -990,6 +979,7 @@ pub fn resolve_orientations(
             }
         }
     }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -1070,19 +1060,20 @@ mod tests {
             ParameterValue::Array(vec![ArrayElement::Number(10.0), ArrayElement::Number(20.0)]),
         );
 
-        let result = process_annotation_layer(&mut layer, &AnsiDialect);
-
-        // Should error with mismatched lengths
-        assert!(result.is_err());
-        let err_msg = result.unwrap_err().to_string();
+        let ctx = crate::plot::AestheticContext::from_static(&["x", "y"], &[]);
+        let errors = layer.validate(&Default::default(), &ctx);
         assert!(
-            err_msg.contains("mismatched array lengths"),
-            "Error message should mention mismatched arrays"
+            errors
+                .iter()
+                .any(|e| e.contains("mismatched array lengths")),
+            "expected mismatched-length error, got: {errors:?}"
         );
-        // Error should mention one of the aesthetics (order may vary)
+        // Error should mention a user-facing aesthetic name (order may vary)
         assert!(
-            err_msg.contains("pos1") || err_msg.contains("pos2"),
-            "Error message should mention at least one aesthetic"
+            errors
+                .iter()
+                .any(|e| e.contains("'x'") || e.contains("'y'")),
+            "Error message should mention at least one aesthetic: {errors:?}"
         );
     }
 

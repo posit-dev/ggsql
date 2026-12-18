@@ -121,5 +121,5 @@ ggsql.Rcheck/
 # Posit Assistant project config (per-user)
 .posit/
 
-# Design scratch docs
+# Design scratch docs and local design notes
 design/

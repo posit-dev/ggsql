@@ -309,6 +309,15 @@ pub fn cases() -> Vec<Case> {
             live_skip: NO_CORRELATED_SUBQUERIES,
             ..shared("", "", Expect::Runs)
         },
+        // Path with a clause-level ORDER BY: the geom connects vertices in
+        // row order, so the original row sequence is captured in
+        // __ggsql_order__ and appended as an ORDER BY tiebreaker (#304).
+        shared(
+            "path_order_by",
+            "VISUALISE DRAW path MAPPING id AS x, val AS y, grp AS color FROM {table} \
+             ORDER BY grp",
+            Expect::ExactRows(8),
+        ),
         shared(
             "bar_count",
             "VISUALISE DRAW bar MAPPING grp AS x FROM {table}",
