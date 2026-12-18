@@ -7,6 +7,7 @@
 
 ### Changed
 
+- The histogram’s `density` computed variable now divides the bin fraction by the binwidth, so the histogram’s total area is 1 and it aligns with the density layer when both are remapped to density (#289). The previous behaviour — the plain per-group fraction of the total count — is still available under the new `fraction` computed variable.
 - **Breaking** query validation has been reworked to only parse the full query once. Generally, it has become more strict and no longer muffles errors about misspecified aesthetics.
   - `validate()` now returns `ResolvedQuery` instead of `Result<Validated>`. Validity, errors and warnings live on its `diagnostics`; the parse tree and specs are behind `outcome` (`QueryOutcome`)
   - The `Validated` struct is removed (`sql()`, `visual()`, `has_spec()`, `tree()`, `invalid_reason()`); `SourceTree::extract_sql()` / `extract_spec()` replace `sql()` / `visual()`
@@ -21,9 +22,11 @@
 
 ### Fixed
 
+- A trailing semicolon on a plain SQL statement is now stripped before the statement is sent to the backend. Backends that reject a terminator inside the statement text, such as Presto/Trino over ODBC, no longer fail with a syntax error on `SELECT ...;` (#648).
 - The Jupyter kernel’s statement-completeness check (what decides whether the console executes or waits on the continuation prompt) now ignores `--` and `/* */` comments. A comment mentioning `VISUALISE` or containing an unmatched quote no longer leaves a runnable statement stuck on `...` (#648).
 - The ODBC reader now speaks the wide (UTF-16) ODBC API for all text — connection strings, SQL statements, bound parameters, column names, diagnostics and fetched text values — instead of passing UTF-8 bytes through the narrow (“ANSI”) entry points. Non-ASCII string literals in queries against MS SQL Server (and other drivers that convert narrow text via the client locale) were corrupted to mojibake, so filters on values like `Framkvæmdir` matched nothing (#650).
 - `TIME` columns from DuckDB and ADBC connections now work with binned scales. These backends send microsecond times, which the Vega-Lite writer rejected with “Expected Time64(Nanosecond) array, got Time64(Microsecond)” (#635).
+- `DRAW path` and `DRAW polygon` with a clause-level `ORDER BY` now preserve the original row order within ties (#304). SQL’s `ORDER BY` leaves the order of equal keys unspecified, which could scramble the vertex sequence of these order-sensitive layers (e.g. `DRAW path ORDER BY "group"`). The executor now captures the pre-sort row sequence and appends it as an `ORDER BY` tiebreaker.
 
 ## 0.6.0 - 2026-12-07
 

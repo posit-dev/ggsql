@@ -66,7 +66,7 @@ TITLE
 
 ### Density instead of count
 
-Use `REMAPPING` to show density (proportion) instead of count:
+Use `REMAPPING` to show density (proportion per unit of the binned variable) instead of count:
 
 ```ggsql
 SELECT Temp FROM ggsql:airquality

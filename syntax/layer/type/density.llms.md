@@ -110,14 +110,14 @@ DRAW density
 
 [![](density_files/figure-html/cell-5-output-1.svg)](density_files/figure-html/cell-5-output-1.svg)
 
-If you want to compare a histogram and a density layer, you can use the `intensity` computed variable to match the histogram scale.
+If you want to compare a histogram and a density layer, you can remap the histogram to its `density` computed variable so that both layers share the same scale.
 
 ```ggsql
 VISUALISE bill_len AS x FROM ggsql:penguins
 DRAW histogram 
+  REMAPPING density AS y
   SETTING opacity => 0.5
 DRAW density
-  REMAPPING intensity AS y
   SETTING opacity => 0.5
 ```
 

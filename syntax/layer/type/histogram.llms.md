@@ -41,7 +41,8 @@ The histogram layer will bin the records in each group and count them. By defaul
 ### Calculated statistics
 
 - `count`: The count or, if `weight` have been mapped, sum of weights in each bin.
-- `density`: The groupwise density, i.e. the `count` divided by the sum of `count` among all bins within each group
+- `fraction`: The groupwise fraction, i.e. the `count` divided by the sum of `count` among all bins within each group
+- `density`: The groupwise density, i.e. the `fraction` divided by the binwidth. The total area of a single histogram adds up to 1, so it aligns with the [density](../../../syntax/layer/type/density.llms.md) layer’s `density` variable
 
 ### Default remappings
 
@@ -84,13 +85,13 @@ DRAW histogram
 
 [![](histogram_files/figure-html/cell-4-output-1.svg)](histogram_files/figure-html/cell-4-output-1.svg)
 
-Make the two histograms the same scale by remapping to density
+Make the two histograms the same scale by remapping to fraction
 
 ```ggsql
 VISUALISE FROM ggsql:penguins
 DRAW histogram
   MAPPING body_mass AS x, sex AS fill
-  REMAPPING density AS y
+  REMAPPING fraction AS y
 ```
 
 [![](histogram_files/figure-html/cell-5-output-1.svg)](histogram_files/figure-html/cell-5-output-1.svg)
