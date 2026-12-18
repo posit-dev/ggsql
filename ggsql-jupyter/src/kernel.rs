@@ -531,11 +531,12 @@ impl KernelServer {
                 tracing::error!("Execution error: {}", err);
 
                 // Send error message
+                let ename = error_name(&err);
                 let error_msg = format!("{:#}", err);
                 self.send_iopub(
                     "error",
                     json!({
-                        "ename": "ExecutionError",
+                        "ename": ename,
                         "evalue": error_msg,
                         "traceback": [error_msg]
                     }),
@@ -549,7 +550,7 @@ impl KernelServer {
                     json!({
                         "status": "error",
                         "execution_count": self.execution_count,
-                        "ename": "ExecutionError",
+                        "ename": ename,
                         "evalue": error_msg,
                         "traceback": [error_msg]
                     }),
@@ -1708,6 +1709,19 @@ impl KernelServer {
     }
 }
 
+/// The Jupyter `ename` for an execution failure: the `GgsqlError` variant
+/// when the error is one, `ExecutionError` otherwise.
+fn error_name(err: &anyhow::Error) -> &'static str {
+    match err.downcast_ref::<ggsql::GgsqlError>() {
+        Some(ggsql::GgsqlError::ParseError(..)) => "ParseError",
+        Some(ggsql::GgsqlError::ValidationError(_)) => "ValidationError",
+        Some(ggsql::GgsqlError::ReaderError(_)) => "ReaderError",
+        Some(ggsql::GgsqlError::WriterError(_)) => "WriterError",
+        Some(ggsql::GgsqlError::InternalError(_)) => "InternalError",
+        None => "ExecutionError",
+    }
+}
+
 /// A cell's SQL without its leading meta-commands, which are not SQL.
 fn query_of(code: &str) -> String {
     let mut rest = code;
@@ -1768,4 +1782,25 @@ fn is_code_complete(code: &str) -> bool {
     }
 
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_error_name() {
+        let parse = anyhow::Error::from(ggsql::GgsqlError::parse("bad syntax"));
+        assert_eq!(error_name(&parse), "ParseError");
+
+        let reader = anyhow::Error::from(ggsql::GgsqlError::reader("no such table"));
+        assert_eq!(error_name(&reader), "ReaderError");
+
+        // Context layers still downcast to the root GgsqlError.
+        let with_context = parse.context("could not run the query");
+        assert_eq!(error_name(&with_context), "ParseError");
+
+        let other = anyhow::anyhow!("something else");
+        assert_eq!(error_name(&other), "ExecutionError");
+    }
 }
