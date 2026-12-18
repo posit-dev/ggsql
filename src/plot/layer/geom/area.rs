@@ -54,6 +54,7 @@ impl GeomTrait for Area {
             super::types::LINECAP_PARAM,
             super::types::LINEJOIN_PARAM,
             super::types::AGGREGATE_PARAM,
+            super::types::INTERPOLATE_PARAM,
         ];
         PARAMS
     }
