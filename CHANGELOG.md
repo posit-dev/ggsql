@@ -15,6 +15,7 @@
   collations out of the box, matching DuckDB's own documentation which
   describes ICU as built in (#591).
 
+
 ### Changed
 
 - The histogram's `density` computed variable now divides the bin fraction
@@ -72,6 +73,12 @@
 - `TIME` columns from DuckDB and ADBC connections now work with binned scales.
   These backends send microsecond times, which the Vega-Lite writer rejected
   with "Expected Time64(Nanosecond) array, got Time64(Microsecond)" (#635).
+- `DRAW path` and `DRAW polygon` with a clause-level `ORDER BY` now preserve
+  the original row order within ties (#304). SQL's `ORDER BY` leaves the
+  order of equal keys unspecified, which could scramble the vertex sequence
+  of these order-sensitive layers (e.g. `DRAW path ORDER BY "group"`). The
+  executor now captures the pre-sort row sequence and appends it as an
+  `ORDER BY` tiebreaker.
 
 ## 0.6.0 - 2026-12-07
 
