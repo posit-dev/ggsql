@@ -111,12 +111,14 @@ Library-level coverage lives in `ggsql` itself — this crate is thin glue, so i
 
 ## The `visual_test` example
 
-[`examples/visual_test.rs`](examples/visual_test.rs) is a **developer harness, not a shipped feature**: it treats every executable ```` ```{ggsql} ```` cell in [`/doc/`](../doc/) as a test corpus, renders each one, and writes a single HTML report pairing every query with its output. It lives here because this is the crate that already owns clap and the public `ggsql` API; it adds nothing to the binary.
+[`examples/visual_test.rs`](examples/visual_test.rs) is a **developer harness, not a shipped feature**: it treats every executable ```` ```{ggsql} ```` cell in [`/doc/`](../doc/) as a test corpus, renders each one, and writes a single HTML report pairing every query with its output. A `TABULATE` cell is paired twice — the HTML writer's `<table>` beside the chosen writer's render — so the two writers' gt styling can be eyeball-compared directly. It lives here because this is the crate that already owns clap and the public `ggsql` API; it adds nothing to the binary.
 
 ```sh
 cargo run -p ggsql-cli --features png --example visual_test              # doc/syntax + doc/gallery
 cargo run -p ggsql-cli --features png --example visual_test -- --compare # + Vega-Lite side by side
 cargo run -p ggsql-cli --features png --example visual_test -- doc/gallery -f pie
+# -f also matches page *text* (case-insensitive), so -f tabulate covers the
+# SPAN/FORMAT/PLACE pages, not just files with "tabulate" in the name
 open target/visual-test/index.html
 ```
 

@@ -1,5 +1,5 @@
-//! The TIFF writer.
-
+/// | `width` | Canvas width, in `units` | 1500 px; a table fits its natural width |
+/// | `height` | Canvas height, in `units` | 1000 px; a table fits its natural height |//! The TIFF writer.
 use std::collections::HashMap;
 
 use hephaestus::image::encode_tiff;
@@ -16,7 +16,7 @@ const TIFF_OPTIONS: &[&str] = &["compression"];
 /// How a TIFF's image data is compressed. All four are lossless.
 const COMPRESSION_VALUES: &[&str] = &["none", "deflate", "lzw", "packbits"];
 
-/// Writer that renders a ggsql plot to a TIFF image.
+/// Writer that renders a ggsql plot or table to a TIFF image.
 ///
 /// Lossless with alpha preserved, and the format a print workflow or an older
 /// imaging tool is most likely to insist on. [`TiffWriter::from_options`] takes:
@@ -36,9 +36,15 @@ const COMPRESSION_VALUES: &[&str] = &["none", "deflate", "lzw", "packbits"];
 ///
 /// Rendering requires a working wgpu adapter (hardware or software, e.g.
 /// lavapipe) at render time.
+///
+/// A table render fits the table's natural size on any axis whose dimension
+/// was not set, so a `TABULATE` query produces an image exactly the table's
+/// size. [`TiffWriter::new`] fixes both dimensions, as an explicit size
+/// always does.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct TiffWriter {
     canvas: Canvas,
+    table_fit: super::table::TableFit,
     compression: TiffCompression,
 }
 
@@ -47,6 +53,7 @@ impl TiffWriter {
     pub fn new(width: u32, height: u32, dpi: f64) -> Self {
         Self {
             canvas: Canvas::new(width, height, dpi),
+            table_fit: super::table::TableFit::CANVAS,
             compression: TiffCompression::default(),
         }
     }
@@ -102,6 +109,30 @@ impl TiffWriter {
     ) -> Result<Vec<u8>> {
         self.write_with(spec.plot(), spec.data(), renderer)
     }
+
+    /// Render a resolved table layout through a renderer the caller keeps.
+    /// The table-side counterpart to [`Self::write_with`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::write_with`].
+    pub fn write_table_with(
+        &self,
+        layout: &crate::TableLayout,
+        renderer: &mut RasterRenderer,
+    ) -> Result<Vec<u8>> {
+        let mut view = super::table::prepare(layout)?;
+        let canvas = super::table::fit_canvas(&view, &self.canvas, self.table_fit);
+        let pixels = raster::pixels_table(&mut view, &canvas, renderer)?;
+        encode_tiff(
+            canvas.dims.width,
+            canvas.dims.height,
+            &pixels,
+            self.compression,
+            canvas.dpi_hint(),
+        )
+        .map_err(|e| GgsqlError::WriterError(format!("tiff encode failed: {e}")))
+    }
 }
 
 impl Writer for TiffWriter {
@@ -117,6 +148,7 @@ impl Writer for TiffWriter {
         };
         Ok(Self {
             canvas,
+            table_fit: super::table::TableFit::from_options(options),
             compression,
         })
     }
@@ -128,6 +160,11 @@ impl Writer for TiffWriter {
     fn write_plot(&self, spec: &Plot, data: &HashMap<String, DataFrame>) -> Result<Self::Output> {
         let mut renderer = RasterRenderer::new()?;
         self.write_with(spec, data, &mut renderer)
+    }
+
+    fn write_table(&self, layout: &crate::TableLayout) -> Result<Self::Output> {
+        let mut renderer = RasterRenderer::new()?;
+        self.write_table_with(layout, &mut renderer)
     }
 }
 
