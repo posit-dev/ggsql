@@ -394,6 +394,26 @@ mod tests {
     }
 
     #[test]
+    fn test_validate_rejects_invalid_temporal_interval_breaks() {
+        let validated = validate(
+            "SELECT Date, Temp FROM airquality VISUALISE Date AS x, Temp AS y DRAW line SCALE x SETTING breaks => '2 moths'",
+        );
+        assert!(!validated.valid());
+        assert!(validated
+            .errors()
+            .iter()
+            .any(|e| e.message.contains("2 moths")));
+    }
+
+    #[test]
+    fn test_validate_accepts_valid_temporal_interval_breaks() {
+        let validated = validate(
+            "SELECT Date, Temp FROM airquality VISUALISE Date AS x, Temp AS y DRAW line SCALE x SETTING breaks => '2 months'",
+        );
+        assert!(validated.valid(), "{:?}", validated.errors());
+    }
+
+    #[test]
     fn test_validate_warns_on_multiple_spec_statements() {
         // Reader::execute() only ever resolves the first VISUALISE/TABULATE
         // statement; a query with more than one should warn rather than

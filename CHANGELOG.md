@@ -2,6 +2,9 @@
 
 ### Added
 
+- `SCALE` settings `breaks` and `minor_breaks` now reject invalid temporal
+  interval strings (e.g. `'2 moths'`) with a validation error, instead of
+  silently falling back to default breaks (#596).
 - Scales gained a `missing` setting, the equivalent of ggplot2's `na.value`:
   `SCALE color SETTING missing => 'gray'` maps missing (`null`) data to a
   fixed output value instead of leaving it unmapped (continuous/binned) or
@@ -14,7 +17,6 @@
   enables timestamptz arithmetic and casts, `AT TIME ZONE` and locale-aware
   collations out of the box, matching DuckDB's own documentation which
   describes ICU as built in (#591).
-
 
 ### Changed
 

@@ -1138,6 +1138,15 @@ pub(crate) fn prepare_plot_data(
     let aesthetic_ctx = specs[0].get_aesthetic_context();
     validate_layers(&specs[0].layers, &layer_schemas, &aesthetic_ctx)?;
 
+    // Validate explicit SCALE clauses (e.g. temporal interval strings for
+    // breaks) — a typo here would otherwise silently fall back to defaults.
+    let scale_ctx = specs[0].get_aesthetic_context();
+    for scale in &specs[0].scales {
+        if let Some(e) = scale.validate(&scale_ctx).into_iter().next() {
+            return Err(GgsqlError::ValidationError(e));
+        }
+    }
+
     // Allow geoms to adjust mappings based on their specific logic
     // (e.g., rule geom converts pos1/pos2 to AnnotationColumn when slope is present)
     for spec in &mut specs {
