@@ -453,6 +453,42 @@ mod tests {
     }
 
     #[test]
+    fn detects_wire_protocol_family_members() {
+        for (dbms, probe) in [
+            ("Azure SQL Database", Some("FLOAT")),
+            ("Microsoft Fabric", Some("FLOAT")),
+            ("Azure Synapse Analytics", Some("FLOAT")),
+            ("Presto", Some("DOUBLE PRECISION")),
+            ("TimescaleDB", Some("DOUBLE PRECISION")),
+            ("Greenplum Database", Some("DOUBLE PRECISION")),
+            ("CockroachDB", Some("DOUBLE PRECISION")),
+            ("YugabyteDB", Some("DOUBLE PRECISION")),
+            ("QuestDB", Some("DOUBLE PRECISION")),
+            ("TiDB", Some("DOUBLE")),
+            ("SingleStore", Some("DOUBLE")),
+            ("StarRocks", Some("DOUBLE")),
+            ("Apache Doris", Some("DOUBLE")),
+            ("PlanetScale", Some("DOUBLE")),
+            ("Vitess", Some("DOUBLE")),
+        ] {
+            let d = detect_dialect(Some(dbms), None).unwrap_or_else(|_| panic!("dbms {dbms}"));
+            assert_eq!(d.type_names().number, probe, "dbms {dbms}");
+        }
+        // Aurora and Spark are scheme-only: no wire-visible name maps to
+        // them (see the registry entries).
+        assert!(crate::reader::registry::by_scheme("aurora").is_some());
+        assert!(crate::reader::registry::by_scheme("spark").is_some());
+        // The Simba Spark ODBC driver string keeps resolving to databricks:
+        // its pre-connect credential hook dispatches on that detection.
+        assert_eq!(
+            crate::reader::registry::detect(None, Some("libsparkodbc_sb64.so"))
+                .unwrap()
+                .scheme,
+            "databricks"
+        );
+    }
+
+    #[test]
     fn mssql_wins_over_generic_sql() {
         let d = detect_dialect(Some("Microsoft SQL Server"), None).unwrap();
         assert_eq!(d.type_names().boolean, Some("BIT"));
@@ -470,6 +506,25 @@ mod tests {
             ("databricks", Some("DOUBLE")),
             ("clickhouse", Some("Nullable(Float64)")),
             ("oracle", Some("BINARY_DOUBLE")),
+            // Wire-protocol family members resolve to their parent's dialect.
+            ("azuresql", Some("FLOAT")),
+            ("fabric", Some("FLOAT")),
+            ("synapse", Some("FLOAT")),
+            ("presto", Some("DOUBLE PRECISION")),
+            ("spark", Some("DOUBLE")),
+            ("aurora", Some("DOUBLE PRECISION")),
+            ("timescaledb", Some("DOUBLE PRECISION")),
+            ("greenplum", Some("DOUBLE PRECISION")),
+            ("cockroachdb", Some("DOUBLE PRECISION")),
+            ("yugabytedb", Some("DOUBLE PRECISION")),
+            ("questdb", Some("DOUBLE PRECISION")),
+            ("tidb", Some("DOUBLE")),
+            ("singlestore", Some("DOUBLE")),
+            ("starrocks", Some("DOUBLE")),
+            ("doris", Some("DOUBLE")),
+            ("planetscale", Some("DOUBLE")),
+            ("vitess", Some("DOUBLE")),
+            ("chdb", Some("Nullable(Float64)")),
         ] {
             let d = dialect_for_scheme(scheme).unwrap_or_else(|| panic!("scheme {scheme}"));
             assert_eq!(d.type_names().number, probe, "scheme {scheme}");

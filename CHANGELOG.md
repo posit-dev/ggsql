@@ -2,6 +2,22 @@
 
 ### Added
 
+- New connection backends riding existing dialects (#570): the PostgreSQL
+  wire family (`aurora://`, `timescaledb://`, `greenplum://`,
+  `cockroachdb://`, `yugabytedb://`, `questdb://`), the MySQL wire family
+  (`tidb://`, `singlestore://`, `starrocks://`, `doris://`, `planetscale://`,
+  `vitess://` — the Doris mapping also fixes its double-quoted-identifier
+  failures from #628), the SQL Server family (`azuresql://`, `fabric://`,
+  `synapse://`), `presto://` (Trino dialect, own ADBC driver), `spark://`
+  (Databricks dialect, own ADBC driver — previously a `databricks://` alias),
+  and `chdb://` (the embedded ClickHouse engine, in-process via
+  `dbc install chdb`). Each resolves to its family's dialect and ADBC driver
+  with no extra configuration, except CockroachDB, YugabyteDB and QuestDB,
+  which are ODBC-only: the PostgreSQL ADBC driver's binary-COPY result reads
+  (unimplemented on the former two) and startup introspection (rejected by
+  QuestDB) would fail at query time after a successful connect, so dispatch
+  falls through to ODBC directly. Live CI legs cover the container-available
+  members.
 - The line, path, area, ribbon and polygon layers accept an
   `interpolate` setting selecting how their vertices are connected:
   `'linear'` (the default, straight segments), `'bspline'` (an approximating

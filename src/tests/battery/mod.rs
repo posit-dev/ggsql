@@ -208,6 +208,23 @@ pub struct Case {
 
 const NO_SKIP: &[(&str, &str)] = &[];
 
+/// Skips for cases whose quantile SQL is a correlated scalar subquery,
+/// which StarRocks and Doris reject ("Not support Non-EQ correlated
+/// subquery").
+const NO_CORRELATED_SUBQUERIES: &[(&str, &str)] = &[
+    ("starrocks", "no correlated scalar subqueries"),
+    ("doris", "no correlated scalar subqueries"),
+];
+
+/// Skips for cases whose grid is a recursive CTE: StarRocks and
+/// SingleStore have no recursive CTEs at all; Doris has them but rejects
+/// the grid's recursive child on strict column-type equality.
+const NO_RECURSIVE_CTE: &[(&str, &str)] = &[
+    ("starrocks", "no recursive CTE support"),
+    ("singlestore", "no recursive CTE support"),
+    ("doris", "recursive CTE column-type strictness"),
+];
+
 const fn shared(name: &'static str, query: &'static str, expect: Expect) -> Case {
     Case {
         name,
@@ -236,11 +253,15 @@ pub fn cases() -> Vec<Case> {
         ),
         // Grouped boxplot: dialect quantile forms and qualified
         // projections. Two groups always yield whisker/box/median rows.
-        shared(
-            "boxplot_grouped",
-            "VISUALISE DRAW boxplot MAPPING grp AS x, val AS y FROM {table}",
-            Expect::MinRows(1),
-        ),
+        Case {
+            name: "boxplot_grouped",
+            query: "VISUALISE DRAW boxplot MAPPING grp AS x, val AS y FROM {table}",
+            expect: Expect::MinRows(1),
+            // StarRocks and Doris reject the correlated scalar subquery in
+            // the quantile SQL.
+            live_skip: NO_CORRELATED_SUBQUERIES,
+            ..shared("", "", Expect::Runs)
+        },
         // Line with an aggregating stat: the geom's required ordering is
         // carried as data on the stat result and applied on the final,
         // outermost query only, so no ORDER BY is nested inside a derived
@@ -254,16 +275,21 @@ pub fn cases() -> Vec<Case> {
         // Grouped density: cross-group grid join with qualified
         // projections. A degenerate (NULL) bandwidth would silently
         // produce an empty result.
-        shared(
-            "density_grouped",
-            "VISUALISE DRAW density MAPPING val AS x, grp AS color FROM {table}",
-            Expect::MinRows(1),
-        ),
-        shared(
-            "density_date_x",
-            "VISUALISE DRAW density MAPPING day AS x FROM {table}",
-            Expect::MinRows(1),
-        ),
+        Case {
+            name: "density_grouped",
+            query: "VISUALISE DRAW density MAPPING val AS x, grp AS color FROM {table}",
+            expect: Expect::MinRows(1),
+            // The cross-group grid is a recursive CTE.
+            live_skip: NO_RECURSIVE_CTE,
+            ..shared("", "", Expect::Runs)
+        },
+        Case {
+            name: "density_date_x",
+            query: "VISUALISE DRAW density MAPPING day AS x FROM {table}",
+            expect: Expect::MinRows(1),
+            live_skip: NO_RECURSIVE_CTE,
+            ..shared("", "", Expect::Runs)
+        },
         shared(
             "line_temporal",
             "SELECT * FROM {table} VISUALISE day AS x, val AS y DRAW line",
@@ -276,20 +302,26 @@ pub fn cases() -> Vec<Case> {
         // "Can't reopen table"), so their dialect materializes internal
         // tables as regular tables (TempTableStyle::DropThenCreate), which
         // have no such restriction.
-        shared(
-            "boxplot_global_source",
-            "SELECT * FROM {table} VISUALISE DRAW boxplot MAPPING grp AS x, val AS y",
-            Expect::MinRows(1),
-        ),
+        Case {
+            name: "boxplot_global_source",
+            query: "SELECT * FROM {table} VISUALISE DRAW boxplot MAPPING grp AS x, val AS y",
+            expect: Expect::MinRows(1),
+            live_skip: NO_CORRELATED_SUBQUERIES,
+            ..shared("", "", Expect::Runs)
+        },
         // Path with a clause-level ORDER BY: the geom connects vertices in
         // row order, so the original row sequence is captured in
         // __ggsql_order__ and appended as an ORDER BY tiebreaker (#304).
-        shared(
-            "path_order_by",
-            "VISUALISE DRAW path MAPPING id AS x, val AS y, grp AS color FROM {table} \
-             ORDER BY grp",
-            Expect::ExactRows(8),
-        ),
+        // SingleStore rejects the order-capture's `(SELECT NULL)` window
+        // ordering ("Subselect in window clause", error 1706).
+        Case {
+            name: "path_order_by",
+            query: "VISUALISE DRAW path MAPPING id AS x, val AS y, grp AS color FROM {table} \
+                    ORDER BY grp",
+            expect: Expect::ExactRows(8),
+            live_skip: &[("singlestore", "no subselect in window clause")],
+            ..shared("", "", Expect::Runs)
+        },
         shared(
             "bar_count",
             "VISUALISE DRAW bar MAPPING grp AS x FROM {table}",
@@ -300,16 +332,29 @@ pub fn cases() -> Vec<Case> {
             "VISUALISE DRAW smooth MAPPING id AS x, val AS y FROM {table} SETTING method => 'ols'",
             Expect::Runs,
         ),
-        shared(
-            "smooth_lm_date_x",
-            "VISUALISE DRAW smooth MAPPING day AS x, val AS y FROM {table} SETTING method => 'ols'",
-            Expect::Runs,
-        ),
-        shared(
-            "smooth_nw_date_x",
-            "VISUALISE DRAW smooth MAPPING day AS x, val AS y FROM {table}",
-            Expect::Runs,
-        ),
+        Case {
+            name: "smooth_lm_date_x",
+            query: "VISUALISE DRAW smooth MAPPING day AS x, val AS y FROM {table} SETTING method => 'ols'",
+            expect: Expect::Runs,
+            // The temporal grid arithmetic uses MICROSECOND intervals,
+            // which Doris rejects (its time units stop at SECOND).
+            live_skip: &[("doris", "no MICROSECOND interval arithmetic")],
+            ..shared("", "", Expect::Runs)
+        },
+        Case {
+            name: "smooth_nw_date_x",
+            query: "VISUALISE DRAW smooth MAPPING day AS x, val AS y FROM {table}",
+            expect: Expect::Runs,
+            // Doris: MICROSECOND intervals as above. StarRocks and
+            // SingleStore: the Nadaraya-Watson kernel grid is a recursive
+            // CTE.
+            live_skip: &[
+                ("doris", "no MICROSECOND interval arithmetic"),
+                ("starrocks", "no recursive CTE support"),
+                ("singlestore", "no recursive CTE support"),
+            ],
+            ..shared("", "", Expect::Runs)
+        },
         shared(
             "ribbon",
             "VISUALISE DRAW ribbon MAPPING id AS x, id AS ymin, val AS ymax FROM {table}",
@@ -330,16 +375,20 @@ pub fn cases() -> Vec<Case> {
             "VISUALISE DRAW area MAPPING id AS x, val AS y FROM {table}",
             Expect::Runs,
         ),
-        shared(
-            "violin",
-            "VISUALISE DRAW violin MAPPING grp AS x, val AS y FROM {table}",
-            Expect::MinRows(1),
-        ),
-        shared(
-            "violin_date_y",
-            "VISUALISE DRAW violin MAPPING grp AS x, day AS y FROM {table}",
-            Expect::MinRows(1),
-        ),
+        Case {
+            name: "violin",
+            query: "VISUALISE DRAW violin MAPPING grp AS x, val AS y FROM {table}",
+            expect: Expect::MinRows(1),
+            live_skip: NO_RECURSIVE_CTE,
+            ..shared("", "", Expect::Runs)
+        },
+        Case {
+            name: "violin_date_y",
+            query: "VISUALISE DRAW violin MAPPING grp AS x, day AS y FROM {table}",
+            expect: Expect::MinRows(1),
+            live_skip: NO_RECURSIVE_CTE,
+            ..shared("", "", Expect::Runs)
+        },
         shared(
             "filter_layer",
             "SELECT * FROM {table} VISUALISE DRAW point MAPPING id AS x, val AS y FILTER grp = 'a'",
@@ -368,26 +417,32 @@ pub fn cases() -> Vec<Case> {
         // Percentile aggregates off the quartiles, with real value
         // assertions: group a is {1.5, 3.5, 5.5, 7.5}, so the correct p10
         // is ~2.1 and the correct p90 is ~6.9.
-        shared(
-            "percentile_p10",
-            "VISUALISE DRAW point MAPPING grp AS x, val AS y FROM {table} \
-             SETTING aggregate => 'y:p10' FILTER grp = 'a'",
-            Expect::F64In("__ggsql_aes_pos2__", 1.5, 2.35),
-        ),
-        shared(
-            "percentile_p90",
-            "VISUALISE DRAW point MAPPING grp AS x, val AS y FROM {table} \
-             SETTING aggregate => 'y:p90' FILTER grp = 'a'",
-            Expect::F64In("__ggsql_aes_pos2__", 6.5, 7.5),
-        ),
+        Case {
+            name: "percentile_p10",
+            query: "VISUALISE DRAW point MAPPING grp AS x, val AS y FROM {table} \
+                    SETTING aggregate => 'y:p10' FILTER grp = 'a'",
+            expect: Expect::F64In("__ggsql_aes_pos2__", 1.5, 2.35),
+            live_skip: NO_CORRELATED_SUBQUERIES,
+            ..shared("", "", Expect::Runs)
+        },
+        Case {
+            name: "percentile_p90",
+            query: "VISUALISE DRAW point MAPPING grp AS x, val AS y FROM {table} \
+                    SETTING aggregate => 'y:p90' FILTER grp = 'a'",
+            expect: Expect::F64In("__ggsql_aes_pos2__", 6.5, 7.5),
+            live_skip: NO_CORRELATED_SUBQUERIES,
+            ..shared("", "", Expect::Runs)
+        },
         // A column whose name needs quoting, through the quantile path:
         // stat_aggregate passes the raw name to sql_quantile, so dialects
         // must quote it themselves.
-        shared(
-            "quoted_column",
-            "VISUALISE DRAW boxplot MAPPING grp AS x, \"mixed Case\" AS y FROM {table}",
-            Expect::MinRows(1),
-        ),
+        Case {
+            name: "quoted_column",
+            query: "VISUALISE DRAW boxplot MAPPING grp AS x, \"mixed Case\" AS y FROM {table}",
+            expect: Expect::MinRows(1),
+            live_skip: NO_CORRELATED_SUBQUERIES,
+            ..shared("", "", Expect::Runs)
+        },
         // PARTITION BY follows the same identifier rules as MAPPING: the
         // name is stored unquoted and re-quoted via the dialect. With a
         // float column every row is its own group, so the mean is the

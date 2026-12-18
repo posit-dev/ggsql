@@ -16,7 +16,10 @@
 //!    info, ODBC quirks). Detection tests live in this file.
 //! 3. Add the golden file: `GGSQL_BLESS=1 cargo test -p ggsql --lib
 //!    golden::<scheme>` (see `src/execute/golden.rs`); the
-//!    `goldens_cover_registry` test enforces this.
+//!    `goldens_cover_registry` test enforces this. Backends sharing an
+//!    existing entry's dialect instance (wire-protocol family members) get
+//!    no golden of their own — declare the pair in `SHARED_DIALECTS` in
+//!    `src/execute/golden.rs` instead.
 //! 4. Live tests (`src/tests/dialect_live.rs`): a `live_<scheme>` test, a
 //!    `GGSQL_TEST_URI_<SCHEME>` doc entry, DDL branches in
 //!    `create_table_sql`/`date_literal`/`ddl_quote`/`insert_sql`, and a
@@ -46,10 +49,17 @@ pub enum DriverUri {
     /// Translated to a go-sql-driver DSN, `user[:pass]@tcp(host:port)/db`;
     /// query params reach the driver as options, not in the DSN.
     MySqlGoDsn,
-    /// `redshift://` rewritten to `postgres://`: the Redshift driver is the
-    /// PostgreSQL driver, whose pgx-based URI parsing rejects redshift://.
-    /// The full URI is rewritten so query params (pgx settings) survive.
-    RedshiftAsPostgres,
+    /// The URI scheme rewritten to `http://`: the Presto driver picks TLS
+    /// from the scheme itself (HTTPS by default, plain HTTP only when the
+    /// scheme says so), so ggsql's `presto://` must be rewritten for the
+    /// driver to reach a plaintext server. The full URI is rewritten so
+    /// userinfo, catalog/schema path and session-property params survive.
+    SchemeAsHttp,
+    /// The URI scheme rewritten to `postgres://`: the backend rides the
+    /// PostgreSQL driver, whose pgx-based URI parsing rejects any other
+    /// scheme (Redshift and the Postgres wire-protocol family). The full
+    /// URI is rewritten so query params (pgx settings) survive.
+    SchemeAsPostgres,
     /// ggsql's `bigquery://<project>[/<dataset>]` translated to the Simba
     /// grammar the Foundry BigQuery driver parses. Complex enough to live
     /// in `adbc.rs` (`bigquery_driver_uri`).
@@ -89,6 +99,12 @@ pub struct AdbcInfo {
     /// from the batch; retry once with the batch aligned to the target
     /// schema (DataFusion: "different schema").
     pub ingest_schema_align_error: Option<&'static str>,
+    /// Extra standalone database options the driver always needs for this
+    /// backend, appended after any URI-derived ones. StarRocks and Doris
+    /// set `mysql.vendor` so the MySQL driver skips its `@@server_uuid`
+    /// probe — a MySQL-only variable neither implements (the same probe
+    /// that forced MariaDB onto its own driver).
+    pub extra_options: &'static [(&'static str, &'static str)],
 }
 
 impl AdbcInfo {
@@ -101,6 +117,7 @@ impl AdbcInfo {
         ddl_empty_result_error: None,
         ddl_retry_error: None,
         ingest_schema_align_error: None,
+        extra_options: &[],
     };
 }
 
@@ -269,6 +286,31 @@ const DATABRICKS_CREDENTIAL_PROVIDER: Option<fn(&mut String)> = None;
 /// ones (`microsoft sql server` before anything matching `sql`, Redshift
 /// before Postgres).
 pub static REGISTRY: &[DatabaseEntry] = &[
+    // Azure SQL family: T-SQL endpoints riding the MSSQL dialect and driver.
+    entry!(
+        "azuresql",
+        &[],
+        "Azure SQL Database",
+        &[Has("azure sql")],
+        &MssqlDialect,
+        adbc!("adbc_driver_mssql", "mssql", Passthrough, false)
+    ),
+    entry!(
+        "fabric",
+        &[],
+        "Microsoft Fabric",
+        &[Has("fabric")],
+        &MssqlDialect,
+        adbc!("adbc_driver_mssql", "mssql", Passthrough, false)
+    ),
+    entry!(
+        "synapse",
+        &[],
+        "Azure Synapse",
+        &[Has("synapse")],
+        &MssqlDialect,
+        adbc!("adbc_driver_mssql", "mssql", Passthrough, false)
+    ),
     entry!(
         "mssql",
         &["sqlserver"],
@@ -292,9 +334,87 @@ pub static REGISTRY: &[DatabaseEntry] = &[
         adbc!(
             "adbc_driver_postgresql",
             "postgresql",
-            RedshiftAsPostgres,
+            SchemeAsPostgres,
             true
         )
+    ),
+    // Postgres wire-protocol family: the PostgreSQL ADBC driver speaks to
+    // all of these, so each entry shares PostgresDialect. Aurora gets no
+    // detect pattern: over the wire its DBMS name is indistinguishable from
+    // stock PostgreSQL or MySQL, so a substring match could not pick the
+    // right flavour — scheme-only opt-in instead.
+    entry!(
+        "aurora",
+        &[],
+        "Amazon Aurora",
+        &[],
+        &PostgresDialect,
+        adbc!(
+            "adbc_driver_postgresql",
+            "postgresql",
+            SchemeAsPostgres,
+            true
+        )
+    ),
+    entry!(
+        "timescaledb",
+        &["timescale"],
+        "TimescaleDB",
+        &[Has("timescale")],
+        &PostgresDialect,
+        adbc!(
+            "adbc_driver_postgresql",
+            "postgresql",
+            SchemeAsPostgres,
+            true
+        )
+    ),
+    entry!(
+        "greenplum",
+        &[],
+        "Greenplum",
+        &[Has("greenplum")],
+        &PostgresDialect,
+        adbc!(
+            "adbc_driver_postgresql",
+            "postgresql",
+            SchemeAsPostgres,
+            true
+        )
+    ),
+    // CockroachDB, YugabyteDB and QuestDB are ODBC-only: the pgx-based
+    // PostgreSQL ADBC driver reads every result through COPY ... TO STDOUT
+    // (FORMAT binary), which CockroachDB and YugabyteDB don't implement
+    // (cockroachdb/cockroach#97180), and its startup type-introspection
+    // query fails on QuestDB's pgwire implementation. Crucially the driver
+    // *connects* fine, so an adbc entry would produce a silently broken
+    // default path that fails at query time; with none, dispatch falls
+    // through to ODBC with an actionable error. QuestDB gets a dedicated
+    // driver eventually (in the works at the Foundry); CockroachDB's ADBC
+    // path returns if binary COPY lands.
+    entry!(
+        "cockroachdb",
+        &[],
+        "CockroachDB",
+        &[Has("cockroach")],
+        &PostgresDialect,
+        None
+    ),
+    entry!(
+        "yugabytedb",
+        &["yugabyte"],
+        "YugabyteDB",
+        &[Has("yugabyte")],
+        &PostgresDialect,
+        None
+    ),
+    entry!(
+        "questdb",
+        &[],
+        "QuestDB",
+        &[Has("questdb")],
+        &PostgresDialect,
+        None
     ),
     entry!(
         "postgres",
@@ -303,6 +423,70 @@ pub static REGISTRY: &[DatabaseEntry] = &[
         &[Has("postgres"), Has("psql")],
         &PostgresDialect,
         adbc!("adbc_driver_postgresql", "postgresql", Passthrough, true)
+    ),
+    // MySQL wire-protocol family: the MySQL ADBC driver (go-sql-driver DSN
+    // translation) covers all of these; SingleStore ships its own driver.
+    // Doris rides MySqlDialect's backtick quoting — its parser reads
+    // double-quoted identifiers as string literals (#628).
+    entry!(
+        "tidb",
+        &[],
+        "TiDB",
+        &[Has("tidb")],
+        &MySqlDialect,
+        adbc!("adbc_driver_mysql", "mysql", MySqlGoDsn, true)
+    ),
+    entry!(
+        "singlestore",
+        &[],
+        "SingleStore",
+        &[Has("singlestore"), Has("memsql")],
+        &MySqlDialect,
+        adbc!("adbc_driver_singlestore", "singlestore", MySqlGoDsn, true)
+    ),
+    entry!(
+        "starrocks",
+        &[],
+        "StarRocks",
+        &[Has("starrocks")],
+        &MySqlDialect,
+        adbc!(
+            "adbc_driver_mysql",
+            "mysql",
+            MySqlGoDsn,
+            true,
+            extra_options: &[("mysql.vendor", "starrocks")]
+        )
+    ),
+    entry!(
+        "doris",
+        &[],
+        "Apache Doris",
+        &[Has("doris")],
+        &MySqlDialect,
+        adbc!(
+            "adbc_driver_mysql",
+            "mysql",
+            MySqlGoDsn,
+            true,
+            extra_options: &[("mysql.vendor", "doris")]
+        )
+    ),
+    entry!(
+        "planetscale",
+        &[],
+        "PlanetScale",
+        &[Has("planetscale")],
+        &MySqlDialect,
+        adbc!("adbc_driver_mysql", "mysql", MySqlGoDsn, true)
+    ),
+    entry!(
+        "vitess",
+        &[],
+        "Vitess",
+        &[Has("vitess")],
+        &MySqlDialect,
+        adbc!("adbc_driver_mysql", "mysql", MySqlGoDsn, true)
     ),
     entry!(
         "mariadb",
@@ -352,8 +536,12 @@ pub static REGISTRY: &[DatabaseEntry] = &[
         odbc_credential_provider: DATABRICKS_CREDENTIAL_PROVIDER,
         odbc_expired_credential_errors: &["access token expired", "invalid_token"],
         ..entry!(
+            // The "spark" pattern catches the Simba Spark ODBC driver
+            // (libsparkodbc) Databricks connections use; the pre-connect
+            // credential hook dispatches on this detection, so databricks
+            // must match it before the standalone spark entry does.
             "databricks",
-            &["spark"],
+            &[],
             "Databricks",
             &[Has("databricks"), Has("spark")],
             &DatabricksDialect,
@@ -366,6 +554,19 @@ pub static REGISTRY: &[DatabaseEntry] = &[
             )
         )
     },
+    // Spark Thrift Server: close enough to the Databricks dialect to share
+    // it, with its own ADBC driver. No detect pattern: a "spark" match must
+    // keep resolving to the databricks entry (its ODBC credential hook
+    // dispatches on the Simba Spark driver string), so this backend is
+    // opted into by URI scheme only.
+    entry!(
+        "spark",
+        &[],
+        "Apache Spark SQL",
+        &[],
+        &DatabricksDialect,
+        adbc!("adbc_driver_spark", "spark", Passthrough, false)
+    ),
     entry!(
         "clickhouse",
         &[],
@@ -387,6 +588,26 @@ pub static REGISTRY: &[DatabaseEntry] = &[
             adbc!("adbc_driver_oracle", "oracle", Passthrough, true)
         )
     },
+    // chDB: the embedded ClickHouse engine — same dialect, own ADBC driver,
+    // in-process like DataFusion. The driver takes a database path rather
+    // than a server URI, which Passthrough hands it as the URI body.
+    entry!(
+        "chdb",
+        &[],
+        "chDB",
+        &[Has("chdb")],
+        &ClickHouseDialect,
+        adbc!("adbc_driver_chdb", "chdb", Passthrough, true)
+    ),
+    // Presto shares its engine family with Trino.
+    entry!(
+        "presto",
+        &[],
+        "Presto",
+        &[Has("presto")],
+        &TrinoDialect,
+        adbc!("adbc_driver_presto", "presto", SchemeAsHttp, true)
+    ),
     entry!(
         "trino",
         &[],

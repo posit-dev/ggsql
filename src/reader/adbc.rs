@@ -347,6 +347,27 @@ impl AdbcReader<ManagedDriver> {
                      Use an odbc:// connection string instead."
                 ))
             })?;
+            // Presto is plaintext-only through its scheme: the URI rewrite
+            // to http:// (DriverUri::SchemeAsHttp) happens before the
+            // driver sees the URI, so TLS parameters would be silently
+            // ignored while the user believes the connection is encrypted.
+            // Refuse loudly instead.
+            if scheme == "presto" {
+                const TLS_PARAMS: &[&str] = &["ssl_ca", "ssl_cert", "ssl_key", "ssl_skip_verify"];
+                if let Some((key, _)) = conn
+                    .params
+                    .iter()
+                    .find(|(key, _)| TLS_PARAMS.contains(&key.as_str()))
+                {
+                    return Err(GgsqlError::ReaderError(format!(
+                        "TLS is not supported for presto:// connections yet: the '{key}' \
+                         parameter would be silently ignored because ggsql rewrites the URI \
+                         to plain http:// (the Presto ADBC driver picks TLS from the scheme). \
+                         Remove it to connect unencrypted, or use the raw transport: \
+                         adbc://presto?uri=presto://host:8443/catalog/schema&{key}=..."
+                    )));
+                }
+            }
             let driver = load_driver_for_scheme(scheme)?;
             // The URI handed to the driver must not carry stmt.* or ggsql
             // params — drivers parse their own URI query string and reject
@@ -366,6 +387,12 @@ impl AdbcReader<ManagedDriver> {
             if info.params_as_options {
                 opts.extend(query_params_to_opts(&opts_query));
             }
+            opts.extend(info.extra_options.iter().map(|(key, value)| {
+                (
+                    OptionDatabase::Other((*key).to_string()),
+                    OptionValue::String((*value).to_string()),
+                )
+            }));
             (driver, opts)
         };
 
@@ -381,6 +408,15 @@ impl AdbcReader<ManagedDriver> {
             },
         )
     }
+}
+
+/// Replace a URI's scheme, keeping everything after `://` intact.
+fn rewrite_scheme(full_uri: &str, scheme: &str) -> String {
+    let rest = full_uri
+        .split_once("://")
+        .map(|(_, rest)| rest)
+        .unwrap_or(full_uri);
+    format!("{scheme}://{rest}")
 }
 
 /// Compute the URI handed to the driver as the `uri` database option,
@@ -400,7 +436,8 @@ fn driver_uri_for(kind: crate::reader::registry::DriverUri, body: &str, full_uri
                 None => format!("{userinfo}tcp({host_db})"),
             }
         }
-        DriverUri::RedshiftAsPostgres => full_uri.replacen("redshift://", "postgres://", 1),
+        DriverUri::SchemeAsPostgres => rewrite_scheme(full_uri, "postgres"),
+        DriverUri::SchemeAsHttp => rewrite_scheme(full_uri, "http"),
         DriverUri::BigQuerySimba => unreachable!("handled by bigquery_driver_uri"),
     }
 }
@@ -912,16 +949,49 @@ mod tests {
         );
     }
 
+    /// TLS params on presto:// fail loudly before any driver loading: the
+    /// http:// rewrite would silently drop them.
+    #[test]
+    fn presto_tls_params_are_rejected() {
+        let err =
+            match AdbcReader::from_connection_string("presto://u@h:8443/cat/sch?ssl_ca=/ca.pem") {
+                Err(e) => e.to_string(),
+                Ok(_) => panic!("presto:// with ssl_ca should be rejected"),
+            };
+        assert!(err.contains("TLS is not supported"), "got: {err}");
+        assert!(err.contains("ssl_ca"), "got: {err}");
+    }
+
     #[test]
     fn driver_uri_rewrites_redshift_scheme() {
         // pgx rejects redshift://; the driver is the PostgreSQL one.
         assert_eq!(
             driver_uri_for(
-                crate::reader::registry::DriverUri::RedshiftAsPostgres,
+                crate::reader::registry::DriverUri::SchemeAsPostgres,
                 "u:p@h:5439/db",
                 "redshift://u:p@h:5439/db?sslmode=disable"
             ),
             "postgres://u:p@h:5439/db?sslmode=disable"
+        );
+        // Same for the Postgres wire-protocol family (#570): any scheme is
+        // rewritten, query params intact.
+        assert_eq!(
+            driver_uri_for(
+                crate::reader::registry::DriverUri::SchemeAsPostgres,
+                "u:p@h:8812/qdb",
+                "questdb://u:p@h:8812/qdb?sslmode=disable"
+            ),
+            "postgres://u:p@h:8812/qdb?sslmode=disable"
+        );
+        // Presto's driver picks TLS from the scheme: presto:// becomes
+        // http:// for plaintext servers, userinfo and path intact.
+        assert_eq!(
+            driver_uri_for(
+                crate::reader::registry::DriverUri::SchemeAsHttp,
+                "test@h:8080/memory/default",
+                "presto://test@h:8080/memory/default"
+            ),
+            "http://test@h:8080/memory/default"
         );
     }
 
