@@ -49,6 +49,10 @@
 
 ### Fixed
 
+- A trailing semicolon on a plain SQL statement is now stripped before the
+  statement is sent to the backend. Backends that reject a terminator inside
+  the statement text, such as Presto/Trino over ODBC, no longer fail with a
+  syntax error on `SELECT ...;` (#648).
 - The Jupyter kernel's statement-completeness check (what decides whether the
   console executes or waits on the continuation prompt) now ignores `--` and
   `/* */` comments. A comment mentioning `VISUALISE` or containing an
