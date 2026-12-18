@@ -17,6 +17,11 @@
 
 ### Changed
 
+- The histogram's `density` computed variable now divides the bin fraction
+  by the binwidth, so the histogram's total area is 1 and it aligns with
+  the density layer when both are remapped to density (#289). The previous
+  behaviour — the plain per-group fraction of the total count — is still
+  available under the new `fraction` computed variable.
 - **Breaking** query validation has been reworked to only parse the full query
   once. Generally, it has become more strict and no longer muffles errors
   about misspecified aesthetics.
