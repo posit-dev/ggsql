@@ -65,6 +65,9 @@ pub mod writer;
 
 pub mod execute;
 
+mod error;
+pub use error::{ErrorContext, GgsqlError, Location, Result};
+
 pub mod validate;
 
 // Re-export key types for convenience
@@ -96,27 +99,6 @@ pub use dataframe::DataFrame;
 // Table-side counterpart to DataFrame, not to the plot:: AST vocabulary
 // above, since Table has no specification vocabulary of its own yet.
 pub use table::{TableCell, TableCellKind, TableClass, TableColumn, TableLayout, TableRow};
-
-/// Main library error type
-#[derive(thiserror::Error, Debug)]
-pub enum GgsqlError {
-    #[error("Parse error: {0}")]
-    ParseError(String),
-
-    #[error("Validation error: {0}")]
-    ValidationError(String),
-
-    #[error("Data source error: {0}")]
-    ReaderError(String),
-
-    #[error("Output generation error: {0}")]
-    WriterError(String),
-
-    #[error("Internal error: {0}")]
-    InternalError(String),
-}
-
-pub type Result<T> = std::result::Result<T, GgsqlError>;
 
 /// Version information
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

@@ -703,11 +703,17 @@ fn cmd_validate(query: String, _reader: Option<String>) {
     let resolved = validate(&query);
     if resolved.valid() {
         println!("✓ Query syntax is valid");
-        return;
-    }
-    println!("✗ Validation errors:");
-    for err in resolved.errors() {
-        println!("  - {}", err.message);
+    } else {
+        println!("✗ Validation errors:");
+        for err in resolved.errors() {
+            match err {
+                ggsql::GgsqlError::ParseError(_, ctx) => match &ctx.location {
+                    Some(loc) => println!("  - {} (at {})", err.message(), loc),
+                    None => println!("  - {}", err.message()),
+                },
+                _ => println!("  - {}", err.message()),
+            }
+        }
     }
     if !resolved.warnings().is_empty() {
         println!("\nWarnings:");
@@ -715,7 +721,9 @@ fn cmd_validate(query: String, _reader: Option<String>) {
             println!("  - {}", warning.message);
         }
     }
-    std::process::exit(1);
+    if !resolved.valid() {
+        std::process::exit(1);
+    }
 }
 
 /// Print a query's table, for a query with nothing to draw.

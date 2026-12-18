@@ -846,7 +846,7 @@ module.exports = grammar({
     geom_type: $ => choice(
       'point', 'line', 'path', 'bar', 'area', 'tile', 'polygon', 'ribbon',
       'histogram', 'density', 'smooth', 'boxplot', 'violin',
-      'text', 'label', 'segment', 'arrow', 'rule', 'range',
+      'text', 'segment', 'arrow', 'rule', 'range',
       'spatial'
     ),
 
@@ -1019,7 +1019,7 @@ module.exports = grammar({
       // Aggregation aesthetic (for bar charts)
       'weight',
       // Color aesthetics
-      'color', 'colour', 'fill', 'stroke', 'opacity',
+      'color', 'colour', 'fill', 'stroke', 'opacity', 'background',
       // Size and shape
       'size', 'shape', 'linetype', 'linewidth', 'width', 'height',
       // Text aesthetics
@@ -1167,10 +1167,8 @@ module.exports = grammar({
     // TITLE clause (repeatable)
     title_clause: $ => seq(
       caseInsensitive('TITLE'),
-      optional(seq(
-        $.title_assignment,
-        repeat(seq(',', $.title_assignment))
-      ))
+      $.title_assignment,
+      repeat(seq(',', $.title_assignment))
     ),
 
     title_assignment: $ => seq(

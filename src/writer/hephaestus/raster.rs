@@ -42,9 +42,9 @@ impl RasterRenderer {
     pub fn new() -> Result<Self> {
         // Not `with_picking`: indexing costs CPU per draw call and nothing here
         // hit-tests. A host that wants picking wants a live scene, not a file.
-        HybridRenderer::new().map(Self).map_err(|e| {
-            GgsqlError::WriterError(format!("could not initialise the GPU renderer: {e}"))
-        })
+        HybridRenderer::new()
+            .map(Self)
+            .map_err(|e| GgsqlError::writer(format!("could not initialise the GPU renderer: {e}")))
     }
 }
 
@@ -66,7 +66,7 @@ pub const MAX_RASTER_DIMENSION: u32 = MAX_TEXTURE_DIMENSION;
 /// Returns `GgsqlError::WriterError` naming the limit and the alternatives.
 fn check_size(canvas: &Canvas) -> Result<()> {
     if canvas.dims.width > MAX_RASTER_DIMENSION || canvas.dims.height > MAX_RASTER_DIMENSION {
-        return Err(GgsqlError::WriterError(format!(
+        return Err(GgsqlError::writer(format!(
             "{}x{} is too large to rasterise: no dimension may exceed {} px, and a \
              given GPU may allow less. The svg and pdf writers have no such limit \
              and are resolution independent, so they are the better choice at this size",
@@ -100,7 +100,7 @@ pub fn render_rgba8(
             canvas.background,
             &mut pixels,
         )
-        .map_err(|e| GgsqlError::WriterError(format!("render failed: {e}")))?;
+        .map_err(|e| GgsqlError::writer(format!("render failed: {e}")))?;
     Ok(pixels)
 }
 

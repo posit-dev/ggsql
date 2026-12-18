@@ -285,5 +285,5 @@ pub fn rows_in_panel(df: &DataFrame, panel: &PanelKey) -> Result<Option<Vec<u32>
 /// Take `indices` rows of an array, preserving its type.
 pub fn take_rows(array: &ArrayRef, indices: &[u32]) -> Result<ArrayRef> {
     arrow::compute::take(array.as_ref(), &UInt32Array::from(indices.to_vec()), None)
-        .map_err(|e| GgsqlError::InternalError(format!("Failed to take panel rows: {}", e)))
+        .map_err(|e| GgsqlError::internal(format!("Failed to take panel rows: {}", e)))
 }

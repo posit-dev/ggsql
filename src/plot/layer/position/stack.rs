@@ -238,7 +238,7 @@ fn apply_stack(df: DataFrame, layer: &Layer, spec: &Plot, mode: StackMode) -> Re
                 StackDirection::Vertical => "y",
                 StackDirection::Horizontal => "x",
             };
-            return Err(GgsqlError::ValidationError(format!(
+            return Err(GgsqlError::validation(format!(
                 "position 'stack' requires non-negative {} values",
                 axis
             )));

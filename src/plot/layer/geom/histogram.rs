@@ -304,9 +304,7 @@ fn stat_histogram(
 /// Extract min and max from histogram stats DataFrame
 pub fn extract_histogram_min_max(df: &DataFrame) -> Result<(f64, f64)> {
     if df.height() == 0 {
-        return Err(GgsqlError::ValidationError(
-            "No data for histogram statistics".to_string(),
-        ));
+        return Err(GgsqlError::validation("No data for histogram statistics"));
     }
 
     let extract = |name: &str| -> Option<f64> {
@@ -320,13 +318,11 @@ pub fn extract_histogram_min_max(df: &DataFrame) -> Result<(f64, f64)> {
         crate::array_util::as_f64(&casted).ok().map(|a| a.value(0))
     };
 
-    let min_val = extract("min_val").ok_or_else(|| {
-        GgsqlError::ValidationError("Could not extract min value for histogram".to_string())
-    })?;
+    let min_val = extract("min_val")
+        .ok_or_else(|| GgsqlError::validation("Could not extract min value for histogram"))?;
 
-    let max_val = extract("max_val").ok_or_else(|| {
-        GgsqlError::ValidationError("Could not extract max value for histogram".to_string())
-    })?;
+    let max_val = extract("max_val")
+        .ok_or_else(|| GgsqlError::validation("Could not extract max value for histogram"))?;
 
     Ok((min_val, max_val))
 }

@@ -1042,8 +1042,8 @@ pub(crate) fn ensure_spatial_supported(dialect: &dyn SqlDialect) -> Result<()> {
     if dialect.supports_spatial() {
         Ok(())
     } else {
-        Err(GgsqlError::ValidationError(
-            "Spatial operations are not supported by this database backend".into(),
+        Err(GgsqlError::validation(
+            "Spatial operations are not supported by this database backend",
         ))
     }
 }
@@ -1099,13 +1099,13 @@ pub(crate) fn extract_epsg_srid(crs: &str) -> Option<u32> {
 /// Rejects empty names and names containing null bytes or newlines.
 pub(crate) fn validate_table_name(name: &str) -> Result<()> {
     if name.is_empty() {
-        return Err(GgsqlError::ReaderError("Table name cannot be empty".into()));
+        return Err(GgsqlError::reader("Table name cannot be empty"));
     }
 
     let forbidden = ['\0', '\n', '\r'];
     for ch in forbidden {
         if name.contains(ch) {
-            return Err(GgsqlError::ReaderError(format!(
+            return Err(GgsqlError::reader(format!(
                 "Table name '{}' contains invalid character '{}'",
                 name,
                 ch.escape_default()
@@ -1167,7 +1167,7 @@ pub(crate) fn register_column_type(
         DataType::Timestamp(_, _) => dialect.type_names().datetime.unwrap_or("TIMESTAMP"),
         DataType::Time32(_) | DataType::Time64(_) => dialect.type_names().time.unwrap_or("TIME"),
         other => {
-            return Err(GgsqlError::ReaderError(format!(
+            return Err(GgsqlError::reader(format!(
                 "register: unsupported Arrow type for table DDL: {other:?}"
             )))
         }
@@ -1186,7 +1186,7 @@ pub(crate) fn create_table_sql(
     let mut cols: Vec<String> = Vec::with_capacity(schema.fields().len());
     for field in schema.fields() {
         let ty = register_column_type(dialect, field.data_type())
-            .map_err(|e| GgsqlError::ReaderError(format!("column '{}': {}", field.name(), e)))?;
+            .map_err(|e| GgsqlError::reader(format!("column '{}': {}", field.name(), e)))?;
         cols.push(format!("{} {}", dialect.quote_ident(field.name()), ty));
     }
     Ok(format!(
@@ -1240,7 +1240,7 @@ pub(crate) fn normalize_result_batch(
         match target_for(field.data_type()) {
             Some(target) => {
                 let casted = arrow::compute::cast(batch.column(i), &target).map_err(|e| {
-                    GgsqlError::ReaderError(format!(
+                    GgsqlError::reader(format!(
                         "Failed to normalize column '{}' from {:?} to {:?}: {}",
                         field.name(),
                         field.data_type(),
@@ -1265,7 +1265,7 @@ pub(crate) fn normalize_result_batch(
         Arc::new(Schema::new_with_metadata(fields, schema.metadata().clone())),
         columns,
     )
-    .map_err(|e| GgsqlError::ReaderError(format!("Failed to normalize result batch: {e}")))
+    .map_err(|e| GgsqlError::reader(format!("Failed to normalize result batch: {e}")))
 }
 
 /// Recover temporal columns from ISO-8601 strings for drivers that lose
@@ -1380,7 +1380,7 @@ pub(crate) fn sniff_temporal_strings_in_batch(
         Arc::new(Schema::new_with_metadata(fields, schema.metadata().clone())),
         columns,
     )
-    .map_err(|e| GgsqlError::ReaderError(format!("Failed to sniff temporal strings: {e}")))
+    .map_err(|e| GgsqlError::reader(format!("Failed to sniff temporal strings: {e}")))
 }
 
 /// Registered-table bookkeeping shared by the concrete readers: a set of
@@ -1799,7 +1799,7 @@ pub trait Reader {
     ///
     /// Returns an error by default. Override for readers that support unregistration.
     fn unregister(&self, name: &str) -> Result<()> {
-        Err(GgsqlError::ReaderError(format!(
+        Err(GgsqlError::reader(format!(
             "This reader does not support unregistering table '{}'",
             name
         )))
@@ -2003,8 +2003,8 @@ pub fn execute_with_reader(reader: &dyn Reader, query: &str) -> Result<ResolvedS
         Some(Spec::Table(_)) => true,
         Some(Spec::Plot(_)) => false,
         None => {
-            return Err(GgsqlError::ValidationError(
-                "No VISUALISE or TABULATE statement found in query".to_string(),
+            return Err(GgsqlError::validation(
+                "No VISUALISE or TABULATE statement found in query",
             ))
         }
     };

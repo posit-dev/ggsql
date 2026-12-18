@@ -36,14 +36,12 @@ const MAP_PADDING: f64 = 0.1;
 /// geom the composition layer cannot build.
 pub fn validate_plot(spec: &Plot) -> Result<()> {
     if spec.layers.is_empty() {
-        return Err(GgsqlError::WriterError(
-            "a plot needs at least one layer".into(),
-        ));
+        return Err(GgsqlError::writer("a plot needs at least one layer"));
     }
     for layer in &spec.layers {
         let geom_type = layer.geom.geom_type();
         if !geom::is_supported(geom_type) {
-            return Err(GgsqlError::WriterError(format!(
+            return Err(GgsqlError::writer(format!(
                 "the plot renderer does not support the '{geom_type}' geom yet"
             )));
         }
@@ -258,7 +256,7 @@ pub fn build_composition(
 
     let issues = view.validate();
     if !issues.is_empty() {
-        return Err(GgsqlError::WriterError(format!(
+        return Err(GgsqlError::writer(format!(
             "the plot renderer could not lay this plot out: {issues:?}"
         )));
     }
@@ -354,5 +352,5 @@ pub(super) fn layer_dataframe<'a>(
         .clone()
         .unwrap_or_else(|| naming::layer_key(idx));
     data.get(&key)
-        .ok_or_else(|| GgsqlError::WriterError(format!("no data found for layer key '{key}'")))
+        .ok_or_else(|| GgsqlError::writer(format!("no data found for layer key '{key}'")))
 }

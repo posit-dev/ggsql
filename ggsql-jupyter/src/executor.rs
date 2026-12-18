@@ -174,6 +174,20 @@ pub enum MetaCommand {
     Uncache,
 }
 
+/// `s` with every byte but newlines replaced by a space. Byte-for-byte
+/// replacement, so byte offsets and line structure are preserved.
+pub(crate) fn blank_keep_newlines(s: &str) -> String {
+    s.bytes()
+        .map(|b| {
+            if b == b'\n' || b == b'\r' {
+                b as char
+            } else {
+                ' '
+            }
+        })
+        .collect()
+}
+
 /// Split `code` into its first line and the remainder.
 /// Handles `\n`, `\r\n`, and a lone `\r`.
 fn split_first_line(code: &str) -> (&str, &str) {
@@ -261,6 +275,7 @@ impl QueryExecutor {
         // Apply any leading meta-command lines, then run whatever SQL remains.
         let mut code = code;
         let mut last_connect: Option<String> = None;
+        let mut blanked = String::new();
         while let Some((cmd, rest)) = take_leading_meta(code) {
             match cmd {
                 MetaCommand::Connect(uri) => {
@@ -273,8 +288,12 @@ impl QueryExecutor {
                     self.reader.clear_cache()?;
                 }
             }
+            // Blank the consumed lines byte for byte rather than stripping
+            // them, so locations in errors from the library match the cell's.
+            blanked.push_str(&blank_keep_newlines(&code[..code.len() - rest.len()]));
             code = rest;
         }
+        let code = format!("{}{}", blanked, code);
 
         // A cell that was nothing but meta-commands.
         if code.trim().is_empty() {
@@ -287,9 +306,9 @@ impl QueryExecutor {
         }
 
         // Pure SQL or visualization?
-        if !SourceTree::new(code)?.has_spec() {
+        if !SourceTree::new(&code)?.has_spec() {
             // Pure SQL query - execute directly and return DataFrame.
-            let df = self.reader.execute_sql(code)?;
+            let df = self.reader.execute_sql(&code)?;
             tracing::info!(
                 "Pure SQL executed: {} rows, {} cols",
                 df.height(),
@@ -299,7 +318,7 @@ impl QueryExecutor {
         }
 
         // 3. Execute ggsql query using reader
-        let spec = self.reader.execute(code)?;
+        let spec = self.reader.execute(&code)?;
 
         // 4. A table is rendered here, since a static HTML table needs no
         // choice about where the output is going. A plot is not: choosing a
@@ -467,6 +486,21 @@ mod tests {
             .execute("-- @uncache\nSELECT 1 AS x, 2 AS y VISUALISE x, y DRAW point")
             .unwrap();
         assert!(matches!(result, ExecutionResult::Visualization(_)));
+    }
+
+    #[test]
+    fn test_error_locations_match_the_cell_past_meta_lines() {
+        // Meta-command lines are blanked, not stripped, so a parse error in
+        // the query below them still points at the cell's own line numbers.
+        let mut executor = QueryExecutor::new().unwrap();
+        let result = executor.execute("-- @uncache\n\nSELECT 1 VISUALISE x DRAW");
+        let err = result.unwrap_err();
+        let ggsql_err = err.downcast_ref::<ggsql::GgsqlError>().unwrap();
+        assert!(
+            ggsql_err.to_string().contains("line 3"),
+            "expected the error to name line 3, got: {}",
+            ggsql_err
+        );
     }
 
     #[test]

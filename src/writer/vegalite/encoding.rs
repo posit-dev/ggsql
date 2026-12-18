@@ -1033,7 +1033,7 @@ fn build_literal_encoding(aesthetic: &str, lit: &ParameterValue) -> Result<Value
             }
         }
         ParameterValue::Array(_) => {
-            return Err(crate::GgsqlError::WriterError(format!(
+            return Err(crate::GgsqlError::writer(format!(
                 "The `{aes}` SETTING must be scalar, not an array.",
                 aes = aesthetic
             )))
@@ -1154,7 +1154,7 @@ impl<'a> RenderContext<'a> {
 
         // Find the scale for this aesthetic
         let scale = self.find_scale(aesthetic).ok_or_else(|| {
-            GgsqlError::ValidationError(format!(
+            GgsqlError::validation(format!(
                 "Cannot determine extent for aesthetic '{}': no scale found",
                 display_aes
             ))
@@ -1171,7 +1171,7 @@ impl<'a> RenderContext<'a> {
             }
         }
 
-        Err(GgsqlError::ValidationError(format!(
+        Err(GgsqlError::validation(format!(
             "Cannot determine extent for aesthetic '{}': scale has no valid numeric range",
             display_aes
         )))

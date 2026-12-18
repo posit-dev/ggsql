@@ -36,7 +36,7 @@ pub fn build(plot: &mut HPlot, ctx: &Ctx) -> Result<()> {
         GeomType::Ribbon | GeomType::Tile => {
             build_and_add::<PolygonGeom>(plot, polygon::spec(ctx), ctx)
         }
-        other => Err(GgsqlError::WriterError(format!(
+        other => Err(GgsqlError::writer(format!(
             "the plot renderer cannot draw a densified '{other}' geom"
         ))),
     }

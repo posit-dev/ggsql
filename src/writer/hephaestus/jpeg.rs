@@ -97,7 +97,7 @@ impl JpegWriter {
             self.canvas.background,
             self.canvas.dpi_hint(),
         )
-        .map_err(|e| GgsqlError::WriterError(format!("jpeg encode failed: {e}")))
+        .map_err(|e| GgsqlError::writer(format!("jpeg encode failed: {e}")))
     }
 
     /// [`Self::write_with`] from a resolved `Spec`.
@@ -129,16 +129,15 @@ impl Writer for JpegWriter {
     fn from_options(options: &WriterOptions) -> Result<Self> {
         let canvas = Canvas::from_options(options, JPEG_OPTIONS)?;
         if canvas.background.components[3] < 1.0 {
-            return Err(GgsqlError::WriterError(
+            return Err(GgsqlError::writer(
                 "writer option 'background' resolves to a translucent color, but jpeg has no \
-                 alpha channel; give an opaque background"
-                    .to_string(),
+                 alpha channel; give an opaque background",
             ));
         }
         let quality = match options.number("quality")? {
             Some(quality) if (1.0..=100.0).contains(&quality) => quality.round() as u8,
             Some(quality) => {
-                return Err(GgsqlError::WriterError(format!(
+                return Err(GgsqlError::writer(format!(
                     "writer option 'quality' expects a number from 1 to 100, got '{quality}'"
                 )))
             }
@@ -190,7 +189,7 @@ mod option_tests {
         assert_eq!(writer(&["quality=1"]).unwrap().quality, 1);
         assert_eq!(writer(&["quality=100"]).unwrap().quality, 100);
         for bad in ["quality=0", "quality=101", "quality=-5"] {
-            let err = writer(&[bad]).unwrap_err().to_string();
+            let err = writer(&[bad]).unwrap_err();
             assert!(
                 err.contains("'quality' expects a number from 1 to 100"),
                 "{bad}: {err}"
@@ -205,7 +204,7 @@ mod option_tests {
             "background=transparent",
             "background=#00000000",
         ] {
-            let err = writer(&[spelling]).unwrap_err().to_string();
+            let err = writer(&[spelling]).unwrap_err();
             assert!(
                 err.contains("jpeg has no alpha channel"),
                 "{spelling}: {err}"

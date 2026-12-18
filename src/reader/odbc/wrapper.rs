@@ -85,7 +85,7 @@ fn check(rc: SqlReturn, handle_type: SqlSmallInt, handle: SqlHandle, context: &s
         SQL_NO_DATA => Ok(()),
         _ => {
             let diag = extract_diagnostic(handle_type, handle);
-            Err(GgsqlError::ReaderError(format!("{}: {}", context, diag)))
+            Err(GgsqlError::reader(format!("{}: {}", context, diag)))
         }
     }
 }
@@ -127,8 +127,8 @@ fn wide_to_string(units: &[u16]) -> String {
 /// Encode `s` as UTF-16 without a terminator; interior NUL is an error.
 fn str_to_wide(s: &str) -> Result<Vec<u16>> {
     if s.contains('\0') {
-        return Err(GgsqlError::ReaderError(
-            "ODBC string argument contains null byte".into(),
+        return Err(GgsqlError::reader(
+            "ODBC string argument contains null byte",
         ));
     }
     Ok(s.encode_utf16().collect())
@@ -151,8 +151,8 @@ impl Environment {
         let mut handle = SQL_NULL_HANDLE;
         let rc = unsafe { (f.SQLAllocHandle)(SQL_HANDLE_ENV, SQL_NULL_HANDLE, &mut handle) };
         if !succeeded(rc) {
-            return Err(GgsqlError::ReaderError(
-                "Failed to allocate ODBC environment handle".into(),
+            return Err(GgsqlError::reader(
+                "Failed to allocate ODBC environment handle",
             ));
         }
 
@@ -183,7 +183,7 @@ fn env_singleton(
     let result = slot.get_or_init(|| Environment::new(version).map_err(|e| e.to_string()));
     match result {
         Ok(env) => Ok(env),
-        Err(e) => Err(GgsqlError::ReaderError(e.clone())),
+        Err(e) => Err(GgsqlError::reader(e.clone())),
     }
 }
 
@@ -251,13 +251,13 @@ impl Connection {
         let mut handle = SQL_NULL_HANDLE;
         let rc = unsafe { (f.SQLAllocHandle)(SQL_HANDLE_DBC, env.handle(), &mut handle) };
         if !succeeded(rc) {
-            return Err(GgsqlError::ReaderError(
-                "Failed to allocate ODBC connection handle".into(),
+            return Err(GgsqlError::reader(
+                "Failed to allocate ODBC connection handle",
             ));
         }
 
         let conn_wide = str_to_wide(conn_str)
-            .map_err(|_| GgsqlError::ReaderError("Connection string contains null byte".into()))?;
+            .map_err(|_| GgsqlError::reader("Connection string contains null byte"))?;
         let rc = unsafe {
             (f.SQLDriverConnectW)(
                 handle,
@@ -273,7 +273,7 @@ impl Connection {
         if !succeeded(rc) {
             let diag = extract_diagnostic(SQL_HANDLE_DBC, handle);
             unsafe { (f.SQLFreeHandle)(SQL_HANDLE_DBC, handle) };
-            return Err(GgsqlError::ReaderError(format!(
+            return Err(GgsqlError::reader(format!(
                 "ODBC connection failed: {}",
                 diag
             )));
@@ -291,8 +291,8 @@ impl Connection {
         let f = fns();
         let stmt_handle = alloc_stmt(self, "Failed to allocate statement")?;
 
-        let sql_wide = str_to_wide(sql)
-            .map_err(|_| GgsqlError::ReaderError("SQL string contains null byte".into()))?;
+        let sql_wide =
+            str_to_wide(sql).map_err(|_| GgsqlError::reader("SQL string contains null byte"))?;
         let rc = unsafe {
             (f.SQLExecDirectW)(stmt_handle, sql_wide.as_ptr(), sql_wide.len() as SqlInteger)
         };
@@ -307,10 +307,7 @@ impl Connection {
             _ => {
                 let diag = extract_diagnostic(SQL_HANDLE_STMT, stmt_handle);
                 unsafe { free_stmt(stmt_handle) };
-                return Err(GgsqlError::ReaderError(format!(
-                    "ODBC execute failed: {}",
-                    diag
-                )));
+                return Err(GgsqlError::reader(format!("ODBC execute failed: {}", diag)));
             }
         }
 
@@ -339,18 +336,15 @@ impl Connection {
         let f = fns();
         let stmt_handle = alloc_stmt(self, "Failed to allocate statement")?;
 
-        let sql_wide = str_to_wide(sql)
-            .map_err(|_| GgsqlError::ReaderError("SQL string contains null byte".into()))?;
+        let sql_wide =
+            str_to_wide(sql).map_err(|_| GgsqlError::reader("SQL string contains null byte"))?;
         let rc = unsafe {
             (f.SQLPrepareW)(stmt_handle, sql_wide.as_ptr(), sql_wide.len() as SqlInteger)
         };
         if !succeeded(rc) {
             let diag = extract_diagnostic(SQL_HANDLE_STMT, stmt_handle);
             unsafe { free_stmt(stmt_handle) };
-            return Err(GgsqlError::ReaderError(format!(
-                "ODBC prepare failed: {}",
-                diag
-            )));
+            return Err(GgsqlError::reader(format!("ODBC prepare failed: {}", diag)));
         }
 
         Ok(PreparedStatement {
@@ -634,10 +628,7 @@ pub fn sql_tables(
     if !succeeded(rc) {
         let diag = extract_diagnostic(SQL_HANDLE_STMT, stmt_handle);
         unsafe { free_stmt(stmt_handle) };
-        return Err(GgsqlError::ReaderError(format!(
-            "SQLTables failed: {}",
-            diag
-        )));
+        return Err(GgsqlError::reader(format!("SQLTables failed: {}", diag)));
     }
 
     Ok(Statement {
@@ -677,10 +668,7 @@ pub fn sql_columns(
     if !succeeded(rc) {
         let diag = extract_diagnostic(SQL_HANDLE_STMT, stmt_handle);
         unsafe { free_stmt(stmt_handle) };
-        return Err(GgsqlError::ReaderError(format!(
-            "SQLColumns failed: {}",
-            diag
-        )));
+        return Err(GgsqlError::reader(format!("SQLColumns failed: {}", diag)));
     }
 
     Ok(Statement {
@@ -691,9 +679,8 @@ pub fn sql_columns(
 fn str_to_odbc_wide(s: Option<&str>) -> Result<(Option<Vec<SqlWChar>>, SqlSmallInt)> {
     match s {
         Some(s) => {
-            let wide = str_to_wide(s).map_err(|_| {
-                GgsqlError::ReaderError("ODBC catalog argument contains null byte".into())
-            })?;
+            let wide = str_to_wide(s)
+                .map_err(|_| GgsqlError::reader("ODBC catalog argument contains null byte"))?;
             let len = wide.len() as SqlSmallInt;
             Ok((Some(wide), len))
         }

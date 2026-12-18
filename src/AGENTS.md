@@ -6,13 +6,14 @@ For ggsql language semantics, see [`/doc/syntax/`](../doc/syntax/). For Vega-Lit
 
 ## Entry points
 
-- **`lib.rs`** — library root. Declares modules, re-exports the headline types (`Plot`, `Layer`, `Geom`, `Scale`, `Mappings`, `AestheticValue`, `DataSource`, `Facet`, `FacetLayout`, `SqlExpression`, `DataFrame`, plus the table types `Table`, `SelectionItem`, `Spanner`, `ColumnSection`, `Format` and the resolved-layout types `TableLayout`, `TableRow`, `TableColumn`, `TableCell`, `TableCellKind`, `TableClass`), and defines `GgsqlError` + `Result`.
+- **`lib.rs`** — library root. Declares modules, re-exports the headline types (`Plot`, `Layer`, `Geom`, `Scale`, `Mappings`, `AestheticValue`, `DataSource`, `Facet`, `FacetLayout`, `SqlExpression`, `DataFrame`, plus the table types `Table`, `SelectionItem`, `Spanner`, `ColumnSection`, `Format` and the resolved-layout types `TableLayout`, `TableRow`, `TableColumn`, `TableCell`, `TableCellKind`, `TableClass`), and re-exports `GgsqlError` + `Result` from `error.rs`.
 
 ## Module map
 
 ```
 src/
 ├── lib.rs                      Library root
+├── error.rs                    GgsqlError + Result
 ├── array_util.rs, compute.rs    Arrow array helpers
 ├── dataframe.rs                 DataFrame wrapper around arrow RecordBatch
 ├── format.rs                    Label/number/date formatting
@@ -39,6 +40,7 @@ src/
 - `mod.rs` exposes `parse_query()` which builds a `Vec<Spec>` from a query string — one `Spec` per `VISUALISE`/`TABULATE` statement, in source order (`Spec::Table` for `TABULATE`, including its `TITLE`/`SPAN`/`FORMAT` clauses).
 - `source_tree.rs` is the parse-once wrapper: holds the tree-sitter `Tree`, source text, and language; offers a declarative query API (`find_node`, `find_text`, …) plus lazy `extract_sql()` / `extract_spec()` extractors (the latter covers both `VISUALISE` and `TABULATE`). It also handles the `VISUALISE FROM <source>` shorthand by injecting `SELECT * FROM <source>`.
 - `builder.rs` walks the CST and produces typed `Spec` values (`Plot`, boxed for size, or `Table`). This is where new grammar nodes become `Plot`/`Table` fields.
+- `diagnostics.rs` turns ERROR/MISSING nodes into user-facing parse messages with locations. It covers the spec side only; `SourceTree::validate()` returns what it finds (up to three). Its `diagnose_error` probes run in precedence order — a probe must decline any ERROR a later probe reports better — and are declared in dispatch order.
 - `sql.rs` extracts structure from SQL fragments over the parse tree.
 
 Grammar lives in [`/tree-sitter-ggsql/`](../tree-sitter-ggsql/) — when adding syntax, edit `grammar.js`, regenerate, then teach `builder.rs` about the new nodes.
@@ -66,6 +68,8 @@ Grammar lives in [`/tree-sitter-ggsql/`](../tree-sitter-ggsql/) — when adding 
 ### Validation vs execution
 
 `validate()` ([validate.rs](validate.rs)) runs every check possible with knowledge of the struct alone — no reader, no `DataFrame`, no `Labels`. Anything needing the query result's schema or sibling-clause context is execution's job, in `setup_*` functions under `execute/`.
+
+The same split holds at parse time: the grammar models only a subset of any SQL dialect, so SQL-side parse errors are not diagnosed and do not fail validation — broken SQL with a valid spec passes, and the reader reports it at execution.
 
 **Naming.** *Resolve* constructs or fills defaults; *validate* only checks. Bare `validate()` on a struct validates the struct's own state (`Plot::validate`, `Scale::validate`, `Projection::validate`, …) and takes no subject argument; `validate_<thing>(...)` validates external input against the struct's definitions (`Coord::validate_properties`, `Geom::validate_aesthetics`). Struct methods return terse messages; callers own context prefixes ("Layer 1:", "FACET:", "PROJECT:"). `Scale::validate` prefixes itself ("SCALE \<aesthetic\>:").
 

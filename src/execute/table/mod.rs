@@ -74,7 +74,7 @@ pub(crate) fn resolve_table_with_reader(
     let column_names = df.get_column_names();
     let spans = table
         .setup_spanners(&titles_map, &column_names)
-        .map_err(GgsqlError::ValidationError)?;
+        .map_err(GgsqlError::validation)?;
     // The shape both create_table_columns (SETTING) and apply_formatting
     // (LABEL) read from. Resolved after spans so a FORMAT column entry
     // can name a SPAN id in place of the columns it covers.
@@ -84,8 +84,8 @@ pub(crate) fn resolve_table_with_reader(
     // A `place => 'left'` facet keeps its columns as group stubs, so check
     // for body columns rather than emptiness.
     if columns.iter().all(|c| c.is_group_stub()) {
-        return Err(GgsqlError::ValidationError(
-            "TABULATE FACET covers every column: no body columns left to show".to_string(),
+        return Err(GgsqlError::validation(
+            "TABULATE FACET covers every column: no body columns left to show",
         ));
     }
     // Summaries compute on the raw values, before FORMAT stringifies them.
@@ -94,7 +94,7 @@ pub(crate) fn resolve_table_with_reader(
     // A separated facet collapses to one variable once its labels are
     // formatted; everything downstream sees a single-level facet.
     let (df, columns, facet) =
-        collapse_group_columns(df, columns, facet.as_ref()).map_err(GgsqlError::ValidationError)?;
+        collapse_group_columns(df, columns, facet.as_ref()).map_err(GgsqlError::validation)?;
     let layout = build_cells(
         &df,
         columns,
@@ -130,8 +130,8 @@ fn resolve_selection(df: DataFrame, selection: &[SelectionItem]) -> Result<DataF
             .filter(|remaining| remaining % n_wildcards == 0)
             .map(|remaining| remaining / n_wildcards)
             .ok_or_else(|| {
-                GgsqlError::ValidationError(
-                    "TABULATE selection resolved an unexpected number of SQL columns".to_string(),
+                GgsqlError::validation(
+                    "TABULATE selection resolved an unexpected number of SQL columns",
                 )
             })?;
 
@@ -179,7 +179,7 @@ fn resolve_selection(df: DataFrame, selection: &[SelectionItem]) -> Result<DataF
         .into_iter()
         .find(|name| !seen.insert(name.clone()))
     {
-        return Err(GgsqlError::ValidationError(format!(
+        return Err(GgsqlError::validation(format!(
             "TABULATE selection produces the column '{dup}' more than once: give each occurrence a distinct name"
         )));
     }

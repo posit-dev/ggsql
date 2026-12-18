@@ -242,16 +242,16 @@ impl Layer {
                     // Check if flipped version is present (mixed orientation case)
                     if self.mappings.contains_key(flipped) {
                         return Err(format!(
-                        "Layer '{}' has mixed position aesthetic orientations. \
-                         Found '{}' but expected '{}' to match the orientation of other aesthetics.",
-                        self.geom,
-                        translate(flipped),
-                        translate(missing)
-                    ));
+                            "Layer '{}' has mixed position aesthetic orientations. \
+                         Found {} but expected {} to match the orientation of other aesthetics.",
+                            self.geom,
+                            translate(flipped),
+                            translate(missing)
+                        ));
                     }
                     // Truly missing aesthetic
                     return Err(format!(
-                        "Layer '{}' mapping requires the aesthetic '{}' (or '{}').",
+                        "Layer '{}' mapping requires the aesthetic {} (or {}).",
                         self.geom,
                         translate(missing),
                         translate(flipped)
@@ -279,6 +279,15 @@ impl Layer {
 
         // Check if any unsupported mappings are present
         let mut extra = Vec::new();
+        // Suggestions are computed in user space: `supported` is keyed
+        // internally (pos1, pos2, …), which shares no characters with the
+        // user-facing names a typo is close to.
+        let supported_user_names: Vec<String> = supported
+            .iter()
+            .map(|s| context.map_internal_to_user(s))
+            .collect();
+        let supported_user_names: Vec<&str> =
+            supported_user_names.iter().map(String::as_str).collect();
 
         for (aesthetic, value) in &self.mappings.aesthetics {
             if is_facet_aesthetic(aesthetic) {
@@ -290,7 +299,14 @@ impl Layer {
                 continue;
             }
             if !supported.contains(aesthetic) {
-                extra.push(translate(aesthetic));
+                let mut display = translate(aesthetic);
+                if let Some(near) = crate::error::suggest(
+                    &context.map_internal_to_user(aesthetic),
+                    &supported_user_names,
+                ) {
+                    display.push_str(&format!(" (did you mean `{near}`?)"));
+                }
+                extra.push(display);
             }
         }
         if !extra.is_empty() {

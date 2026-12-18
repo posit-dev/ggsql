@@ -183,7 +183,7 @@ pub fn column_to_geometry(df: &DataFrame, name: &str) -> Result<Vec<Geometry>> {
     let array = df.column(name)?;
     let parse = |bytes: &[u8]| -> Result<Geometry> {
         Geometry::from_wkb(bytes)
-            .map_err(|e| GgsqlError::WriterError(format!("could not parse WKB geometry: {e:?}")))
+            .map_err(|e| GgsqlError::writer(format!("could not parse WKB geometry: {e:?}")))
     };
     (0..array.len())
         .map(|i| {
@@ -219,7 +219,7 @@ pub fn column_to_geometry(df: &DataFrame, name: &str) -> Result<Vec<Geometry>> {
                         .ok_or_else(|| geom_type_err("LargeUtf8"))?
                         .value(i),
                 )?),
-                other => Err(GgsqlError::WriterError(format!(
+                other => Err(GgsqlError::writer(format!(
                     "geometry column has unsupported type {other:?}; expected WKB (Binary)"
                 ))),
             }
@@ -228,7 +228,7 @@ pub fn column_to_geometry(df: &DataFrame, name: &str) -> Result<Vec<Geometry>> {
 }
 
 fn geom_type_err(kind: &str) -> GgsqlError {
-    GgsqlError::WriterError(format!("failed to read geometry column as {kind}"))
+    GgsqlError::writer(format!("failed to read geometry column as {kind}"))
 }
 
 /// Decode a hex-encoded WKB string (optionally `\x`-prefixed, as PostGIS emits
@@ -239,7 +239,7 @@ fn decode_hex_wkb(hex: &str) -> Result<Vec<u8>> {
         .step_by(2)
         .map(|i| {
             u8::from_str_radix(hex.get(i..i + 2).unwrap_or(""), 16)
-                .map_err(|_| GgsqlError::WriterError(format!("invalid hex in WKB at position {i}")))
+                .map_err(|_| GgsqlError::writer(format!("invalid hex in WKB at position {i}")))
         })
         .collect()
 }

@@ -109,7 +109,7 @@ fn prepare_layer_data(
     for (layer_idx, layer) in spec.layers.iter().enumerate() {
         let data_key = &layer_data_keys[layer_idx];
         let df = data.get(data_key).ok_or_else(|| {
-            GgsqlError::WriterError(format!(
+            GgsqlError::writer(format!(
                 "Missing data source '{}' for layer {}",
                 data_key,
                 layer_idx + 1
@@ -1095,7 +1095,7 @@ impl Writer for VegaLiteWriter {
         for (layer_idx, (layer, key)) in spec.layers.iter().zip(layer_data_keys.iter()).enumerate()
         {
             let df = data.get(key).ok_or_else(|| {
-                GgsqlError::WriterError(format!(
+                GgsqlError::writer(format!(
                     "Missing data source '{}' for layer {}",
                     key,
                     layer_idx + 1
@@ -1181,16 +1181,15 @@ impl Writer for VegaLiteWriter {
         vl_spec["config"] = theme;
 
         // 12. Serialize
-        serde_json::to_string_pretty(&vl_spec).map_err(|e| {
-            GgsqlError::WriterError(format!("Failed to serialize Vega-Lite JSON: {}", e))
-        })
+        serde_json::to_string_pretty(&vl_spec)
+            .map_err(|e| GgsqlError::writer(format!("Failed to serialize Vega-Lite JSON: {}", e)))
     }
 
     fn validate_plot(&self, spec: &Plot) -> Result<()> {
         // Check that we have at least one layer
         if spec.layers.is_empty() {
-            return Err(GgsqlError::ValidationError(
-                "VegaLiteWriter requires at least one layer".to_string(),
+            return Err(GgsqlError::validation(
+                "VegaLiteWriter requires at least one layer",
             ));
         }
 
@@ -1201,9 +1200,7 @@ impl Writer for VegaLiteWriter {
             // check otherwise
             layer
                 .validate_mapping(&spec.get_aesthetic_context(), true)
-                .map_err(|e| {
-                    GgsqlError::ValidationError(format!("Layer validation failed: {}", e))
-                })?;
+                .map_err(|e| GgsqlError::validation(format!("Layer validation failed: {}", e)))?;
             // Note: validate_settings() is already called during execution, before
             // internal parameters like "orientation" are set, so we don't call it here.
         }
@@ -2025,8 +2022,8 @@ mod tests {
         let result = writer.write_plot(&spec, &wrap_data(df));
         assert!(result.is_err());
         let err = result.unwrap_err();
-        assert!(err.to_string().contains("nonexistent"));
-        assert!(err.to_string().contains("does not exist"));
+        assert!(err.contains("nonexistent"));
+        assert!(err.contains("does not exist"));
     }
 
     #[test]

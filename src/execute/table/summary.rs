@@ -46,7 +46,7 @@ pub(super) fn setup_summaries(
     for summary in summaries {
         summary
             .validate_columns(&column_names)
-            .map_err(GgsqlError::ValidationError)?;
+            .map_err(GgsqlError::validation)?;
         resolved.push(Summary {
             settings: summary
                 .resolve_settings()
@@ -211,8 +211,8 @@ pub(super) fn compute_summaries(
         return Ok(Vec::new());
     }
     if rows.is_empty() {
-        return Err(GgsqlError::ValidationError(
-            "SUMMARISE: cannot summarise an empty table".to_string(),
+        return Err(GgsqlError::validation(
+            "SUMMARISE: cannot summarise an empty table",
         ));
     }
     // Chunks the clauses emit into: one contiguous range per group, then one
@@ -316,7 +316,7 @@ fn summary_frame(
             // setup_summaries' validate_columns guarantees presence; this
             // guards direct callers.
             let array = df.column(column).map_err(|_| {
-                GgsqlError::ValidationError(format!(
+                GgsqlError::validation(format!(
                     "SUMMARISE {}: no column '{column}' in the query result",
                     summary.operation
                 ))
@@ -459,7 +459,7 @@ fn format_summary_frame(
             } else {
                 crate::format::resolve_column_values(&array, label_spec)
             }
-            .map_err(GgsqlError::ValidationError)?;
+            .map_err(GgsqlError::validation)?;
             resolved
                 .remove(0)
                 .unwrap_or_else(|| value_to_string(&array, 0))
@@ -509,7 +509,7 @@ pub fn summary_stat(operation: &str, array: &ArrayRef, drop_nulls: bool) -> Resu
         _ => {}
     }
     let Some(kind) = ValueKind::of(array.data_type()) else {
-        return Err(GgsqlError::ValidationError(format!(
+        return Err(GgsqlError::validation(format!(
             "SUMMARISE {operation} requires a numeric, date or timestamp column, not {}",
             array.data_type()
         )));
@@ -544,7 +544,7 @@ fn fold_stat(operation: &str, values: Vec<f64>) -> Result<f64> {
         "p90" => quantile(values.clone(), 0.90),
         "p95" => quantile(values.clone(), 0.95),
         _ => {
-            return Err(GgsqlError::InternalError(format!(
+            return Err(GgsqlError::internal(format!(
                 "SUMMARISE operation '{operation}' is not implemented"
             )))
         }
@@ -600,7 +600,7 @@ impl ValueKind {
         );
         let duration = matches!(operation, "range" | "sdev" | "se" | "iqr");
         if !matches!(self, Self::Numeric) && !date_valued && !duration {
-            return Err(GgsqlError::ValidationError(format!(
+            return Err(GgsqlError::validation(format!(
                 "SUMMARISE {operation} does not support {}",
                 array.data_type()
             )));

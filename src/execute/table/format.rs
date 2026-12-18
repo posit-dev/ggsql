@@ -73,7 +73,7 @@ fn expand_format_columns(
     }
     for column in &columns {
         if !colnames.contains(column) {
-            return Err(GgsqlError::ValidationError(format!(
+            return Err(GgsqlError::validation(format!(
                 "FORMAT references unknown column '{column}'"
             )));
         }
@@ -104,7 +104,7 @@ pub(super) fn apply_formatting(
         if has_labels {
             let format = format.expect("has_labels implies a format");
             let resolved = crate::format::resolve_column_values(&array, &format.label_spec)
-                .map_err(|e| GgsqlError::ValidationError(format!("FORMAT column '{name}': {e}")))?;
+                .map_err(|e| GgsqlError::validation(format!("FORMAT column '{name}': {e}")))?;
 
             let display: Vec<Option<String>> = resolved
                 .into_iter()

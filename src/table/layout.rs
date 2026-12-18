@@ -872,7 +872,7 @@ impl TableLayout {
     fn validate_shape(&self) -> Result<()> {
         let row_extent = count_cell_rows(&self.cells);
         if self.rows.len() != row_extent {
-            return Err(GgsqlError::ValidationError(format!(
+            return Err(GgsqlError::validation(format!(
                 "Table layout has {} rows but its cells span {row_extent}",
                 self.rows.len()
             )));
@@ -880,7 +880,7 @@ impl TableLayout {
         if !self.cells.is_empty() {
             let col_extent = count_cell_cols(&self.cells);
             if self.columns.len() != col_extent {
-                return Err(GgsqlError::ValidationError(format!(
+                return Err(GgsqlError::validation(format!(
                     "Table layout has {} columns but its cells span {col_extent}",
                     self.columns.len()
                 )));
@@ -899,7 +899,7 @@ impl TableLayout {
             .filter_map(|(idx, row)| row.is_caption.then_some(idx))
             .collect();
         if caption_rows.len() > 1 {
-            return Err(GgsqlError::ValidationError(format!(
+            return Err(GgsqlError::validation(format!(
                 "Table layout has {} caption rows; at most one is allowed",
                 caption_rows.len()
             )));
@@ -911,23 +911,23 @@ impl TableLayout {
             .collect();
         if let Some(&caption_row) = caption_rows.first() {
             if self.rows[caption_row].is_header {
-                return Err(GgsqlError::ValidationError(
-                    "Table layout's caption row is also marked as a header row".to_string(),
+                return Err(GgsqlError::validation(
+                    "Table layout's caption row is also marked as a header row",
                 ));
             }
             if caption_row != self.nrow() - 1 {
-                return Err(GgsqlError::ValidationError(format!(
+                return Err(GgsqlError::validation(format!(
                     "Table layout's caption row is row {caption_row}, not its last row"
                 )));
             }
             if caption_cells.len() != 1 || caption_cells[0].top != caption_row {
-                return Err(GgsqlError::ValidationError(format!(
+                return Err(GgsqlError::validation(format!(
                     "Table layout's caption row (row {caption_row}) must be occupied by exactly one Caption cell"
                 )));
             }
         } else if !caption_cells.is_empty() {
-            return Err(GgsqlError::ValidationError(
-                "Table layout has a Caption cell but no caption row".to_string(),
+            return Err(GgsqlError::validation(
+                "Table layout has a Caption cell but no caption row",
             ));
         }
         Ok(())
@@ -941,7 +941,7 @@ impl TableLayout {
             (header_rows.last(), body_rows.first())
         {
             if max_header_row >= min_body_row {
-                return Err(GgsqlError::ValidationError(format!(
+                return Err(GgsqlError::validation(format!(
                     "Table layout renders headers and body as separate blocks, so every header \
                      row must sit above every body row; found a header row at {max_header_row} \
                      at or below a body row at {min_body_row}"
@@ -964,7 +964,7 @@ impl TableLayout {
             for row in cell.top..=cell.bottom {
                 for col in cell.left..=cell.right {
                     if let Some(existing_kind) = occupied.insert((row, col), cell.kind) {
-                        return Err(GgsqlError::ValidationError(format!(
+                        return Err(GgsqlError::validation(format!(
                             "Table layout has a {existing_kind} cell and a {} cell clashing at row {row}, column {col}",
                             cell.kind
                         )));
@@ -1589,8 +1589,9 @@ mod assembly_tests {
         ];
 
         let error = layout(cells).validate().unwrap_err();
-        assert!(matches!(error, GgsqlError::ValidationError(msg)
-            if msg.contains("row 0, column 0") && msg.contains("body cell and a body cell")));
+        assert!(matches!(error, GgsqlError::ValidationError(_)));
+        assert!(error.contains("row 0, column 0"));
+        assert!(error.contains("body cell and a body cell"));
     }
 
     #[test]
@@ -1605,7 +1606,7 @@ mod assembly_tests {
         ];
 
         let error = layout(cells).validate().unwrap_err();
-        assert!(matches!(error, GgsqlError::ValidationError(msg)
-            if msg.contains("column label cell and a spanner cell")));
+        assert!(matches!(error, GgsqlError::ValidationError(_)));
+        assert!(error.contains("column label cell and a spanner cell"));
     }
 }
