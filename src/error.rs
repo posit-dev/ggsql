@@ -50,13 +50,16 @@ pub struct ErrorContext {
 }
 
 /// Main library error type
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum GgsqlError {
     ParseError(String, ErrorContext),
     ValidationError(String),
     ReaderError(String),
     WriterError(String),
     InternalError(String),
+    /// Several failures reported together, each keeping its own kind and
+    /// location.
+    Multiple(Vec<GgsqlError>),
 }
 
 impl GgsqlError {
@@ -100,20 +103,31 @@ impl GgsqlError {
         GgsqlError::InternalError(message.into())
     }
 
+    /// Several errors as one value, each keeping its own kind and location.
+    pub fn multiple(errors: Vec<GgsqlError>) -> Self {
+        GgsqlError::Multiple(errors)
+    }
+
     /// Whether the error message contains `needle` — a test assertion helper.
     #[cfg(test)]
     pub(crate) fn contains(&self, needle: &str) -> bool {
         self.message().contains(needle)
     }
 
-    /// The error message, without the variant's display prefix.
-    pub fn message(&self) -> &str {
+    /// The error message, without the variant's display prefix. For a
+    /// `Multiple`, the joined plain messages.
+    pub fn message(&self) -> String {
         match self {
             GgsqlError::ParseError(m, _)
             | GgsqlError::ValidationError(m)
             | GgsqlError::ReaderError(m)
             | GgsqlError::WriterError(m)
-            | GgsqlError::InternalError(m) => m,
+            | GgsqlError::InternalError(m) => m.clone(),
+            GgsqlError::Multiple(errors) => errors
+                .iter()
+                .map(|e| e.message())
+                .collect::<Vec<_>>()
+                .join("\n"),
         }
     }
 }
@@ -126,6 +140,17 @@ impl std::fmt::Display for GgsqlError {
             GgsqlError::ReaderError(_) => ("Data source error", None),
             GgsqlError::WriterError(_) => ("Output generation error", None),
             GgsqlError::InternalError(_) => ("Internal error", None),
+            GgsqlError::Multiple(errors) => {
+                return write!(
+                    f,
+                    "Multiple errors:\n{}",
+                    errors
+                        .iter()
+                        .map(|e| format!("- {e}"))
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                )
+            }
         };
         match location {
             Some(loc) => write!(f, "{}: {} (at {})", kind, self.message(), loc),
@@ -179,3 +204,21 @@ fn edit_distance(a: &str, b: &str, max: usize) -> Option<usize> {
 }
 
 pub type Result<T> = std::result::Result<T, GgsqlError>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_multiple_keeps_each_errors_kind_and_location() {
+        let e = GgsqlError::multiple(vec![
+            GgsqlError::parse_location("first", 0..0, 4..4),
+            GgsqlError::validation("second"),
+        ]);
+        assert_eq!(
+            e.to_string(),
+            "Multiple errors:\n- Parse error: first (at line 1, column 5)\n- Validation error: second"
+        );
+        assert_eq!(e.message(), "first\nsecond");
+    }
+}

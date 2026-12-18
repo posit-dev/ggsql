@@ -91,18 +91,19 @@ impl Diagnostics {
         &self.warnings
     }
 
-    /// `Err` with the joined error messages when invalid, `Ok` when valid.
+    /// `Err` when invalid, `Ok` when valid. A single error is returned
+    /// as-is; several are joined into a `Multiple`, so each keeps its kind
+    /// and location.
     pub fn check(&self) -> Result<(), GgsqlError> {
         if self.valid() {
             return Ok(());
         }
-        let message = self
-            .errors
-            .iter()
-            .map(|e| e.message())
-            .collect::<Vec<_>>()
-            .join("\n");
-        Err(GgsqlError::validation(message))
+        match self.errors.as_slice() {
+            // A single error keeps its kind and location; several go out as
+            // a `Multiple`, which preserves each one.
+            [only] => Err(only.clone()),
+            _ => Err(GgsqlError::multiple(self.errors.clone())),
+        }
     }
 
     /// Merge another step's diagnostics into this one.

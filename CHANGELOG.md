@@ -17,10 +17,9 @@
 
 ### Changed
 
-- The Jupyter kernel now reports cell failures under a typed error name —
-  `ParseError`, `ValidationError`, `ReaderError`, `WriterError` — instead of
-  the generic `ExecutionError`, so the error header in the notebook or console
-  says what kind of failure it was.
+- **Breaking** `GgsqlError` gained a `Multiple` variant for reporting several
+  errors as one value, each keeping its own kind and location; validation no
+  longer flattens a failing query's errors into one message.
 - **Breaking** query validation has been reworked to only parse the full query
   once. Generally, it has become more strict and no longer muffles errors
   about misspecified aesthetics.
