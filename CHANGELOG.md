@@ -49,6 +49,10 @@
 
 ### Fixed
 
+- The Jupyter kernel's statement-completeness check (what decides whether the
+  console executes or waits on the continuation prompt) now ignores `--` and
+  `/* */` comments. A comment mentioning `VISUALISE` or containing an
+  unmatched quote no longer leaves a runnable statement stuck on `...` (#648).
 - The ODBC reader now speaks the wide (UTF-16) ODBC API for all text —
   connection strings, SQL statements, bound parameters, column names,
   diagnostics and fetched text values — instead of passing UTF-8 bytes
