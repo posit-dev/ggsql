@@ -1,9 +1,8 @@
-//! `TABULATE FORMAT` resolution: `setup_formats` validates `SETTING`
-//! parameters and reshapes the per-clause formats into one `Format` per
-//! column, `apply_formatting` replaces a column's values with their display
-//! text (`LABEL`, or the float display precision from `display_decimals`),
-//! and `resolve_column_properties` resolves a column's `SETTING` display
-//! properties.
+//! `TABULATE FORMAT` resolution: `setup_formats` reshapes the per-clause
+//! formats into one `Format` per column, `apply_formatting` replaces a
+//! column's values with their display text (`LABEL`, or the float display
+//! precision from `display_decimals`), and `resolve_column_properties`
+//! resolves a column's `SETTING` display properties.
 
 use std::collections::HashMap;
 
@@ -15,21 +14,14 @@ use crate::plot::{ParameterValue, Parameters};
 use crate::table::standardise_hjust;
 use crate::{ColumnSection, DataFrame, Format, GgsqlError, Result, Spanner};
 
-/// Validate every FORMAT's `SETTING` parameters, then reshape `formats`
-/// into one `Format` per column it covers. `spans` must already be resolved
-/// (`Table::setup_spanners`) — a name matching a SPAN id expands to that
-/// span's columns.
+/// Reshape `formats` into one `Format` per column it covers. `spans` must
+/// already be resolved (`Table::setup_spanners`) — a name matching a SPAN id
+/// expands to that span's columns. Assumes `Table::validate` already ran.
 pub(super) fn setup_formats(
     df: &DataFrame,
     formats: &[Format],
     spans: &[Spanner],
 ) -> Result<HashMap<String, Format>> {
-    for (idx, format) in formats.iter().enumerate() {
-        format
-            .validate_settings()
-            .map_err(|e| GgsqlError::ValidationError(format!("FORMAT {}: {}", idx + 1, e)))?;
-    }
-
     // One `Format` per column; clauses naming the same column merge
     // (`Format::merge`), with the later clause winning per field.
     let colnames = df.get_column_names();
@@ -49,7 +41,7 @@ pub(super) fn setup_formats(
     }
 
     // A column no clause claimed a section for resolves to the body.
-    // Settings were validated per clause above, so post-merge only fills
+    // Settings were validated by Table::validate, so post-merge only fills
     // defaults.
     for format in resolved.values_mut() {
         format.settings = format.with_default_settings();

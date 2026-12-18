@@ -32,6 +32,10 @@ impl GeomTrait for Path {
         }
     }
 
+    fn preserves_row_order(&self) -> bool {
+        true
+    }
+
     fn default_params(&self) -> &'static [ParamDefinition] {
         const PARAMS: &[ParamDefinition] = &[
             ParamDefinition {

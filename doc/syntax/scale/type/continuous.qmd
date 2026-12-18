@@ -167,6 +167,7 @@ The following settings are recognised by continuous scales:
 * `minor_breaks`: Placement of the minor breaks that fall between the breaks, as described in [the section on minor breaks](#minor-breaks). Either a scalar (whole number >= 0) giving the number of minor breaks *per interval between two breaks*, an array of values to place them at, or (for temporal transformations) an interval. Use `minor_breaks => 0` to remove them. Defaults to a value chosen by the transformation.
 * `pretty`: A boolean indicating which algorithm to use for automatic calculation of breaks as described in [the section on breaks](#breaks). Defaults to `true`.
 * `reverse`: A boolean indicating whether the scale direction should be reversed. Defaults to `false`.
+* `missing` (not available for `x`/`y`): The output value missing (`null`) data should be mapped to, in the same terms as the scale's output range — e.g. `missing => 'gray'` on a colour scale. Unset by default, which leaves missing values unmapped.
 
 ### Examples
 

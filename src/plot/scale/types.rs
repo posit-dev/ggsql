@@ -118,6 +118,74 @@ impl Scale {
         }
     }
 
+    /// Whether the scale has an explicit Continuous type.
+    pub fn is_continuous(&self) -> bool {
+        self.scale_type
+            .as_ref()
+            .is_some_and(|t| t.scale_type_kind() == super::scale_type::ScaleTypeKind::Continuous)
+    }
+
+    /// Whether the scale has an explicit Discrete, Ordinal, or Binned type.
+    pub fn is_discrete(&self) -> bool {
+        use super::scale_type::ScaleTypeKind::{Binned, Discrete, Ordinal};
+        self.scale_type
+            .as_ref()
+            .is_some_and(|t| matches!(t.scale_type_kind(), Discrete | Ordinal | Binned))
+    }
+
+    /// Validate everything checkable without the query result's schema.
+    /// Returns one message per problem found, prefixed with the user-facing
+    /// aesthetic name (scale aesthetics are internal by validation time).
+    pub fn validate(&self, aesthetic_context: &crate::plot::AestheticContext) -> Vec<String> {
+        let mut errors = Vec::new();
+        let display = aesthetic_context.map_internal_to_user(&self.aesthetic);
+
+        // Facets subdivide the panel into discrete groups, so a Continuous
+        // scale on one is meaningless.
+        if self.is_continuous() && super::is_facet_aesthetic(&self.aesthetic) {
+            errors.push(format!(
+                "SCALE {display}: facet variables require Discrete or Binned scales, got Continuous. \
+                 Use SCALE BINNED {display} to bin continuous data."
+            ));
+        }
+
+        // A string value for `breaks` or `minor_breaks` is only meaningful as
+        // a temporal interval (`'month'`, `'2 months'`), so an unparseable
+        // string is a typo — report it rather than silently falling back to
+        // default breaks.
+        for setting in ["breaks", "minor_breaks"] {
+            if let Some(ParameterValue::String(value)) = self.properties.get(setting) {
+                if super::breaks::parse_temporal_interval(value).is_none() {
+                    errors.push(format!(
+                        "SCALE {display}: invalid temporal interval '{value}' for setting \
+                         '{setting}': expected a calendar unit (second, minute, hour, day, \
+                         week, month, year), optionally preceded by a whole number, \
+                         e.g. '2 months'"
+                    ));
+                }
+            }
+        }
+
+        // Only an explicit type's checks can run without data; an inferred
+        // type's stay at execution. Execution recomputes the resolved values,
+        // so only the errors are kept.
+        let Some(scale_type) = &self.scale_type else {
+            return errors;
+        };
+        if let Err(e) = scale_type.resolve_properties(&self.aesthetic, &self.properties) {
+            errors.push(format!("SCALE {display}: {e}"));
+        }
+        if let Some(transform) = &self.transform {
+            if let Err(e) =
+                scale_type.resolve_transform(&self.aesthetic, Some(transform), None, None)
+            {
+                errors.push(format!("SCALE {display}: {e}"));
+            }
+        }
+
+        errors
+    }
+
     /// Whether the scale's domain consists solely of the stat-dummy sentinel.
     ///
     /// Dummy scales are injected when a stat requires a position channel that
@@ -128,6 +196,13 @@ impl Scale {
             self.input_range.as_deref(),
             Some([ArrayElement::String(s)]) if s == &crate::naming::stat_column("dummy")
         )
+    }
+
+    /// The output value missing data maps to (`SETTING missing => ...`,
+    /// ggplot2's `na.value`), or `None` when unset — which an explicit
+    /// `missing => null` also means.
+    pub fn missing_value(&self) -> Option<&ParameterValue> {
+        self.properties.get("missing").filter(|v| !v.is_null())
     }
 
     /// Numeric break positions (after resolution).
@@ -435,6 +510,67 @@ mod tests {
     }
 
     // =========================================================================
+    // validate()
+    // =========================================================================
+
+    fn ctx() -> crate::plot::AestheticContext {
+        crate::plot::AestheticContext::from_static(&["x", "y"], &["panel"])
+    }
+
+    #[test]
+    fn validate_rejects_a_continuous_scale_on_a_facet() {
+        let mut scale = Scale::new("facet1");
+        scale.scale_type = Some(ScaleType::continuous());
+
+        let errors = scale.validate(&ctx());
+        assert!(errors
+            .iter()
+            .any(|e| e.contains("SCALE panel: facet variables require Discrete or Binned scales")));
+    }
+
+    #[test]
+    fn validate_rejects_a_transform_incompatible_with_the_explicit_type() {
+        let mut scale = Scale::new("pos1");
+        scale.scale_type = Some(ScaleType::discrete());
+        scale.transform = Some(Transform::log());
+
+        let errors = scale.validate(&ctx());
+        assert!(errors
+            .iter()
+            .any(|e| e.contains("SCALE x: discrete scale transform should be")));
+    }
+
+    #[test]
+    fn validate_rejects_properties_incompatible_with_the_explicit_type() {
+        // expand is position-only; oob is not a discrete-scale property.
+        let mut scale = Scale::new("fill");
+        scale.scale_type = Some(ScaleType::continuous());
+        scale.properties = crate::params! { "expand" => 0.1 };
+        assert!(scale
+            .validate(&ctx())
+            .iter()
+            .any(|e| e.contains("SCALE fill: expand is only valid for position aesthetics")));
+
+        let mut scale = Scale::new("pos1");
+        scale.scale_type = Some(ScaleType::discrete());
+        scale.properties = crate::params! { "oob" => "drop" };
+        assert!(scale
+            .validate(&ctx())
+            .iter()
+            .any(|e| e.contains("SCALE x: discrete scale property should be")));
+    }
+
+    #[test]
+    fn validate_accepts_a_valid_explicit_type() {
+        let mut scale = Scale::new("pos1");
+        scale.scale_type = Some(ScaleType::continuous());
+        scale.transform = Some(Transform::log());
+        scale.properties = crate::params! { "breaks" => 5.0 };
+
+        assert!(scale.validate(&ctx()).is_empty());
+    }
+
+    // =========================================================================
     // Continuous
     // =========================================================================
 
@@ -528,6 +664,56 @@ mod tests {
         );
         assert_eq!(s.numeric_breaks(), vec![20.0, 40.0]);
         assert_eq!(s.numeric_domain(), Some((10.0, 50.0)));
+    }
+
+    // =========================================================================
+    // validate(): temporal intervals in breaks
+    // =========================================================================
+
+    #[test]
+    fn validate_accepts_a_temporal_interval() {
+        let mut s = continuous_scale((0.0, 100.0), vec![]);
+        s.properties.insert(
+            "breaks".to_string(),
+            ParameterValue::String("2 months".to_string()),
+        );
+        s.properties.insert(
+            "minor_breaks".to_string(),
+            ParameterValue::String("week".to_string()),
+        );
+        assert!(s.validate(&ctx()).is_empty());
+    }
+
+    #[test]
+    fn validate_accepts_non_string_breaks() {
+        let mut s = continuous_scale((0.0, 100.0), vec![25.0, 50.0, 75.0]);
+        s.properties
+            .insert("minor_breaks".to_string(), ParameterValue::Number(4.0));
+        assert!(s.validate(&ctx()).is_empty());
+    }
+
+    #[test]
+    fn validate_rejects_a_misspelled_interval() {
+        let mut s = continuous_scale((0.0, 100.0), vec![]);
+        s.properties.insert(
+            "breaks".to_string(),
+            ParameterValue::String("2 moths".to_string()),
+        );
+        let errors = s.validate(&ctx());
+        assert!(errors
+            .iter()
+            .any(|e| e.contains("SCALE x: invalid temporal interval '2 moths'")));
+    }
+
+    #[test]
+    fn validate_rejects_an_invalid_minor_breaks_interval() {
+        let mut s = continuous_scale((0.0, 100.0), vec![]);
+        s.properties.insert(
+            "minor_breaks".to_string(),
+            ParameterValue::String("fortnight".to_string()),
+        );
+        let errors = s.validate(&ctx());
+        assert!(errors.iter().any(|e| e.contains("minor_breaks")));
     }
 
     // =========================================================================
