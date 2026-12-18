@@ -18,6 +18,12 @@
   QuestDB) would fail at query time after a successful connect, so dispatch
   falls through to ODBC directly. Live CI legs cover the container-available
   members.
+- The line, path, area, ribbon and polygon layers accept an
+  `interpolate` setting selecting how their vertices are connected:
+  `'linear'` (the default, straight segments), `'bspline'` (an approximating
+  B-spline), `'s9'`, or `'catmull-rom'` (splines passing through every
+  point). The plot renderer fits each family with its own spline geom; the
+  Vega-Lite writer maps them onto its closest mark interpolations.
 - `SCALE` settings `breaks` and `minor_breaks` now reject invalid temporal
   interval strings (e.g. `'2 moths'`) with a validation error, instead of
   silently falling back to default breaks (#596).
