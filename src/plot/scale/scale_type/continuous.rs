@@ -146,6 +146,7 @@ impl ScaleTypeTrait for Continuous {
                 default: DefaultParamValue::Boolean(true),
                 constraint: ParamConstraint::boolean(),
             },
+            super::MISSING_PROPERTY,
         ];
         PARAMS
     }

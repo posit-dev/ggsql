@@ -33,11 +33,10 @@
 
 use std::collections::HashMap;
 
-use crate::execute::{prepare_data_with_reader, resolve_table_with_reader};
-use crate::parser::{self, SourceTree};
+use crate::execute::{prepare_plot_data, resolve_table_with_reader};
 use crate::plot::{CastTargetType, Plot};
 use crate::table::TableLayout;
-use crate::validate::{validate, ValidationWarning};
+use crate::validate::{validate, QueryOutcome, ResolvedQuery, ValidationWarning};
 use crate::{naming, DataFrame, GgsqlError, Result, Spec};
 
 // =============================================================================
@@ -1200,7 +1199,8 @@ pub(crate) fn create_table_sql(
 /// Normalize a query-result batch to the types downstream ggsql code
 /// standardizes on: Decimal128 columns become Float64 (typed accessors are
 /// numeric) and the string family (LargeUtf8, Utf8View) becomes plain Utf8
-/// (typed accessors standardize on `StringArray`). One conversion point at
+/// (typed accessors standardize on `StringArray`), and every Time unit becomes
+/// Time64(Nanosecond). One conversion point at
 /// the reader boundary beats teaching every consumer about these types.
 ///
 /// Zero-cost when no column needs conversion.
@@ -1208,7 +1208,7 @@ pub(crate) fn create_table_sql(
 pub(crate) fn normalize_result_batch(
     batch: arrow::record_batch::RecordBatch,
 ) -> Result<arrow::record_batch::RecordBatch> {
-    use arrow::datatypes::{DataType, Field, Schema};
+    use arrow::datatypes::{DataType, Field, Schema, TimeUnit};
     use arrow::record_batch::RecordBatch;
     use std::sync::Arc;
 
@@ -1219,6 +1219,11 @@ pub(crate) fn normalize_result_batch(
         // JDBC-style drivers (e.g. the Druid Foundry driver) surface DATE
         // as Date64; Date32 is the date type the whole pipeline keys on.
         DataType::Date64 => Some(DataType::Date32),
+        // Backends pick their own Time unit (DuckDB: Microseconds); the
+        // pipeline reads times as Time64(Nanoseconds) (#515).
+        DataType::Time32(_) | DataType::Time64(TimeUnit::Microsecond) => {
+            Some(DataType::Time64(TimeUnit::Nanosecond))
+        }
         _ => None,
     };
     if !schema
@@ -1479,6 +1484,62 @@ mod helper_tests {
             .downcast_ref::<arrow::array::Date32Array>()
             .expect("Date64 should normalize to Date32");
         assert_eq!(col.value(0), 19000);
+        assert!(col.is_null(1));
+    }
+
+    #[test]
+    fn normalize_result_batch_casts_time64_micros_to_nanos() {
+        // DuckDB's TIME arrives as Time64(Microsecond); the pipeline reads
+        // times as Time64(Nanosecond) (#515).
+        let schema = Arc::new(Schema::new(vec![Field::new(
+            "t",
+            DataType::Time64(arrow::datatypes::TimeUnit::Microsecond),
+            true,
+        )]));
+        let eight_am_us = 8 * 3_600 * 1_000_000_i64;
+        let batch = RecordBatch::try_new(
+            schema,
+            vec![Arc::new(arrow::array::Time64MicrosecondArray::from(vec![
+                Some(eight_am_us),
+                None,
+            ]))],
+        )
+        .unwrap();
+
+        let out = normalize_result_batch(batch).unwrap();
+        let col = out
+            .column(0)
+            .as_any()
+            .downcast_ref::<arrow::array::Time64NanosecondArray>()
+            .expect("Time64(Microsecond) should normalize to Time64(Nanosecond)");
+        assert_eq!(col.value(0), eight_am_us * 1_000);
+        assert!(col.is_null(1));
+    }
+
+    #[test]
+    fn normalize_result_batch_casts_time32_millis_to_time64_nanos() {
+        let schema = Arc::new(Schema::new(vec![Field::new(
+            "t",
+            DataType::Time32(arrow::datatypes::TimeUnit::Millisecond),
+            true,
+        )]));
+        let eight_am_ms = 8 * 3_600 * 1_000_i32;
+        let batch = RecordBatch::try_new(
+            schema,
+            vec![Arc::new(arrow::array::Time32MillisecondArray::from(vec![
+                Some(eight_am_ms),
+                None,
+            ]))],
+        )
+        .unwrap();
+
+        let out = normalize_result_batch(batch).unwrap();
+        let col = out
+            .column(0)
+            .as_any()
+            .downcast_ref::<arrow::array::Time64NanosecondArray>()
+            .expect("Time32(Millisecond) should normalize to Time64(Nanosecond)");
+        assert_eq!(col.value(0), eight_am_ms as i64 * 1_000_000);
         assert!(col.is_null(1));
     }
 
@@ -1896,23 +1957,23 @@ pub struct ColumnInfo {
     pub data_type: String,
 }
 
-/// Resolve a VISUALISE query into a `ResolvedPlot`.
+/// Resolve the VISUALISE spec of a `validate()`d query into a `ResolvedPlot`.
 ///
 /// This is the Plot-side counterpart to `execute::resolve_table_with_reader`
 /// — see that function's doc comment for how the two relate.
-pub fn resolve_plot_with_reader(reader: &dyn Reader, query: &str) -> Result<ResolvedPlot> {
-    let validated = validate(query)?;
-    // No early return on invalid here: plot validation runs before the
-    // execution-time transforms (e.g. the rule geom's setup_layer hook moving
-    // a SETTING intercept into mappings), so it has false positives.
-    let warnings: Vec<ValidationWarning> = validated.warnings().to_vec();
+pub(crate) fn resolve_plot_with_reader(
+    reader: &dyn Reader,
+    resolved: ResolvedQuery,
+) -> Result<ResolvedPlot> {
+    let warnings: Vec<ValidationWarning> = resolved.warnings().to_vec();
+    let prepared_data = prepare_plot_data(resolved, reader)?;
 
-    let prepared_data = prepare_data_with_reader(query, reader)?;
-
-    let plot =
-        prepared_data.specs.into_iter().next().ok_or_else(|| {
-            GgsqlError::ValidationError("No visualization spec found".to_string())
-        })?;
+    // prepare_plot_data always returns exactly one spec.
+    let plot = prepared_data
+        .specs
+        .into_iter()
+        .next()
+        .expect("prepare_plot_data returns one spec");
 
     Ok(ResolvedPlot::new(
         plot,
@@ -1930,21 +1991,29 @@ pub fn resolve_plot_with_reader(reader: &dyn Reader, query: &str) -> Result<Reso
 /// bound on `execute`). Dispatches to the Plot or Table pipeline depending on
 /// which kind of `Spec` the query's first statement is.
 pub fn execute_with_reader(reader: &dyn Reader, query: &str) -> Result<ResolvedSpec> {
-    let source_tree = SourceTree::new(query)?;
-    source_tree.validate()?;
-    let specs = parser::build_ast(&source_tree)?;
+    let resolved = validate(query);
+    resolved.diagnostics.check()?;
 
-    match specs.into_iter().next() {
-        Some(Spec::Table(_)) => {
-            let resolved = resolve_table_with_reader(query, reader)?;
-            Ok(ResolvedSpec::Table(Box::new(resolved)))
+    // `Failed` only accompanies a diagnostics error, which check() returned.
+    let QueryOutcome::Resolved { specs, .. } = &resolved.outcome else {
+        unreachable!("diagnostics checked")
+    };
+
+    let first_is_table = match specs.first() {
+        Some(Spec::Table(_)) => true,
+        Some(Spec::Plot(_)) => false,
+        None => {
+            return Err(GgsqlError::ValidationError(
+                "No VISUALISE or TABULATE statement found in query".to_string(),
+            ))
         }
-        Some(Spec::Plot(_)) => {
-            let resolved = resolve_plot_with_reader(reader, query)?;
-            Ok(ResolvedSpec::Plot(Box::new(resolved)))
-        }
-        None => Err(GgsqlError::ValidationError(
-            "No VISUALISE or TABULATE statement found in query".to_string(),
-        )),
+    };
+
+    if first_is_table {
+        let resolved = resolve_table_with_reader(resolved, reader)?;
+        Ok(ResolvedSpec::Table(Box::new(resolved)))
+    } else {
+        let resolved = resolve_plot_with_reader(reader, resolved)?;
+        Ok(ResolvedSpec::Plot(Box::new(resolved)))
     }
 }

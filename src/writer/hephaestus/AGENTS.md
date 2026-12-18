@@ -361,6 +361,15 @@ registers nothing rather than fabricating a scale.
   domain, the breaks, the bin edges, and the order a legend lists its keys in all
   stay as ggsql resolved them. VL's `reverse` flips the range rather than the
   domain too, so both writers order a reversed legend the same way.
+- **`missing` becomes the scale's `na_value`** (ggplot2's `na.value` semantics):
+  ggsql resolves the property and rejects it on position aesthetics, and
+  `build_scale` converts it per `RangeKind` (a colour string to `Color`, a
+  linetype name to a dash pattern, …) into output space, where hephaestus
+  returns it for `Null` / NaN input and for a value outside a categorical
+  domain. For a categorical scale `build_scale` also drops the null level from
+  the domain it registers, or the sentinel below would match it and take a
+  range slot instead of falling through to `na_value` — unless the null came
+  from an explicit FROM, which claims its slot and wins over `missing`.
 - **Linetypes go through core's `linetype_to_stroke_dash`**, not hephaestus's
   builtins by name: ggsql resolves an ordinal linetype range to ggplot2-style hex
   patterns, and core's parser is what VL uses, so routing through it is what keeps

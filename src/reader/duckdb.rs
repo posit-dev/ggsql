@@ -185,6 +185,17 @@ impl DuckDBReader {
                 ))
             })?;
 
+        // DuckDB's documentation describes ICU as built in, but the bundled
+        // build ships extension-free, so timestamptz arithmetic, AT TIME ZONE
+        // and locale collations fail out of the box. Load ICU when already
+        // installed; otherwise install it once (cached in the user's DuckDB
+        // extension directory for later connections). Failures are ignored so
+        // offline machines degrade to the extension-free behaviour.
+        if conn.execute("LOAD icu", params![]).is_err() {
+            let _ = conn.execute("INSTALL icu", params![]);
+            let _ = conn.execute("LOAD icu", params![]);
+        }
+
         conn.register_table_function::<ArrowVTab>("arrow")
             .map_err(|e| {
                 GgsqlError::ReaderError(format!("Failed to register arrow function: {}", e))
@@ -488,6 +499,31 @@ mod tests {
             .unwrap()
             .to_string();
         assert!(err.contains("needs a value"), "got: {err}");
+    }
+
+    #[test]
+    fn test_icu_loaded_on_open() {
+        let reader = DuckDBReader::from_connection_string("duckdb://memory").unwrap();
+
+        // ICU may be unavailable on a fully offline machine that has never
+        // installed it; the connection still opens in that case.
+        let df = reader
+            .execute_sql("SELECT loaded FROM duckdb_extensions() WHERE extension_name = 'icu'")
+            .unwrap();
+        let arr = df
+            .inner()
+            .column(0)
+            .as_any()
+            .downcast_ref::<arrow::array::BooleanArray>()
+            .unwrap();
+        if !arr.value(0) {
+            return;
+        }
+
+        // With ICU loaded, timestamptz arithmetic resolves.
+        reader
+            .execute_sql("SELECT TIMESTAMPTZ '2026-10-14 05:00:00+00' - INTERVAL 1 MONTH")
+            .unwrap();
     }
 
     #[test]

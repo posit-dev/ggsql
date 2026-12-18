@@ -285,12 +285,6 @@ pub fn build_ast(source: &SourceTree) -> Result<Vec<Spec>> {
         specs.push(spec);
     }
 
-    if specs.is_empty() {
-        return Err(GgsqlError::ParseError(
-            "No VISUALISE or TABULATE statements found in query".to_string(),
-        ));
-    }
-
     Ok(specs)
 }
 
@@ -584,7 +578,7 @@ fn build_summarise_clause(node: &Node, source: &SourceTree) -> Result<Summary> {
 fn build_format_clause(node: &Node, source: &SourceTree) -> Result<Format> {
     let target = parse_format_target_identifier(node, source)?;
 
-    let wildcard = source.find_node(node, "(wildcard_mapping) @w").is_some();
+    let wildcard = source.has_node(node, &["wildcard_mapping"]);
     let columns = match source.find_node(node, "(column_list) @cols") {
         Some(columns_node) => parse_column_list(&columns_node, source)?,
         // Grammar guarantees a wildcard when there is no column list;
@@ -1383,9 +1377,6 @@ fn build_project(node: &Node, source: &SourceTree) -> Result<Projection> {
             .collect()
     };
 
-    // Validate properties for this coord type
-    validate_project_properties(&coord, coord_type_name.as_deref(), &properties)?;
-
     Ok(Projection {
         coord,
         aesthetics,
@@ -1450,25 +1441,15 @@ fn parse_single_project_property(
     Ok((prop_name, prop_value))
 }
 
-/// Validate that properties are valid for the given coord type
-fn validate_project_properties(
-    coord: &Coord,
-    coord_type_name: Option<&str>,
-    properties: &Parameters,
-) -> Result<()> {
-    coord
-        .resolve_properties(coord_type_name, properties)
-        .map_err(GgsqlError::ParseError)?;
-    Ok(())
-}
-
 fn parse_coord_system(name: Option<&str>, properties: &Parameters) -> Result<Coord> {
     use crate::plot::projection::coord::map_projections::NAMED_PROJECTIONS;
     match name {
         Some("cartesian") | None => Ok(Coord::cartesian()),
         Some("polar") => Ok(Coord::polar()),
-        Some("crs") => Ok(Coord::map("crs", properties)),
-        Some(n) if NAMED_PROJECTIONS.contains(&n) => Ok(Coord::map(n, properties)),
+        Some("crs") => Coord::map("crs", properties).map_err(GgsqlError::ParseError),
+        Some(n) if NAMED_PROJECTIONS.contains(&n) => {
+            Coord::map(n, properties).map_err(GgsqlError::ParseError)
+        }
         Some(n) => Err(GgsqlError::ParseError(format!("Unknown coord type: {}", n))),
     }
 }
@@ -2160,6 +2141,7 @@ mod tests {
             PROJECT TO mercator SETTING target => '+proj=custom'
         "#;
 
+        // A named projection + target is rejected at coord construction
         let result = parse_test_query(query);
         assert!(result.is_err());
         let err = result.unwrap_err().to_string();
@@ -4189,7 +4171,7 @@ mod tests {
     // Basic Type Parser Tests
     // ========================================================================
 
-    fn make_source(query: &str) -> SourceTree<'_> {
+    fn make_source(query: &str) -> SourceTree {
         SourceTree::new(query).unwrap()
     }
 
@@ -4567,6 +4549,21 @@ mod tests {
             specs[0].layers[0].parameters.get("color"),
             Some(&"#ff0000".into())
         );
+    }
+
+    #[test]
+    fn test_mapping_colour_normalized_to_color() {
+        let query = r#"
+            SELECT 1 as x, 2 as y
+            VISUALISE DRAW line MAPPING x AS x, y AS y, region AS colour
+        "#;
+
+        let result = parse_test_query(query);
+        assert!(result.is_ok());
+        let specs = result.unwrap();
+
+        assert!(specs[0].layers[0].mappings.contains_key("color"));
+        assert!(!specs[0].layers[0].mappings.contains_key("colour"));
     }
 
     #[test]
