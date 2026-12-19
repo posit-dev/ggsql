@@ -10,6 +10,8 @@ Now that we understand some of the most important parts of the syntax let's spen
 
 - **[CLI](cli.qmd)** --- Execute queries and validate syntax from the command line.
 
+- **[Database connections](database-connections.qmd)** --- Supported database backends, driver selection, and caching.
+
 - **[Python](python.qmd)** --- Use ggsql from Python.
 
 - **[R](r.qmd)** --- Use ggsql from R.
