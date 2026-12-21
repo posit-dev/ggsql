@@ -180,6 +180,8 @@ website:
               href: get_started/tooling/jupyter-quarto.qmd
             - text: CLI
               href: get_started/tooling/cli.qmd
+            - text: Database connections
+              href: get_started/tooling/database-connections.qmd
             - text: Python
               href: get_started/tooling/python.qmd
             - text: R
