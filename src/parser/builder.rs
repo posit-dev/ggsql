@@ -13,6 +13,7 @@ use crate::{GgsqlError, Result, Spec};
 use std::collections::HashMap;
 use tree_sitter::Node;
 
+use super::source_tree::NodeErrorExt;
 use super::SourceTree;
 
 // ============================================================================
@@ -30,11 +31,11 @@ use super::SourceTree;
 fn extract_name_value_nodes<'a>(node: &'a Node<'a>, context: &str) -> Result<(Node<'a>, Node<'a>)> {
     let name_node = node
         .child_by_field_name("name")
-        .ok_or_else(|| GgsqlError::ParseError(format!("Missing 'name' field in {}", context)))?;
+        .ok_or_else(|| node.error_at(format!("Missing 'name' field in {}", context)))?;
 
     let value_node = node
         .child_by_field_name("value")
-        .ok_or_else(|| GgsqlError::ParseError(format!("Missing 'value' field in {}", context)))?;
+        .ok_or_else(|| node.error_at(format!("Missing 'value' field in {}", context)))?;
 
     Ok((name_node, value_node))
 }
@@ -93,7 +94,7 @@ fn process_escape_sequences(s: &str) -> String {
 fn parse_number_node(node: &Node, source: &SourceTree) -> Result<f64> {
     let text = source.get_text(node);
     text.parse::<f64>()
-        .map_err(|e| GgsqlError::ParseError(format!("Failed to parse number '{}': {}", text, e)))
+        .map_err(|e| node.error_at(format!("Failed to parse number '{}': {}", text, e)))
 }
 
 /// Parse a boolean node
@@ -121,9 +122,9 @@ fn parse_array_node(node: &Node, source: &SourceTree) -> Result<Vec<ArrayElement
 
     for array_element in array_elements {
         // array_element is a choice node, so it has exactly one child
-        let elem_child = array_element.child(0).ok_or_else(|| {
-            GgsqlError::ParseError("Invalid array_element: missing child".to_string())
-        })?;
+        let elem_child = array_element
+            .child(0)
+            .ok_or_else(|| array_element.error_at("Invalid array_element: missing child"))?;
 
         let value = match elem_child.kind() {
             "string" => ArrayElement::String(parse_string_node(&elem_child, source)),
@@ -132,10 +133,8 @@ fn parse_array_node(node: &Node, source: &SourceTree) -> Result<Vec<ArrayElement
             "null_literal" => ArrayElement::Null,
             "infinity" => ArrayElement::Number(parse_infinity_node(&elem_child, source)),
             _ => {
-                return Err(GgsqlError::ParseError(format!(
-                    "Invalid array element type: {}",
-                    elem_child.kind()
-                )));
+                return Err(elem_child
+                    .error_at(format!("Invalid array element type: {}", elem_child.kind())));
             }
         };
         values.push(value);
@@ -165,7 +164,7 @@ fn parse_value_node(node: &Node, source: &SourceTree, context: &str) -> Result<P
         }
         "null_literal" => Ok(ParameterValue::Null),
         "infinity" => Ok(ParameterValue::Number(parse_infinity_node(node, source))),
-        _ => Err(GgsqlError::ParseError(format!(
+        _ => Err(node.error_at(format!(
             "Unexpected {} value type: {}",
             context,
             node.kind()
@@ -196,9 +195,7 @@ fn parse_literal_value(node: &Node, source: &SourceTree) -> Result<AestheticValu
     // Arrays cannot be used as literal values in aesthetic mappings
     // (null is allowed as a sentinel to remove global mappings)
     if matches!(value, ParameterValue::Array(_)) {
-        return Err(GgsqlError::ParseError(
-            "Arrays cannot be used as literal values in aesthetic mappings".to_string(),
-        ));
+        return Err(node.error_at("Arrays cannot be used as literal values in aesthetic mappings"));
     }
 
     Ok(AestheticValue::Literal(value))
@@ -214,10 +211,7 @@ pub fn build_ast(source: &SourceTree) -> Result<Vec<Spec>> {
 
     // Check if root is a query node
     if root.kind() != "query" {
-        return Err(GgsqlError::ParseError(format!(
-            "Expected 'query' root node, got '{}'",
-            root.kind()
-        )));
+        return Err(root.error_at(format!("Expected 'query' root node, got '{}'", root.kind())));
     }
 
     // Extract SQL portion node (if exists)
@@ -267,7 +261,7 @@ pub fn build_ast(source: &SourceTree) -> Result<Vec<Spec>> {
                 )
             }
             other => {
-                return Err(GgsqlError::InternalError(format!(
+                return Err(GgsqlError::internal(format!(
                     "Unexpected top-level statement kind: '{}'",
                     other
                 )));
@@ -275,10 +269,10 @@ pub fn build_ast(source: &SourceTree) -> Result<Vec<Spec>> {
         };
 
         if has_from && last_is_select {
-            return Err(GgsqlError::ParseError(format!(
+            return Err(stmt_node.error_at(format!(
                 "Cannot use {keyword} FROM when the last SQL statement is SELECT. \
-                 Use either 'SELECT ... {keyword}' or remove the SELECT and use \
-                 '{keyword} FROM ...'."
+                     Use either 'SELECT ... {keyword}' or remove the SELECT and use \
+                     '{keyword} FROM ...'."
             )));
         }
 
@@ -334,7 +328,7 @@ fn build_visualise_statement(node: &Node, source: &SourceTree) -> Result<Plot> {
         &layer_mappings,
         &layer_geom_types,
     )
-    .map_err(GgsqlError::ParseError)?
+    .map_err(|e| node.error_at(e))?
     {
         spec.project = Some(inferred);
     }
@@ -359,9 +353,9 @@ fn build_visualise_statement(node: &Node, source: &SourceTree) -> Result<Plot> {
 fn build_selection_items(node: &Node, source: &SourceTree) -> Result<Vec<SelectionItem>> {
     let mut items = Vec::new();
     for elem in source.find_nodes(node, "(mapping_element) @elem") {
-        let child = elem.child(0).ok_or_else(|| {
-            GgsqlError::ParseError("Invalid mapping_element: missing child".to_string())
-        })?;
+        let child = elem
+            .child(0)
+            .ok_or_else(|| elem.error_at("Invalid mapping_element: missing child"))?;
         let item = match child.kind() {
             "wildcard_mapping" => SelectionItem::Wildcard,
             "implicit_mapping" | "identifier" => SelectionItem::Column {
@@ -371,9 +365,7 @@ fn build_selection_items(node: &Node, source: &SourceTree) -> Result<Vec<Selecti
             "explicit_mapping" => {
                 let (name_node, value_node) = extract_name_value_nodes(&child, "column selection")?;
                 let value_child = value_node.child(0).ok_or_else(|| {
-                    GgsqlError::ParseError(
-                        "Invalid column selection item: missing value".to_string(),
-                    )
+                    value_node.error_at("Invalid column selection item: missing value")
                 })?;
                 let alias = naming::unquote_ident(&source.get_text(&name_node));
                 match value_child.kind() {
@@ -386,7 +378,7 @@ fn build_selection_items(node: &Node, source: &SourceTree) -> Result<Vec<Selecti
                         alias,
                     },
                     _ => {
-                        return Err(GgsqlError::ParseError(format!(
+                        return Err(value_child.error_at(format!(
                             "Invalid column selection value type: {}",
                             value_child.kind()
                         )))
@@ -394,10 +386,9 @@ fn build_selection_items(node: &Node, source: &SourceTree) -> Result<Vec<Selecti
                 }
             }
             _ => {
-                return Err(GgsqlError::ParseError(format!(
-                    "Invalid column selection item: {}",
-                    child.kind()
-                )))
+                return Err(
+                    child.error_at(format!("Invalid column selection item: {}", child.kind()))
+                )
             }
         };
         items.push(item);
@@ -455,14 +446,10 @@ fn process_tab_clause(node: &Node, source: &SourceTree, table: &mut Table) -> Re
             "facet_clause" => {
                 let facet = build_facet(&child, source)?;
                 if facet.is_grid() {
-                    return Err(GgsqlError::ParseError(
-                        "TABULATE FACET does not support BY".to_string(),
-                    ));
+                    return Err(child.error_at("TABULATE FACET does not support BY"));
                 }
                 if table.facet.is_some() {
-                    return Err(GgsqlError::ParseError(
-                        "TABULATE supports a single FACET clause".to_string(),
-                    ));
+                    return Err(child.error_at("TABULATE supports a single FACET clause"));
                 }
                 table.facet = Some(facet);
             }
@@ -480,7 +467,7 @@ fn process_tab_clause(node: &Node, source: &SourceTree, table: &mut Table) -> Re
 fn build_span_clause(node: &Node, source: &SourceTree, span_idx: usize) -> Result<Spanner> {
     let id_node = node
         .child_by_field_name("id")
-        .ok_or_else(|| GgsqlError::ParseError("Missing 'id' field in SPAN clause".to_string()))?;
+        .ok_or_else(|| node.error_at("Missing 'id' field in SPAN clause"))?;
     // `id` is unquoted like every other column reference, so it compares
     // equal to a later OVER/TITLE reference. `label` is used only for display.
     let (id, label) = match id_node.kind() {
@@ -490,7 +477,7 @@ fn build_span_clause(node: &Node, source: &SourceTree, span_idx: usize) -> Resul
         ),
         "null_literal" => (naming::anonymous_span_id(span_idx), None),
         _ => {
-            return Err(GgsqlError::ParseError(format!(
+            return Err(id_node.error_at(format!(
                 "SPAN id must be an identifier or null, got: {}",
                 id_node.kind()
             )));
@@ -499,7 +486,7 @@ fn build_span_clause(node: &Node, source: &SourceTree, span_idx: usize) -> Resul
 
     let columns_node = source
         .find_node(node, "(column_list) @cols")
-        .ok_or_else(|| GgsqlError::ParseError("Missing columns in SPAN clause".to_string()))?;
+        .ok_or_else(|| node.error_at("Missing columns in SPAN clause"))?;
     let columns = parse_column_list(&columns_node, source)?;
 
     let settings = match source.find_node(node, "(setting_clause) @s") {
@@ -518,9 +505,9 @@ fn build_span_clause(node: &Node, source: &SourceTree, span_idx: usize) -> Resul
 /// Build a Summary from a summarise_clause node:
 /// SUMMARISE [GROUP|GRAND] <operation> OF col, ... [SETTING ...]
 fn build_summarise_clause(node: &Node, source: &SourceTree) -> Result<Summary> {
-    let operation_node = node.child_by_field_name("operation").ok_or_else(|| {
-        GgsqlError::ParseError("Missing operation in SUMMARISE clause".to_string())
-    })?;
+    let operation_node = node
+        .child_by_field_name("operation")
+        .ok_or_else(|| node.error_at("Missing operation in SUMMARISE clause"))?;
     let operation = match operation_node.kind() {
         "string" => SummaryOperation::Template(parse_string_node(&operation_node, source)),
         _ => SummaryOperation::Stat(naming::unquote_ident(&source.get_text(&operation_node))),
@@ -531,7 +518,7 @@ fn build_summarise_clause(node: &Node, source: &SourceTree) -> Result<Summary> {
             "group" => SummaryScope::Group,
             "grand" => SummaryScope::Grand,
             text => {
-                return Err(GgsqlError::ParseError(format!(
+                return Err(scope_node.error_at(format!(
                     "Unknown SUMMARISE scope: '{}'. Valid scopes: group, grand",
                     text
                 )))
@@ -542,7 +529,7 @@ fn build_summarise_clause(node: &Node, source: &SourceTree) -> Result<Summary> {
 
     let columns_node = source
         .find_node(node, "(column_list) @cols")
-        .ok_or_else(|| GgsqlError::ParseError("Missing columns in SUMMARISE clause".to_string()))?;
+        .ok_or_else(|| node.error_at("Missing columns in SUMMARISE clause"))?;
     let columns = parse_column_list(&columns_node, source)?;
 
     // A repeated column would aggregate twice into the same cell — meaningless
@@ -555,7 +542,7 @@ fn build_summarise_clause(node: &Node, source: &SourceTree) -> Result<Summary> {
         }
     }
     if !duplicates.is_empty() {
-        return Err(GgsqlError::ParseError(format!(
+        return Err(columns_node.error_at(format!(
             "Duplicate columns in SUMMARISE clause: {}",
             crate::and_list_quoted(&duplicates, '\'')
         )));
@@ -584,11 +571,7 @@ fn build_format_clause(node: &Node, source: &SourceTree) -> Result<Format> {
         // Grammar guarantees a wildcard when there is no column list;
         // setup_formats expands it to the data's columns.
         None if wildcard => Vec::new(),
-        None => {
-            return Err(GgsqlError::ParseError(
-                "Missing columns in FORMAT clause".to_string(),
-            ))
-        }
+        None => return Err(node.error_at("Missing columns in FORMAT clause")),
     };
 
     let settings = match source.find_node(node, "(setting_clause) @s") {
@@ -624,7 +607,7 @@ fn parse_format_target_identifier(
         "any" => Ok(None),
         "body" => Ok(Some(ColumnSection::Body)),
         "stub" => Ok(Some(ColumnSection::Stub)),
-        text => Err(GgsqlError::ParseError(format!(
+        text => Err(target_node.error_at(format!(
             "Unknown FORMAT target: '{}'. Valid targets: any, body, stub",
             text
         ))),
@@ -660,16 +643,13 @@ fn process_viz_clause(node: &Node, source: &SourceTree, spec: &mut Plot) -> Resu
                     FacetLayout::Grid { row, column } => row.len() > 1 || column.len() > 1,
                 };
                 if too_many {
-                    return Err(GgsqlError::ParseError(
+                    return Err(child.error_at(
                         "FACET currently supports a single variable per dimension; \
-                         multiple facet variables are not yet supported"
-                            .to_string(),
+                         multiple facet variables are not yet supported",
                     ));
                 }
                 if spec.facet.is_some() {
-                    return Err(GgsqlError::ParseError(
-                        "VISUALISE supports a single FACET clause".to_string(),
-                    ));
+                    return Err(child.error_at("VISUALISE supports a single FACET clause"));
                 }
                 spec.facet = Some(facet);
             }
@@ -715,9 +695,9 @@ fn parse_mapping(node: &Node, source: &SourceTree) -> Result<Mappings> {
 /// Shared by both global (VISUALISE) and layer (MAPPING) mappings
 fn parse_mapping_element(node: &Node, source: &SourceTree, mappings: &mut Mappings) -> Result<()> {
     // mapping_element is a choice node, so it has exactly one child
-    let child = node.child(0).ok_or_else(|| {
-        GgsqlError::ParseError("Invalid mapping_element: missing child".to_string())
-    })?;
+    let child = node
+        .child(0)
+        .ok_or_else(|| node.error_at("Invalid mapping_element: missing child"))?;
 
     match child.kind() {
         "wildcard_mapping" => {
@@ -735,7 +715,7 @@ fn parse_mapping_element(node: &Node, source: &SourceTree, mappings: &mut Mappin
             );
         }
         _ => {
-            return Err(GgsqlError::ParseError(format!(
+            return Err(child.error_at(format!(
                 "Invalid mapping_element child type: {}",
                 child.kind()
             )));
@@ -754,9 +734,9 @@ fn parse_explicit_mapping(node: &Node, source: &SourceTree) -> Result<(String, A
     let aesthetic = source.get_text(&name_node);
 
     // Parse value (mapping_value has exactly one child: column_reference or literal_value)
-    let value_child = value_node.child(0).ok_or_else(|| {
-        GgsqlError::ParseError("Invalid explicit mapping: missing value".to_string())
-    })?;
+    let value_child = value_node
+        .child(0)
+        .ok_or_else(|| value_node.error_at("Invalid explicit mapping: missing value"))?;
 
     let value = match value_child.kind() {
         "column_reference" => {
@@ -764,7 +744,7 @@ fn parse_explicit_mapping(node: &Node, source: &SourceTree) -> Result<(String, A
         }
         "literal_value" => parse_literal_value(&value_child, source)?,
         _ => {
-            return Err(GgsqlError::ParseError(format!(
+            return Err(value_child.error_at(format!(
                 "Invalid explicit mapping value type: {}",
                 value_child.kind()
             )));
@@ -794,8 +774,7 @@ fn build_layer(node: &Node, source: &SourceTree) -> Result<Layer> {
     for child in node.children(&mut cursor) {
         match child.kind() {
             "geom_type" => {
-                let geom_text = source.get_text(&child);
-                geom = parse_geom_type(&geom_text)?;
+                geom = parse_geom_type(&child, source)?;
             }
             "mapping_clause" => {
                 // Parse aesthetic mappings and optional data source
@@ -884,8 +863,9 @@ fn parse_setting_clause(node: &Node, source: &SourceTree) -> Result<Parameters> 
         let (param, mut value) = parse_parameter_assignment(&param_node, source)?;
         if is_color_aesthetic(&param) {
             if let ParameterValue::String(color) = value {
-                value =
-                    ParameterValue::String(color_to_hex(&color).map_err(GgsqlError::ParseError)?);
+                value = ParameterValue::String(
+                    color_to_hex(&color).map_err(|e| param_node.error_at(e))?,
+                );
             }
         }
         parameters.insert(param, value);
@@ -910,9 +890,7 @@ fn parse_parameter_assignment(
     let param_value = if let Some(value_child) = value_node.child(0) {
         parse_value_node(&value_child, source, "parameter")?
     } else {
-        return Err(GgsqlError::ParseError(
-            "Invalid parameter assignment: empty parameter_value".to_string(),
-        ));
+        return Err(value_node.error_at("Invalid parameter assignment: empty parameter_value"));
     };
 
     Ok((param_name, param_value))
@@ -925,9 +903,7 @@ fn parse_parameter_assignment(
 fn parse_partition_clause(node: &Node, source: &SourceTree) -> Result<Vec<String>> {
     let columns_node = source
         .find_node(node, "(column_list) @cols")
-        .ok_or_else(|| {
-            GgsqlError::ParseError("Missing columns in PARTITION BY clause".to_string())
-        })?;
+        .ok_or_else(|| node.error_at("Missing columns in PARTITION BY clause"))?;
     parse_column_list(&columns_node, source)
 }
 
@@ -941,9 +917,7 @@ fn parse_filter_clause(node: &Node, source: &SourceTree) -> Result<SqlExpression
     if let Some(filter_text) = source.find_text(node, query) {
         Ok(SqlExpression::new(filter_text.trim().to_string()))
     } else {
-        Err(GgsqlError::ParseError(
-            "Could not find filter expression in filter clause".to_string(),
-        ))
+        Err(node.error_at("Could not find filter expression in filter clause"))
     }
 }
 
@@ -954,39 +928,43 @@ fn parse_order_clause(node: &Node, source: &SourceTree) -> Result<SqlExpression>
     if let Some(order_text) = source.find_text(node, query) {
         Ok(SqlExpression::new(order_text.trim().to_string()))
     } else {
-        Err(GgsqlError::ParseError(
-            "Could not find order expression in order clause".to_string(),
-        ))
+        Err(node.error_at("Could not find order expression in order clause"))
     }
 }
 
-/// Parse a geom_type node text into a Geom
-fn parse_geom_type(text: &str) -> Result<Geom> {
-    match text.to_lowercase().as_str() {
-        "point" => Ok(Geom::point()),
-        "line" => Ok(Geom::line()),
-        "path" => Ok(Geom::path()),
-        "bar" => Ok(Geom::bar()),
-        "area" => Ok(Geom::area()),
-        "tile" => Ok(Geom::tile()),
-        "polygon" => Ok(Geom::polygon()),
-        "ribbon" => Ok(Geom::ribbon()),
-        "histogram" => Ok(Geom::histogram()),
-        "density" => Ok(Geom::density()),
-        "smooth" => Ok(Geom::smooth()),
-        "boxplot" => Ok(Geom::boxplot()),
-        "violin" => Ok(Geom::violin()),
-        "text" => Ok(Geom::text()),
-        "segment" => Ok(Geom::segment()),
-        "arrow" => Ok(Geom::arrow()),
-        "rule" => Ok(Geom::rule()),
-        "range" => Ok(Geom::range()),
-        "spatial" => Ok(Geom::spatial()),
-        _ => Err(GgsqlError::ParseError(format!(
-            "Unknown geom type: {}",
-            text
-        ))),
-    }
+type GeomEntry = (&'static str, fn() -> Geom);
+
+/// Drawable geom types, matched case-insensitively.
+pub(crate) const GEOM_TYPES: &[GeomEntry] = &[
+    ("point", Geom::point),
+    ("line", Geom::line),
+    ("path", Geom::path),
+    ("bar", Geom::bar),
+    ("area", Geom::area),
+    ("tile", Geom::tile),
+    ("polygon", Geom::polygon),
+    ("ribbon", Geom::ribbon),
+    ("histogram", Geom::histogram),
+    ("density", Geom::density),
+    ("smooth", Geom::smooth),
+    ("boxplot", Geom::boxplot),
+    ("violin", Geom::violin),
+    ("text", Geom::text),
+    ("segment", Geom::segment),
+    ("arrow", Geom::arrow),
+    ("rule", Geom::rule),
+    ("range", Geom::range),
+    ("spatial", Geom::spatial),
+];
+
+/// Parse a geom_type node into a Geom
+pub(crate) fn parse_geom_type(node: &Node, source: &SourceTree) -> Result<Geom> {
+    let text = source.get_text(node);
+    GEOM_TYPES
+        .iter()
+        .find(|(name, _)| text.eq_ignore_ascii_case(name))
+        .map(|(_, ctor)| ctor())
+        .ok_or_else(|| node.error_at(format!("Unknown geom type: {}", text)))
 }
 
 // ============================================================================
@@ -1011,9 +989,7 @@ fn build_scale(node: &Node, source: &SourceTree) -> Result<Scale> {
         match child.kind() {
             "SCALE" | "SETTING" | "=>" | "," | "FROM" | "TO" | "VIA" | "LABEL" => continue, // Skip keywords
             "scale_type_identifier" => {
-                // Parse scale type: CONTINUOUS, DISCRETE, BINNED, DATE, DATETIME
-                let type_text = source.get_text(&child);
-                scale_type = Some(parse_scale_type_identifier(&type_text)?);
+                scale_type = Some(parse_scale_type_identifier(&child, source)?);
             }
             "aesthetic_name" => {
                 aesthetic = normalise_aes_name(&source.get_text(&child));
@@ -1047,9 +1023,7 @@ fn build_scale(node: &Node, source: &SourceTree) -> Result<Scale> {
     }
 
     if aesthetic.is_empty() {
-        return Err(GgsqlError::ParseError(
-            "Scale clause missing aesthetic name".to_string(),
-        ));
+        return Err(node.error_at("Scale clause missing aesthetic name"));
     }
 
     // Replace colour palettes by their hex codes in output_range
@@ -1065,7 +1039,7 @@ fn build_scale(node: &Node, source: &SourceTree) -> Result<Scale> {
                     }
                 })
                 .collect::<std::result::Result<Vec<_>, _>>()
-                .map_err(GgsqlError::ParseError)?;
+                .map_err(|e| node.error_at(e))?;
             output_range = Some(OutputRange::Array(hex_codes));
         }
     }
@@ -1073,7 +1047,7 @@ fn build_scale(node: &Node, source: &SourceTree) -> Result<Scale> {
     // Validate facet aesthetics cannot have output ranges (TO clause)
     // Note: This check uses user-facing names since we're in the parser, before transformation
     if is_user_facet_aesthetic(&aesthetic) && output_range.is_some() {
-        return Err(GgsqlError::ValidationError(format!(
+        return Err(GgsqlError::validation(format!(
             "SCALE {}: facet variables cannot have output ranges (TO clause)",
             aesthetic
         )));
@@ -1094,19 +1068,32 @@ fn build_scale(node: &Node, source: &SourceTree) -> Result<Scale> {
     })
 }
 
-/// Parse scale type identifier (CONTINUOUS, DISCRETE, BINNED, ORDINAL, IDENTITY)
-fn parse_scale_type_identifier(text: &str) -> Result<ScaleType> {
-    match text.to_lowercase().as_str() {
-        "continuous" => Ok(ScaleType::continuous()),
-        "discrete" => Ok(ScaleType::discrete()),
-        "binned" => Ok(ScaleType::binned()),
-        "ordinal" => Ok(ScaleType::ordinal()),
-        "identity" => Ok(ScaleType::identity()),
-        _ => Err(GgsqlError::ParseError(format!(
-            "Unknown scale type: '{}'. Valid types: continuous, discrete, binned, ordinal, identity",
-            text
-        ))),
-    }
+type ScaleTypeEntry = (&'static str, fn() -> ScaleType);
+
+/// Scale types accepted by SCALE TYPE, matched case-insensitively.
+pub(crate) const SCALE_TYPES: &[ScaleTypeEntry] = &[
+    ("continuous", ScaleType::continuous),
+    ("discrete", ScaleType::discrete),
+    ("binned", ScaleType::binned),
+    ("ordinal", ScaleType::ordinal),
+    ("identity", ScaleType::identity),
+];
+
+/// Parse a scale_type_identifier node into a ScaleType
+pub(crate) fn parse_scale_type_identifier(node: &Node, source: &SourceTree) -> Result<ScaleType> {
+    let text = source.get_text(node);
+    SCALE_TYPES
+        .iter()
+        .find(|(name, _)| text.eq_ignore_ascii_case(name))
+        .map(|(_, ctor)| ctor())
+        .ok_or_else(|| {
+            let valid: Vec<&str> = SCALE_TYPES.iter().map(|(name, _)| *name).collect();
+            node.error_at(format!(
+                "Unknown scale type: '{}'. Valid types: {}",
+                text,
+                valid.join(", ")
+            ))
+        })
 }
 
 /// Parse FROM clause: FROM [array]
@@ -1114,7 +1101,7 @@ fn parse_scale_from_clause(node: &Node, source: &SourceTree) -> Result<Vec<Array
     let query = "(array) @arr";
     let array_node = source
         .find_node(node, query)
-        .ok_or_else(|| GgsqlError::ParseError("FROM clause missing array".to_string()))?;
+        .ok_or_else(|| node.error_at("FROM clause missing array"))?;
     parse_array_node(&array_node, source)
 }
 
@@ -1134,25 +1121,29 @@ fn parse_scale_to_clause(node: &Node, source: &SourceTree) -> Result<OutputRange
         return Ok(OutputRange::Palette(palette_name));
     }
 
-    Err(GgsqlError::ParseError(
-        "TO clause must contain either an array or identifier".to_string(),
-    ))
+    Err(node.error_at("TO clause must contain either an array or identifier"))
 }
 
 /// Parse VIA clause: VIA identifier
 fn parse_scale_via_clause(node: &Node, source: &SourceTree) -> Result<Transform> {
     let query = "[(identifier) (bare_identifier) (quoted_identifier)] @id";
-    let ident_node = source.find_node(node, query).ok_or_else(|| {
-        GgsqlError::ParseError("VIA clause missing transform identifier".to_string())
-    })?;
+    let ident_node = source
+        .find_node(node, query)
+        .ok_or_else(|| node.error_at("VIA clause missing transform identifier"))?;
 
     let transform_name = source.get_text(&ident_node);
     Transform::from_name(&transform_name).ok_or_else(|| {
-        GgsqlError::ParseError(format!(
+        let mut message = format!(
             "Unknown transform: '{}'. Valid transforms are: {}",
             transform_name,
             crate::and_list_quoted(crate::plot::scale::ALL_TRANSFORM_NAMES, '\'')
-        ))
+        );
+        if let Some(near) =
+            crate::error::suggest(&transform_name, crate::plot::scale::ALL_TRANSFORM_NAMES)
+        {
+            message.push_str(&format!(". Did you mean `{}`?", near));
+        }
+        ident_node.error_at(message)
     })
 }
 
@@ -1185,13 +1176,13 @@ fn parse_label_clause(node: &Node, source: &SourceTree) -> Result<zygos::LabelSp
             "number" => {
                 let text = source.get_text(&name_node);
                 let number = text.parse::<f64>().map_err(|_| {
-                    GgsqlError::ParseError(format!("Invalid number in LABEL: {}", text))
+                    name_node.error_at(format!("Invalid number in LABEL: {}", text))
                 })?;
                 zygos::Value::Number(number)
             }
             "null_literal" => zygos::Value::Null, // null key for labelling null values
             _ => {
-                return Err(GgsqlError::ParseError(format!(
+                return Err(name_node.error_at(format!(
                     "Invalid 'from' type in LABEL: {}",
                     name_node.kind()
                 )));
@@ -1203,10 +1194,8 @@ fn parse_label_clause(node: &Node, source: &SourceTree) -> Result<zygos::LabelSp
             "string" => Some(parse_string_node(&value_node, source)),
             "null_literal" => None, // NULL suppresses the label
             _ => {
-                return Err(GgsqlError::ParseError(format!(
-                    "Invalid 'to' type in LABEL: {}",
-                    value_node.kind()
-                )));
+                return Err(value_node
+                    .error_at(format!("Invalid 'to' type in LABEL: {}", value_node.kind())));
             }
         };
 
@@ -1274,9 +1263,7 @@ fn build_facet(node: &Node, source: &SourceTree) -> Result<Facet> {
             .skip(i + 1)
             .any(|v| v == var)
         {
-            return Err(GgsqlError::ParseError(format!(
-                "FACET lists '{var}' more than once"
-            )));
+            return Err(node.error_at(format!("FACET lists '{var}' more than once")));
         }
     }
 
@@ -1322,9 +1309,9 @@ fn parse_column_list(node: &Node, source: &SourceTree) -> Result<Vec<String>> {
 ///
 /// Aesthetics are optional and default to the coord's standard names.
 fn build_project(node: &Node, source: &SourceTree) -> Result<Projection> {
-    let mut coord_type_name: Option<String> = None;
+    let mut coord_type_node: Option<Node> = None;
     let mut properties = Parameters::new();
-    let mut user_aesthetics: Option<Vec<String>> = None;
+    let mut user_aesthetics: Option<Vec<(String, Node)>> = None;
 
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
@@ -1332,10 +1319,16 @@ fn build_project(node: &Node, source: &SourceTree) -> Result<Projection> {
             "PROJECT" | "SETTING" | "TO" | "=>" | "," => continue,
             "project_aesthetics" => {
                 let query = "(identifier) @aes";
-                user_aesthetics = Some(source.find_texts(&child, query));
+                user_aesthetics = Some(
+                    source
+                        .find_nodes(&child, query)
+                        .into_iter()
+                        .map(|n| (source.get_text(&n), n))
+                        .collect(),
+                );
             }
             "project_type" => {
-                coord_type_name = Some(source.get_text(&child).to_lowercase());
+                coord_type_node = Some(child);
             }
             "project_properties" => {
                 let query = "(project_property) @prop";
@@ -1352,13 +1345,13 @@ fn build_project(node: &Node, source: &SourceTree) -> Result<Projection> {
     }
 
     // Build coord (map projections use name + properties to pick the right struct)
-    let coord = parse_coord_system(coord_type_name.as_deref(), &properties)?;
+    let coord = parse_coord_system(coord_type_node.as_ref(), &properties, source, node)?;
 
     // Resolve aesthetics: use provided or fall back to coord defaults
     let aesthetics = if let Some(aes) = user_aesthetics {
         let expected = coord.position_aesthetic_names().len();
         if aes.len() != expected {
-            return Err(GgsqlError::ParseError(format!(
+            return Err(node.error_at(format!(
                 "PROJECT {} requires {} aesthetics, got {}",
                 coord.name(),
                 expected,
@@ -1368,7 +1361,7 @@ fn build_project(node: &Node, source: &SourceTree) -> Result<Projection> {
 
         validate_position_aesthetic_names(&aes)?;
 
-        aes
+        aes.into_iter().map(|(name, _)| name).collect()
     } else {
         coord
             .position_aesthetic_names()
@@ -1386,23 +1379,23 @@ fn build_project(node: &Node, source: &SourceTree) -> Result<Projection> {
 }
 
 /// Validate that position aesthetic names don't conflict with reserved names
-fn validate_position_aesthetic_names(names: &[String]) -> Result<()> {
+fn validate_position_aesthetic_names(names: &[(String, Node)]) -> Result<()> {
     use crate::plot::aesthetic::{MATERIAL_AESTHETICS, USER_FACET_AESTHETICS};
 
-    for name in names {
+    for (name, name_node) in names {
         // Check against material aesthetics
         if MATERIAL_AESTHETICS.contains(&name.as_str()) {
-            return Err(GgsqlError::ParseError(format!(
+            return Err(name_node.error_at(format!(
                 "PROJECT aesthetic '{}' conflicts with material aesthetic. \
-                 Choose a different name.",
+                     Choose a different name.",
                 name
             )));
         }
         // Check against facet aesthetics
         if USER_FACET_AESTHETICS.contains(&name.as_str()) {
-            return Err(GgsqlError::ParseError(format!(
+            return Err(name_node.error_at(format!(
                 "PROJECT aesthetic '{}' conflicts with facet aesthetic. \
-                 Choose a different name.",
+                     Choose a different name.",
                 name
             )));
         }
@@ -1431,7 +1424,7 @@ fn parse_single_project_property(
             ParameterValue::String(source.get_text(&value_node))
         }
         _ => {
-            return Err(GgsqlError::ParseError(format!(
+            return Err(value_node.error_at(format!(
                 "Invalid project property value type: {}",
                 value_node.kind()
             )));
@@ -1441,16 +1434,34 @@ fn parse_single_project_property(
     Ok((prop_name, prop_value))
 }
 
-fn parse_coord_system(name: Option<&str>, properties: &Parameters) -> Result<Coord> {
+fn parse_coord_system(
+    name_node: Option<&Node>,
+    properties: &Parameters,
+    source: &SourceTree,
+    clause_node: &Node,
+) -> Result<Coord> {
     use crate::plot::projection::coord::map_projections::NAMED_PROJECTIONS;
-    match name {
+    let name = name_node.map(|n| source.get_text(n).to_lowercase());
+    match name.as_deref() {
         Some("cartesian") | None => Ok(Coord::cartesian()),
         Some("polar") => Ok(Coord::polar()),
-        Some("crs") => Coord::map("crs", properties).map_err(GgsqlError::ParseError),
+        Some("crs") => Coord::map("crs", properties).map_err(|e| clause_node.error_at(e)),
         Some(n) if NAMED_PROJECTIONS.contains(&n) => {
-            Coord::map(n, properties).map_err(GgsqlError::ParseError)
+            Coord::map(n, properties).map_err(|e| clause_node.error_at(e))
         }
-        Some(n) => Err(GgsqlError::ParseError(format!("Unknown coord type: {}", n))),
+        Some(n) => {
+            let mut vocabulary: Vec<&str> = vec!["cartesian", "polar", "crs"];
+            vocabulary.extend_from_slice(NAMED_PROJECTIONS);
+            let mut message = format!(
+                "Unknown coord type: '{}'. Valid coord types are: {}",
+                n,
+                crate::and_list_quoted(&vocabulary, '\'')
+            );
+            if let Some(near) = crate::error::suggest(n, &vocabulary) {
+                message.push_str(&format!(". Did you mean `{}`?", near));
+            }
+            Err(name_node.unwrap_or(clause_node).error_at(message))
+        }
     }
 }
 
@@ -1473,14 +1484,14 @@ fn build_titles(node: &Node, source: &SourceTree) -> Result<Titles> {
         // Parse title type (name)
         let raw_name = source.get_text(&name_node);
         let title_type = naming::unquote_ident(&raw_name);
-        check_dead_keywords(&raw_name, &title_type)?;
+        check_dead_keywords(&raw_name, &title_type, &name_node)?;
 
         // Parse title value (string or null)
         let title_value = match value_node.kind() {
             "string" => Some(parse_string_node(&value_node, source)),
             "null_literal" => None,
             _ => {
-                return Err(GgsqlError::ParseError(format!(
+                return Err(value_node.error_at(format!(
                     "Title '{}' must have a string or null value, got: {}",
                     title_type,
                     value_node.kind()
@@ -1494,10 +1505,9 @@ fn build_titles(node: &Node, source: &SourceTree) -> Result<Titles> {
     Ok(Titles { titles })
 }
 
-/// Reject pre-rename TITLE keys. `title` can only arrive quoted (bare it
-/// lexes as the TITLE keyword, caught in validate()); `subtitle` arrives
-/// bare. Quoting opts out, for a column genuinely named so.
-fn check_dead_keywords(raw_name: &str, title_type: &str) -> Result<()> {
+/// Reject pre-rename TITLE keys. Quoting opts out, for a column genuinely
+/// named so.
+fn check_dead_keywords(raw_name: &str, title_type: &str, name_node: &Node) -> Result<()> {
     if raw_name != title_type {
         return Ok(());
     }
@@ -1509,7 +1519,7 @@ fn check_dead_keywords(raw_name: &str, title_type: &str) -> Result<()> {
         None
     };
     if let Some(new_key) = new_key {
-        return Err(GgsqlError::ParseError(format!(
+        return Err(name_node.error_at(format!(
             "`{}` is now `{}` in TITLE clauses",
             title_type.to_lowercase(),
             new_key
@@ -1584,7 +1594,9 @@ mod tests {
     fn parse_test_query(query: &str) -> Result<Vec<Plot>> {
         // Create SourceTree which parses and validates in one step
         let source = SourceTree::new(query)?;
-        source.validate()?;
+        if let Some(e) = source.validate().into_iter().next() {
+            return Err(e);
+        }
 
         Ok(build_ast(&source)?
             .into_iter()
@@ -1596,7 +1608,9 @@ mod tests {
     /// them out — for tests that need to see the raw `Spec` variants.
     fn parse_test_specs(query: &str) -> Result<Vec<Spec>> {
         let source = SourceTree::new(query)?;
-        source.validate()?;
+        if let Some(e) = source.validate().into_iter().next() {
+            return Err(e);
+        }
         build_ast(&source)
     }
 
@@ -1935,7 +1949,7 @@ mod tests {
     #[test]
     fn test_tabulate_summarise_reports_all_duplicate_columns() {
         let result = parse_test_specs("TABULATE * FROM sales SUMMARISE mean OF foo, bar, foo, bar");
-        let error = result.unwrap_err().to_string();
+        let error = result.unwrap_err();
 
         assert!(
             error.contains("Duplicate columns in SUMMARISE clause: 'foo' and 'bar'"),
@@ -2074,7 +2088,7 @@ mod tests {
         let result = parse_test_query(query);
         assert!(result.is_err());
         let err = result.unwrap_err();
-        assert!(err.to_string().contains("requires 2 aesthetics, got 1"));
+        assert!(err.contains("requires 2 aesthetics, got 1"));
     }
 
     #[test]
@@ -2144,8 +2158,54 @@ mod tests {
         // A named projection + target is rejected at coord construction
         let result = parse_test_query(query);
         assert!(result.is_err());
-        let err = result.unwrap_err().to_string();
+        let err = result.unwrap_err();
         assert!(err.contains("Cannot combine a named projection"));
+    }
+
+    #[test]
+    fn test_project_unknown_coord_suggests_near_miss() {
+        let query = r#"
+            VISUALISE
+            DRAW point MAPPING lon AS lon, lat AS lat
+            PROJECT TO mercattor
+        "#;
+
+        let result = parse_test_query(query);
+        assert!(result.is_err());
+        let err = result.unwrap_err();
+        assert!(err.contains("Unknown coord type: 'mercattor'"));
+        assert!(err.contains("Did you mean `mercator`?"));
+    }
+
+    #[test]
+    fn test_project_unknown_coord_lists_vocabulary() {
+        let query = r#"
+            VISUALISE
+            DRAW point MAPPING lon AS lon, lat AS lat
+            PROJECT TO banana
+        "#;
+
+        let result = parse_test_query(query);
+        assert!(result.is_err());
+        let err = result.unwrap_err();
+        assert!(err.contains("Valid coord types are:"));
+        assert!(!err.contains("Did you mean"));
+    }
+
+    #[test]
+    fn test_via_unknown_transform_suggests_near_miss() {
+        let query = r#"
+            SELECT a FROM t
+            VISUALISE a AS x, a AS y
+            DRAW point
+            SCALE x VIA sqrtt
+        "#;
+
+        let result = parse_test_query(query);
+        assert!(result.is_err());
+        let err = result.unwrap_err();
+        assert!(err.contains("Unknown transform: 'sqrtt'"));
+        assert!(err.contains("Did you mean `sqrt`?"));
     }
 
     // ========================================
@@ -2443,7 +2503,7 @@ mod tests {
         assert!(result.is_err());
 
         let err = result.unwrap_err();
-        assert!(err.to_string().contains("Cannot use VISUALISE FROM"));
+        assert!(err.contains("Cannot use VISUALISE FROM"));
     }
 
     #[test]
@@ -4176,15 +4236,19 @@ mod tests {
     }
 
     #[test]
+    fn test_build_titles_rejects_old_title_key() {
+        let err =
+            parse_test_specs("SELECT a FROM t VISUALISE a AS x DRAW point TITLE title => 'hi'")
+                .unwrap_err();
+        assert!(err.contains("`title` is now `main`"), "got: {}", err);
+    }
+
+    #[test]
     fn test_build_titles_rejects_old_subtitle_key() {
         let err =
             parse_test_specs("SELECT a FROM t VISUALISE a AS x DRAW point TITLE subtitle => 's'")
                 .unwrap_err();
-        assert!(
-            err.to_string().contains("`subtitle` is now `sub`"),
-            "got: {}",
-            err
-        );
+        assert!(err.contains("`subtitle` is now `sub`"), "got: {}", err);
     }
 
     #[test]
@@ -4397,7 +4461,7 @@ mod tests {
 
         let result = parse_test_query(query);
         assert!(result.is_err());
-        let err = result.unwrap_err().to_string();
+        let err = result.unwrap_err();
         assert!(err.contains("Conflicting"));
     }
 
@@ -4626,7 +4690,7 @@ mod tests {
 
         let result = parse_test_query(query);
         assert!(result.is_err());
-        let msg = result.unwrap_err().to_string();
+        let msg = result.unwrap_err();
         assert!(
             msg.contains("single variable per dimension"),
             "Unexpected error: {}",

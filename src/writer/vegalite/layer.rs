@@ -357,7 +357,7 @@ fn find_change_starts(df: &DataFrame, columns: &[String]) -> Result<Vec<usize>> 
         let mut changed = false;
         for col_name in columns {
             let col = df.column(col_name).map_err(|e| {
-                GgsqlError::InternalError(format!("Column '{}' not found: {}", col_name, e))
+                GgsqlError::internal(format!("Column '{}' not found: {}", col_name, e))
             })?;
 
             // Compare values using string representation
@@ -398,7 +398,7 @@ fn aesthetic_varies_within_groups(
     use std::collections::HashSet;
 
     let col = df.column(aesthetic_col).map_err(|e| {
-        GgsqlError::InternalError(format!("Column '{}' not found: {}", aesthetic_col, e))
+        GgsqlError::internal(format!("Column '{}' not found: {}", aesthetic_col, e))
     })?;
 
     // Check each group segment
@@ -506,8 +506,8 @@ impl GeomRenderer for PathRenderer {
     ) -> Result<Vec<Value>> {
         // Get metadata from prepared data
         let PreparedData::Single { metadata, .. } = prepared else {
-            return Err(GgsqlError::InternalError(
-                "PathRenderer expects PreparedData::Single".to_string(),
+            return Err(GgsqlError::internal(
+                "PathRenderer expects PreparedData::Single",
             ));
         };
 
@@ -908,7 +908,7 @@ impl TextRenderer {
                     None,
                 )
                 .map_err(|e| {
-                    GgsqlError::InternalError(format!(
+                    GgsqlError::internal(format!(
                         "Failed to take indices from {}: {}",
                         aesthetic, e
                     ))
@@ -1397,15 +1397,15 @@ impl GeomRenderer for TextRenderer {
         _context: &RenderContext,
     ) -> Result<Vec<Value>> {
         let PreparedData::Composite { metadata, .. } = prepared else {
-            return Err(GgsqlError::InternalError(
-                "TextRenderer::finalize called with non-composite data".to_string(),
+            return Err(GgsqlError::internal(
+                "TextRenderer::finalize called with non-composite data",
             ));
         };
 
         // Downcast metadata to font runs
         let (font_runs_df, run_lengths) = metadata
             .downcast_ref::<(DataFrame, Vec<usize>)>()
-            .ok_or_else(|| GgsqlError::InternalError("Failed to downcast font runs".to_string()))?;
+            .ok_or_else(|| GgsqlError::internal("Failed to downcast font runs"))?;
 
         // Generate nested layers from font runs (works for single or multiple runs)
         self.finalize_nested_layers(prototype, data_key, font_runs_df, run_lengths, layer)
@@ -1934,9 +1934,9 @@ impl BoxplotRenderer {
         // Get the type column for filtering
         let type_array = data
             .column(type_col)
-            .map_err(|e| GgsqlError::WriterError(e.to_string()))?;
-        let type_str_array = crate::array_util::as_str(type_array)
-            .map_err(|e| GgsqlError::WriterError(e.to_string()))?;
+            .map_err(|e| GgsqlError::writer(e.to_string()))?;
+        let type_str_array =
+            crate::array_util::as_str(type_array).map_err(|e| GgsqlError::writer(e.to_string()))?;
 
         // Check for outliers
         let has_outliers = (0..type_str_array.len())
@@ -1967,7 +1967,7 @@ impl BoxplotRenderer {
                 .take(&indices)
                 .and_then(|df| df.drop(type_col))
                 .map_err(|e| {
-                    GgsqlError::WriterError(format!("Failed to build filtered DataFrame: {}", e))
+                    GgsqlError::writer(format!("Failed to build filtered DataFrame: {}", e))
                 })?;
 
             let values = if binned_columns.is_empty() {
@@ -2018,17 +2018,13 @@ impl BoxplotRenderer {
             .mappings
             .get("pos1")
             .and_then(|x| x.column_name())
-            .ok_or_else(|| {
-                GgsqlError::WriterError("Boxplot requires 'x' aesthetic mapping".to_string())
-            })?;
+            .ok_or_else(|| GgsqlError::writer("Boxplot requires 'x' aesthetic mapping"))?;
         // Validate pos2 aesthetic exists (required for boxplot)
         layer
             .mappings
             .get("pos2")
             .and_then(|y| y.column_name())
-            .ok_or_else(|| {
-                GgsqlError::WriterError("Boxplot requires 'y' aesthetic mapping".to_string())
-            })?;
+            .ok_or_else(|| GgsqlError::writer("Boxplot requires 'y' aesthetic mapping"))?;
 
         let (pos1, pos1_end, pos1_offset, pos2, pos2_end, pos2_offset) = &context.channels;
         let value_var1 = if is_horizontal { pos1 } else { pos2 };
@@ -2359,14 +2355,14 @@ impl GeomRenderer for BoxplotRenderer {
         context: &RenderContext,
     ) -> Result<Vec<Value>> {
         let PreparedData::Composite { metadata, .. } = prepared else {
-            return Err(GgsqlError::InternalError(
-                "BoxplotRenderer::finalize called with non-composite data".to_string(),
+            return Err(GgsqlError::internal(
+                "BoxplotRenderer::finalize called with non-composite data",
             ));
         };
 
-        let info = metadata.downcast_ref::<BoxplotMetadata>().ok_or_else(|| {
-            GgsqlError::InternalError("Failed to downcast boxplot metadata".to_string())
-        })?;
+        let info = metadata
+            .downcast_ref::<BoxplotMetadata>()
+            .ok_or_else(|| GgsqlError::internal("Failed to downcast boxplot metadata"))?;
 
         self.render_layers(prototype, layer, data_key, info.has_outliers, context)
     }
@@ -2389,9 +2385,7 @@ impl SpatialRenderer {
         let mut geojson_out = Vec::new();
         let wkb = Wkb(wkb_bytes);
         wkb.process_geom(&mut GeoJsonWriter::new(Cursor::new(&mut geojson_out)))
-            .map_err(|e| {
-                GgsqlError::WriterError(format!("Failed to convert WKB to GeoJSON: {}", e))
-            })?;
+            .map_err(|e| GgsqlError::writer(format!("Failed to convert WKB to GeoJSON: {}", e)))?;
 
         match serde_json::from_slice(&geojson_out) {
             Ok(value) => Ok(value),
@@ -2409,7 +2403,7 @@ impl SpatialRenderer {
                 .step_by(2)
                 .map(|i| {
                     u8::from_str_radix(&hex[i..i + 2], 16).map_err(|_| {
-                        GgsqlError::WriterError(format!("Invalid hex in WKB at position {}", i))
+                        GgsqlError::writer(format!("Invalid hex in WKB at position {}", i))
                     })
                 })
                 .collect()
@@ -2424,27 +2418,21 @@ impl SpatialRenderer {
                 let bin = array
                     .as_any()
                     .downcast_ref::<arrow::array::BinaryArray>()
-                    .ok_or_else(|| {
-                        GgsqlError::WriterError("Failed to read geometry as Binary".into())
-                    })?;
+                    .ok_or_else(|| GgsqlError::writer("Failed to read geometry as Binary"))?;
                 Self::wkb_to_geojson(bin.value(idx))
             }
             DataType::LargeBinary => {
                 let bin = array
                     .as_any()
                     .downcast_ref::<arrow::array::LargeBinaryArray>()
-                    .ok_or_else(|| {
-                        GgsqlError::WriterError("Failed to read geometry as LargeBinary".into())
-                    })?;
+                    .ok_or_else(|| GgsqlError::writer("Failed to read geometry as LargeBinary"))?;
                 Self::wkb_to_geojson(bin.value(idx))
             }
             DataType::Utf8 => {
                 let arr = array
                     .as_any()
                     .downcast_ref::<arrow::array::StringArray>()
-                    .ok_or_else(|| {
-                        GgsqlError::WriterError("Failed to read geometry as Utf8".into())
-                    })?;
+                    .ok_or_else(|| GgsqlError::writer("Failed to read geometry as Utf8"))?;
                 let bytes = decode_hex_wkb(arr.value(idx))?;
                 Self::wkb_to_geojson(&bytes)
             }
@@ -2452,13 +2440,11 @@ impl SpatialRenderer {
                 let arr = array
                     .as_any()
                     .downcast_ref::<arrow::array::LargeStringArray>()
-                    .ok_or_else(|| {
-                        GgsqlError::WriterError("Failed to read geometry as LargeUtf8".into())
-                    })?;
+                    .ok_or_else(|| GgsqlError::writer("Failed to read geometry as LargeUtf8"))?;
                 let bytes = decode_hex_wkb(arr.value(idx))?;
                 Self::wkb_to_geojson(&bytes)
             }
-            other => Err(GgsqlError::WriterError(format!(
+            other => Err(GgsqlError::writer(format!(
                 "Geometry column has unsupported type {:?}; expected Binary (WKB)",
                 other
             ))),
@@ -2476,8 +2462,8 @@ impl GeomRenderer for SpatialRenderer {
     ) -> Result<PreparedData> {
         #[cfg(not(feature = "spatial"))]
         {
-            return Err(GgsqlError::WriterError(
-                "Spatial visualization requires the 'spatial' feature to be enabled".to_string(),
+            return Err(GgsqlError::writer(
+                "Spatial visualization requires the 'spatial' feature to be enabled",
             ));
         }
 
@@ -2499,10 +2485,7 @@ impl GeomRenderer for SpatialRenderer {
 
                 for col_name in &col_names {
                     let col = df.column(col_name).map_err(|e| {
-                        GgsqlError::WriterError(format!(
-                            "Failed to get column '{}': {}",
-                            col_name, e
-                        ))
+                        GgsqlError::writer(format!("Failed to get column '{}': {}", col_name, e))
                     })?;
 
                     if *col_name == geometry_col {
@@ -4294,7 +4277,7 @@ mod tests {
         );
         let result = context.get_extent("y");
         assert!(result.is_err());
-        assert!(result.unwrap_err().to_string().contains("no scale found"));
+        assert!(result.unwrap_err().contains("no scale found"));
 
         // Test error case: scale with no range
         let scales = vec![Scale {

@@ -776,7 +776,7 @@ pub fn missing_aesthetic(ctx: &Ctx, aesthetic: &str) -> GgsqlError {
         .spec
         .get_aesthetic_context()
         .map_internal_to_user(aesthetic);
-    GgsqlError::WriterError(format!(
+    GgsqlError::writer(format!(
         "{} layer has no '{user}' mapping",
         ctx.layer.geom.geom_type()
     ))

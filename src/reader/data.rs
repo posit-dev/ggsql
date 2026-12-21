@@ -72,7 +72,7 @@ pub fn load_builtin_dataframe(name: &str) -> Result<crate::DataFrame, GgsqlError
         "airquality" => AIRQUALITY,
         "world" => WORLD,
         _ => {
-            return Err(GgsqlError::ReaderError(format!(
+            return Err(GgsqlError::reader(format!(
                 "Unknown builtin dataset: '{}'",
                 name
             )))
@@ -82,17 +82,15 @@ pub fn load_builtin_dataframe(name: &str) -> Result<crate::DataFrame, GgsqlError
     let bytes = bytes::Bytes::from_static(parquet_bytes);
     let reader = ParquetRecordBatchReaderBuilder::try_new(bytes)
         .map_err(|e| {
-            GgsqlError::ReaderError(format!("Failed to read builtin dataset '{}': {}", name, e))
+            GgsqlError::reader(format!("Failed to read builtin dataset '{}': {}", name, e))
         })?
         .build()
-        .map_err(|e| {
-            GgsqlError::ReaderError(format!("Failed to build reader for '{}': {}", name, e))
-        })?;
+        .map_err(|e| GgsqlError::reader(format!("Failed to build reader for '{}': {}", name, e)))?;
 
     let batches: Vec<_> = reader
         .collect::<std::result::Result<Vec<_>, _>>()
         .map_err(|e| {
-            GgsqlError::ReaderError(format!("Failed to load builtin dataset '{}': {}", name, e))
+            GgsqlError::reader(format!("Failed to load builtin dataset '{}': {}", name, e))
         })?;
 
     if batches.is_empty() {
@@ -103,7 +101,7 @@ pub fn load_builtin_dataframe(name: &str) -> Result<crate::DataFrame, GgsqlError
         batches.into_iter().next().unwrap()
     } else {
         arrow::compute::concat_batches(&batches[0].schema(), &batches).map_err(|e| {
-            GgsqlError::ReaderError(format!("Failed to concat batches for '{}': {}", name, e))
+            GgsqlError::reader(format!("Failed to concat batches for '{}': {}", name, e))
         })?
     };
 

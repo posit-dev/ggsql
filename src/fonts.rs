@@ -31,10 +31,9 @@ use crate::{GgsqlError, Result};
 pub fn register_font(bytes: impl Into<Vec<u8>>) -> Result<Vec<String>> {
     let families = hephaestus::text::register_font_families(decode_webfont(bytes.into())?);
     if families.is_empty() {
-        return Err(GgsqlError::WriterError(
+        return Err(GgsqlError::writer(
             "no font faces found: the bytes are not a TTF, OTF, TTC or OTC file \
-             (a WOFF or WOFF2 container has to be decoded first)"
-                .to_string(),
+             (a WOFF or WOFF2 container has to be decoded first)",
         ));
     }
     Ok(families)
@@ -63,7 +62,7 @@ pub fn set_generic_family(kind: &str, families: &[String]) -> Result<()> {
         "fantasy" => K::Fantasy,
         "system-ui" => K::SystemUi,
         other => {
-            return Err(GgsqlError::WriterError(format!(
+            return Err(GgsqlError::writer(format!(
                 "unknown generic family {other:?}: expected one of serif, \
                  sans-serif, monospace, cursive, fantasy, system-ui"
             )))
@@ -80,11 +79,10 @@ pub fn set_generic_family(kind: &str, families: &[String]) -> Result<()> {
 #[cfg(feature = "webfonts")]
 fn decode_webfont(bytes: Vec<u8>) -> Result<Vec<u8>> {
     match bytes.get(..4) {
-        Some(b"wOF2") => wuff::decompress_woff2(&bytes).map_err(|e| {
-            GgsqlError::WriterError(format!("could not decode the WOFF2 font: {e:?}"))
-        }),
+        Some(b"wOF2") => wuff::decompress_woff2(&bytes)
+            .map_err(|e| GgsqlError::writer(format!("could not decode the WOFF2 font: {e:?}"))),
         Some(b"wOFF") => wuff::decompress_woff1(&bytes)
-            .map_err(|e| GgsqlError::WriterError(format!("could not decode the WOFF font: {e:?}"))),
+            .map_err(|e| GgsqlError::writer(format!("could not decode the WOFF font: {e:?}"))),
         _ => Ok(bytes),
     }
 }
@@ -94,10 +92,9 @@ fn decode_webfont(bytes: Vec<u8>) -> Result<Vec<u8>> {
 #[cfg(not(feature = "webfonts"))]
 fn decode_webfont(bytes: Vec<u8>) -> Result<Vec<u8>> {
     match bytes.get(..4) {
-        Some(b"wOF2") | Some(b"wOFF") => Err(GgsqlError::WriterError(
+        Some(b"wOF2") | Some(b"wOFF") => Err(GgsqlError::writer(
             "this build cannot decode WOFF or WOFF2: use TTF, OTF, TTC or OTC, \
-             or rebuild with the `webfonts` feature"
-                .to_string(),
+             or rebuild with the `webfonts` feature",
         )),
         _ => Ok(bytes),
     }

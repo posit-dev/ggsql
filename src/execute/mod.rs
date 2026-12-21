@@ -71,7 +71,7 @@ fn validate_layers(
         // Re-validate mappings now that wildcards are expanded
         layer
             .validate_mapping(aesthetic_context, false)
-            .map_err(|e| GgsqlError::ValidationError(format!("Layer {}: {}", idx + 1, e)))?;
+            .map_err(|e| GgsqlError::validation(format!("Layer {}: {}", idx + 1, e)))?;
 
         // SETTING validity and REMAPPING target/source validity were checked
         // by Layer::validate in the validate step; what remains here needs
@@ -89,7 +89,7 @@ fn validate_layers(
                     continue;
                 }
                 if !schema_columns.contains(col_name) {
-                    return Err(GgsqlError::ValidationError(format!(
+                    return Err(GgsqlError::validation(format!(
                         "Layer {}: aesthetic '{}' references non-existent column '{}'",
                         idx + 1,
                         aesthetic_context.map_internal_to_user(aesthetic),
@@ -102,7 +102,7 @@ fn validate_layers(
         // Validate partition_by columns exist in schema
         for col in &layer.partition_by {
             if !schema_columns.contains(col.as_str()) {
-                return Err(GgsqlError::ValidationError(format!(
+                return Err(GgsqlError::validation(format!(
                     "Layer {}: PARTITION BY references non-existent column '{}'",
                     idx + 1,
                     col
@@ -505,7 +505,7 @@ fn cross_join_with_facet_values(
     for name in &col_names {
         let col = df.column(name)?;
         let repeated = arrow::compute::take(col.as_ref(), &repeat_idx, None).map_err(|e| {
-            GgsqlError::InternalError(format!("Failed to repeat column '{}': {}", name, e))
+            GgsqlError::internal(format!("Failed to repeat column '{}': {}", name, e))
         })?;
         new_columns.push((name, repeated));
     }
@@ -517,7 +517,7 @@ fn cross_join_with_facet_values(
         .collect();
     let facet_idx = UInt32Array::from(facet_indices);
     let facet_col = arrow::compute::take(unique_values.as_ref(), &facet_idx, None)
-        .map_err(|e| GgsqlError::InternalError(format!("Failed to create facet column: {}", e)))?;
+        .map_err(|e| GgsqlError::internal(format!("Failed to create facet column: {}", e)))?;
     new_columns.push((&aes_col, facet_col));
 
     DataFrame::new(new_columns)
@@ -1025,7 +1025,7 @@ pub(crate) fn prepare_plot_data(
     // Validate all layers have a data source (explicit source or global data)
     for (idx, layer) in specs[0].layers.iter().enumerate() {
         if layer.source.is_none() && !has_global_table {
-            return Err(GgsqlError::ValidationError(format!(
+            return Err(GgsqlError::validation(format!(
                 "Layer {} has no data source. Either provide a SQL query before VISUALISE or use FROM in the layer.",
                 idx + 1
             )));
@@ -1143,7 +1143,7 @@ pub(crate) fn prepare_plot_data(
     let scale_ctx = specs[0].get_aesthetic_context();
     for scale in &specs[0].scales {
         if let Some(e) = scale.validate(&scale_ctx).into_iter().next() {
-            return Err(GgsqlError::ValidationError(e));
+            return Err(GgsqlError::validation(e));
         }
     }
 
@@ -1283,11 +1283,7 @@ pub(crate) fn prepare_plot_data(
     for (idx, q) in layer_queries.iter().enumerate() {
         if !query_to_result.contains_key(q) {
             let df = execute_query(q).map_err(|e| {
-                GgsqlError::ReaderError(format!(
-                    "Failed to fetch data for layer {}: {}",
-                    idx + 1,
-                    e
-                ))
+                GgsqlError::reader(format!("Failed to fetch data for layer {}: {}", idx + 1, e))
             })?;
             query_to_result.insert(q.clone(), df);
         }
@@ -1413,9 +1409,9 @@ pub(crate) fn prepare_plot_data(
 
         if let Some(ref mut facet) = spec.facet {
             // Get the first layer's data for computing facet defaults
-            let facet_df = data_map.get(&naming::layer_key(0)).ok_or_else(|| {
-                GgsqlError::InternalError("Missing layer 0 data for facet resolution".to_string())
-            })?;
+            let facet_df = data_map
+                .get(&naming::layer_key(0))
+                .ok_or_else(|| GgsqlError::internal("Missing layer 0 data for facet resolution"))?;
             // Use aesthetic column names (e.g., __ggsql_aes_facet1__) since the DataFrame
             // has been transformed to use aesthetic columns at this point
             let aesthetic_cols: Vec<String> = facet

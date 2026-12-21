@@ -23,7 +23,7 @@ macro_rules! downcast_fn {
     ($fn_name:ident, $arrow_type:ty, $type_name:expr) => {
         pub fn $fn_name(array: &ArrayRef) -> Result<&$arrow_type> {
             array.as_any().downcast_ref::<$arrow_type>().ok_or_else(|| {
-                GgsqlError::InternalError(format!(
+                GgsqlError::internal(format!(
                     "Expected {} array, got {:?}",
                     $type_name,
                     array.data_type()
@@ -68,7 +68,7 @@ pub fn cast_array(array: &ArrayRef, to: &DataType) -> Result<ArrayRef> {
     let from = array.data_type();
     let do_cast = |arr: &ArrayRef, dt: &DataType| -> Result<ArrayRef> {
         compute::cast(arr, dt)
-            .map_err(|e| GgsqlError::InternalError(format!("Failed to cast to {:?}: {}", dt, e)))
+            .map_err(|e| GgsqlError::internal(format!("Failed to cast to {:?}: {}", dt, e)))
     };
 
     let bridge = match (from, to) {

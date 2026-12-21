@@ -28,9 +28,8 @@ pub struct SqliteReader {
 impl SqliteReader {
     /// Create a new in-memory SQLite reader
     pub fn new() -> Result<Self> {
-        let conn = Connection::open_in_memory().map_err(|e| {
-            GgsqlError::ReaderError(format!("Failed to open in-memory SQLite: {}", e))
-        })?;
+        let conn = Connection::open_in_memory()
+            .map_err(|e| GgsqlError::reader(format!("Failed to open in-memory SQLite: {}", e)))?;
         #[cfg(feature = "spatial")]
         unsafe {
             let _ = conn.load_extension_enable();
@@ -47,25 +46,23 @@ impl SqliteReader {
     /// any other path opens that file.
     pub fn from_connection_string(uri: &str) -> Result<Self> {
         let path = uri.strip_prefix("sqlite://").ok_or_else(|| {
-            GgsqlError::ReaderError(format!(
+            GgsqlError::reader(format!(
                 "SQLite URI must start with sqlite://, got '{}'",
                 uri
             ))
         })?;
 
         if path.is_empty() {
-            return Err(GgsqlError::ReaderError(
-                "SQLite file path cannot be empty".to_string(),
-            ));
+            return Err(GgsqlError::reader("SQLite file path cannot be empty"));
         }
 
         let conn = if path == "memory" || path == ":memory:" {
             Connection::open_in_memory().map_err(|e| {
-                GgsqlError::ReaderError(format!("Failed to open in-memory SQLite: {}", e))
+                GgsqlError::reader(format!("Failed to open in-memory SQLite: {}", e))
             })?
         } else {
             Connection::open(path).map_err(|e| {
-                GgsqlError::ReaderError(format!("Failed to open SQLite file '{}': {}", path, e))
+                GgsqlError::reader(format!("Failed to open SQLite file '{}': {}", path, e))
             })?
         };
 
@@ -277,20 +274,18 @@ impl Reader for SqliteReader {
         if !super::returns_rows(&sql) {
             self.conn
                 .execute_batch(&sql)
-                .map_err(|e| GgsqlError::ReaderError(format!("Failed to execute SQL: {}", e)))?;
+                .map_err(|e| GgsqlError::reader(format!("Failed to execute SQL: {}", e)))?;
             return Ok(DataFrame::empty());
         }
 
         let mut stmt = self
             .conn
             .prepare(&sql)
-            .map_err(|e| GgsqlError::ReaderError(format!("Failed to prepare SQL: {}", e)))?;
+            .map_err(|e| GgsqlError::reader(format!("Failed to prepare SQL: {}", e)))?;
 
         let column_count = stmt.column_count();
         if column_count == 0 {
-            return Err(GgsqlError::ReaderError(
-                "Query returned no columns".to_string(),
-            ));
+            return Err(GgsqlError::reader("Query returned no columns"));
         }
 
         let column_names: Vec<String> = stmt
@@ -305,14 +300,11 @@ impl Reader for SqliteReader {
         let mut rows = stmt.raw_query();
         while let Some(row) = rows
             .next()
-            .map_err(|e| GgsqlError::ReaderError(format!("Failed to fetch row: {}", e)))?
+            .map_err(|e| GgsqlError::reader(format!("Failed to fetch row: {}", e)))?
         {
             for (col_idx, col_vec) in col_values.iter_mut().enumerate().take(column_count) {
                 let value: rusqlite::types::Value = row.get(col_idx).map_err(|e| {
-                    GgsqlError::ReaderError(format!(
-                        "Failed to get value at column {}: {}",
-                        col_idx, e
-                    ))
+                    GgsqlError::reader(format!("Failed to get value at column {}: {}", col_idx, e))
                 })?;
                 col_vec.push(value);
             }
@@ -338,11 +330,11 @@ impl Reader for SqliteReader {
             if replace {
                 let sql = format!("DROP TABLE IF EXISTS {}", naming::quote_ident(name));
                 self.conn.execute(&sql, []).map_err(|e| {
-                    GgsqlError::ReaderError(format!("Failed to drop table '{}': {}", name, e))
+                    GgsqlError::reader(format!("Failed to drop table '{}': {}", name, e))
                 })?;
                 self.registered_tables.note_unregistered(name);
             } else {
-                return Err(GgsqlError::ReaderError(format!(
+                return Err(GgsqlError::reader(format!(
                     "Table '{}' already exists",
                     name
                 )));
@@ -366,9 +358,9 @@ impl Reader for SqliteReader {
             naming::quote_ident(name),
             col_defs.join(", ")
         );
-        self.conn.execute(&create_sql, []).map_err(|e| {
-            GgsqlError::ReaderError(format!("Failed to create table '{}': {}", name, e))
-        })?;
+        self.conn
+            .execute(&create_sql, [])
+            .map_err(|e| GgsqlError::reader(format!("Failed to create table '{}': {}", name, e)))?;
 
         // Insert data row by row, wrapped in a transaction
         if df.height() > 0 {
@@ -382,14 +374,15 @@ impl Reader for SqliteReader {
             let columns = df.get_columns();
             let _ = &col_names; // keep col_names alive
 
-            self.conn.execute_batch("BEGIN").map_err(|e| {
-                GgsqlError::ReaderError(format!("Failed to begin transaction: {}", e))
-            })?;
+            self.conn
+                .execute_batch("BEGIN")
+                .map_err(|e| GgsqlError::reader(format!("Failed to begin transaction: {}", e)))?;
 
             let result = (|| -> Result<()> {
-                let mut stmt = self.conn.prepare(&insert_sql).map_err(|e| {
-                    GgsqlError::ReaderError(format!("Failed to prepare INSERT: {}", e))
-                })?;
+                let mut stmt = self
+                    .conn
+                    .prepare(&insert_sql)
+                    .map_err(|e| GgsqlError::reader(format!("Failed to prepare INSERT: {}", e)))?;
 
                 for row_idx in 0..df.height() {
                     let values: Vec<rusqlite::types::Value> = columns
@@ -399,7 +392,7 @@ impl Reader for SqliteReader {
 
                     stmt.execute(rusqlite::params_from_iter(values))
                         .map_err(|e| {
-                            GgsqlError::ReaderError(format!(
+                            GgsqlError::reader(format!(
                                 "Failed to insert row {} into '{}': {}",
                                 row_idx, name, e
                             ))
@@ -411,7 +404,7 @@ impl Reader for SqliteReader {
             match result {
                 Ok(()) => {
                     self.conn.execute_batch("COMMIT").map_err(|e| {
-                        GgsqlError::ReaderError(format!("Failed to commit transaction: {}", e))
+                        GgsqlError::reader(format!("Failed to commit transaction: {}", e))
                     })?;
                 }
                 Err(e) => {
@@ -427,7 +420,7 @@ impl Reader for SqliteReader {
 
     fn unregister(&self, name: &str) -> Result<()> {
         if !self.registered_tables.is_registered(name) {
-            return Err(GgsqlError::ReaderError(format!(
+            return Err(GgsqlError::reader(format!(
                 "Table '{}' was not registered via this reader",
                 name
             )));
@@ -435,7 +428,7 @@ impl Reader for SqliteReader {
 
         let sql = format!("DROP TABLE IF EXISTS {}", naming::quote_ident(name));
         self.conn.execute(&sql, []).map_err(|e| {
-            GgsqlError::ReaderError(format!("Failed to unregister table '{}': {}", name, e))
+            GgsqlError::reader(format!("Failed to unregister table '{}': {}", name, e))
         })?;
 
         self.registered_tables.note_unregistered(name);
@@ -782,7 +775,7 @@ mod tests {
 
         let result = reader.register("dup_table", df2, false);
         assert!(result.is_err());
-        let err = result.unwrap_err().to_string();
+        let err = result.unwrap_err();
         assert!(err.contains("already exists"));
     }
 
@@ -793,7 +786,7 @@ mod tests {
 
         let result = reader.register("", df.clone(), false);
         assert!(result.is_err());
-        assert!(result.unwrap_err().to_string().contains("cannot be empty"));
+        assert!(result.unwrap_err().contains("cannot be empty"));
 
         // Name with double quote should succeed (quote_ident escapes it)
         let result = reader.register("bad\"name", df.clone(), false);
@@ -857,7 +850,7 @@ mod tests {
 
         let result = reader.unregister("user_table");
         assert!(result.is_err());
-        let err = result.unwrap_err().to_string();
+        let err = result.unwrap_err();
         assert!(err.contains("was not registered via this reader"));
     }
 

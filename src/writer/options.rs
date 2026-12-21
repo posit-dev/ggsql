@@ -57,13 +57,13 @@ impl WriterOptions {
             // an error.
             for entry in pair.as_ref().split(';').filter(|e| !e.trim().is_empty()) {
                 let Some((key, value)) = entry.split_once('=') else {
-                    return Err(GgsqlError::WriterError(format!(
+                    return Err(GgsqlError::writer(format!(
                         "invalid writer option '{}': expected 'key=value'",
                         entry.trim()
                     )));
                 };
                 if normalise_key(key).is_empty() {
-                    return Err(GgsqlError::WriterError(format!(
+                    return Err(GgsqlError::writer(format!(
                         "invalid writer option '{}': the key is empty",
                         entry.trim()
                     )));
@@ -101,7 +101,7 @@ impl WriterOptions {
         };
         match raw.parse::<f64>() {
             Ok(value) if value.is_finite() => Ok(Some(value)),
-            _ => Err(GgsqlError::WriterError(format!(
+            _ => Err(GgsqlError::writer(format!(
                 "writer option '{}' expects a number, got '{raw}'",
                 normalise_key(key)
             ))),
@@ -125,7 +125,7 @@ impl WriterOptions {
         match raw.trim().to_lowercase().as_str() {
             "true" | "yes" | "on" | "1" => Ok(Some(true)),
             "false" | "no" | "off" | "0" => Ok(Some(false)),
-            _ => Err(GgsqlError::WriterError(format!(
+            _ => Err(GgsqlError::writer(format!(
                 "writer option '{}' expects true or false, got '{raw}'",
                 normalise_key(key)
             ))),
@@ -147,7 +147,7 @@ impl WriterOptions {
         let needle = raw.trim().to_lowercase();
         match allowed.iter().find(|value| **value == needle) {
             Some(value) => Ok(Some(value)),
-            None => Err(GgsqlError::WriterError(format!(
+            None => Err(GgsqlError::writer(format!(
                 "writer option '{}' expects {}, got '{raw}'",
                 normalise_key(key),
                 or_list_quoted(allowed, '\'')
@@ -188,7 +188,7 @@ impl WriterOptions {
         } else {
             format!("supported options: {}", known.join(", "))
         };
-        Err(GgsqlError::WriterError(format!(
+        Err(GgsqlError::writer(format!(
             "unknown writer {subject} {} — {supported}",
             or_list_quoted(&unknown, '\'')
         )))
@@ -252,16 +252,16 @@ mod tests {
 
     #[test]
     fn parse_rejects_malformed_entries() {
-        let err = WriterOptions::parse(["width"]).unwrap_err().to_string();
+        let err = WriterOptions::parse(["width"]).unwrap_err();
         assert!(err.contains("expected 'key=value'"), "{err}");
-        let err = WriterOptions::parse(["=1600"]).unwrap_err().to_string();
+        let err = WriterOptions::parse(["=1600"]).unwrap_err();
         assert!(err.contains("the key is empty"), "{err}");
     }
 
     #[test]
     fn number_rejects_non_numeric_values() {
         let options = WriterOptions::parse(["width=wide"]).unwrap();
-        let err = options.number("width").unwrap_err().to_string();
+        let err = options.number("width").unwrap_err();
         assert!(
             err.contains("'width' expects a number, got 'wide'"),
             "{err}"
@@ -288,7 +288,7 @@ mod tests {
     #[test]
     fn boolean_rejects_anything_else() {
         let options = WriterOptions::new().set("embed_fonts", "maybe");
-        let err = options.boolean("embed_fonts").unwrap_err().to_string();
+        let err = options.boolean("embed_fonts").unwrap_err();
         assert!(
             err.contains("'embed_fonts' expects true or false, got 'maybe'"),
             "{err}"
@@ -310,8 +310,7 @@ mod tests {
         let options = WriterOptions::parse(["units=furlongs"]).unwrap();
         let err = options.one_of("units", &["px", "cm"]).unwrap_err();
         assert!(
-            err.to_string()
-                .contains("'units' expects 'px' or 'cm', got 'furlongs'"),
+            err.contains("'units' expects 'px' or 'cm', got 'furlongs'"),
             "{err}"
         );
     }
@@ -319,10 +318,7 @@ mod tests {
     #[test]
     fn reject_unknown_names_the_bad_keys() {
         let options = WriterOptions::parse(["width=10", "hight=10", "colour=red"]).unwrap();
-        let err = options
-            .reject_unknown(&["width", "height"])
-            .unwrap_err()
-            .to_string();
+        let err = options.reject_unknown(&["width", "height"]).unwrap_err();
         assert!(err.contains("unknown writer options"), "{err}");
         assert!(err.contains("'colour' or 'hight'"), "{err}");
         assert!(err.contains("supported options: width, height"), "{err}");
@@ -336,8 +332,7 @@ mod tests {
         let err = WriterOptions::parse(["width=10"])
             .unwrap()
             .reject_unknown(&[])
-            .unwrap_err()
-            .to_string();
+            .unwrap_err();
         assert!(err.contains("this writer takes no options"), "{err}");
         assert!(WriterOptions::new().reject_unknown(&[]).is_ok());
     }

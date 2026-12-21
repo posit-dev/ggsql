@@ -384,19 +384,19 @@ fn compute_density_scales(
 
     // Extract values from the continuous axis
     let col = df.column(&continuous_col_name).map_err(|_| {
-        GgsqlError::InternalError(format!(
+        GgsqlError::internal(format!(
             "Missing {} column for density jitter",
             continuous_col
         ))
     })?;
     let casted = cast_array(col, &DataType::Float64).map_err(|_| {
-        GgsqlError::InternalError(format!(
+        GgsqlError::internal(format!(
             "{} must be numeric for density jitter",
             continuous_col
         ))
     })?;
     let f64_arr = as_f64(&casted).map_err(|_| {
-        GgsqlError::InternalError(format!(
+        GgsqlError::internal(format!(
             "{} must be numeric for density jitter",
             continuous_col
         ))
@@ -536,7 +536,7 @@ fn apply_jitter(df: DataFrame, layer: &Layer, spec: &Plot) -> Result<DataFrame> 
         } else {
             "density"
         };
-        return Err(GgsqlError::ValidationError(format!(
+        return Err(GgsqlError::validation(format!(
             "Jitter distribution '{}' requires exactly one continuous axis",
             dist_name
         )));

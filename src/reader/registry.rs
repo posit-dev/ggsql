@@ -723,7 +723,7 @@ pub fn detect(
             return Ok(e);
         }
     }
-    Err(crate::GgsqlError::ReaderError(format!(
+    Err(crate::GgsqlError::reader(format!(
         "Unrecognized database backend (DBMS name: {}, driver: {}). \
          ggsql does not know which SQL dialect to use. If the backend \
          is close to a supported one, pin the dialect explicitly with \
@@ -784,7 +784,7 @@ pub fn dialect_override(name: &str) -> Option<crate::reader::DialectRef> {
 /// Error for an unrecognized `dialect=` override value, naming the escape
 /// hatches. Shared so every dispatch path reports the same message.
 pub fn unknown_dialect_error(name: &str) -> crate::GgsqlError {
-    crate::GgsqlError::ReaderError(format!(
+    crate::GgsqlError::reader(format!(
         "Unknown dialect '{name}'. Use dialect=ansi or any supported scheme \
          (postgres, mysql, …)."
     ))
@@ -803,7 +803,7 @@ pub fn resolve_dialect(
     }
     if conn.scheme != "adbc" {
         return by_scheme(&conn.scheme).map(|e| e.dialect()).ok_or_else(|| {
-            crate::GgsqlError::ReaderError(format!(
+            crate::GgsqlError::reader(format!(
                 "Unsupported connection scheme '{}://'. Supported: {}",
                 conn.scheme,
                 supported_schemes()

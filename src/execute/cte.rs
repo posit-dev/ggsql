@@ -355,7 +355,7 @@ pub fn materialize_ctes(ctes: &[CteDefinition], reader: &dyn Reader) -> Result<H
         reader
             .materialize_table(&temp_table_name, &cte.column_aliases, &transformed_body)
             .map_err(|e| {
-                GgsqlError::ReaderError(format!("Failed to materialize CTE '{}': {}", cte.name, e))
+                GgsqlError::reader(format!("Failed to materialize CTE '{}': {}", cte.name, e))
             })?;
 
         materialized.insert(cte.name.clone());

@@ -90,7 +90,7 @@ impl PlotViewer {
             ),
         ] {
             if options.get(key).is_some() {
-                return Err(GgsqlError::WriterError(format!(
+                return Err(GgsqlError::writer(format!(
                     "the plot viewer takes no '{key}' option: {why}. Render to a file if you \
                      need to choose one"
                 )));
@@ -147,7 +147,7 @@ impl PlotViewer {
         };
 
         window::run(config, app)
-            .map_err(|e| GgsqlError::WriterError(format!("the plot viewer failed: {e}")))?;
+            .map_err(|e| GgsqlError::writer(format!("the plot viewer failed: {e}")))?;
 
         Ok(closing.get())
     }
@@ -235,7 +235,7 @@ mod option_tests {
             ("units=in", "sized in logical pixels"),
             ("dpi=300", "belongs to the display"),
         ] {
-            let err = viewer(&[option]).unwrap_err().to_string();
+            let err = viewer(&[option]).unwrap_err();
             assert!(err.contains(expected), "{option}: {err}");
             assert!(err.contains("the plot viewer takes no"), "{option}: {err}");
         }
@@ -249,10 +249,10 @@ mod option_tests {
             ("background=nope", "'background' expects a CSS color"),
         ];
         for (option, expected) in cases {
-            let err = viewer(&[option]).unwrap_err().to_string();
+            let err = viewer(&[option]).unwrap_err();
             assert!(err.contains(expected), "{option}: {err}");
         }
-        let err = viewer(&["compression=fast"]).unwrap_err().to_string();
+        let err = viewer(&["compression=fast"]).unwrap_err();
         assert!(err.contains("unknown writer option 'compression'"), "{err}");
         assert!(err.contains("width, height, background, title"), "{err}");
     }

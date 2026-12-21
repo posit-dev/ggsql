@@ -1399,7 +1399,7 @@ mod tests {
         );
         let err = compose::validate_plot(spec.plot()).unwrap_err();
         assert!(matches!(err, GgsqlError::WriterError(_)));
-        assert!(err.to_string().contains("'arrow' geom"), "{err}");
+        assert!(err.contains("'arrow' geom"), "{err}");
     }
 }
 

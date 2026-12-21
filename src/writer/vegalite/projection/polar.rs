@@ -887,7 +887,7 @@ fn convert_polar_to_cartesian(layer: &mut Value, panel: &PolarContext) -> Result
         let encoding = layer
             .get("encoding")
             .and_then(|e| e.as_object())
-            .ok_or_else(|| GgsqlError::WriterError("Layer has no encoding object".to_string()))?;
+            .ok_or_else(|| GgsqlError::writer("Layer has no encoding object"))?;
 
         let (r_val, r_field, r_title, r_disc) = extract_polar_channel(encoding, "radius")?;
         let (theta_val, theta_field, theta_title, theta_disc) =
@@ -1089,7 +1089,7 @@ fn convert_polar_to_cartesian(layer: &mut Value, panel: &PolarContext) -> Result
     let encoding = layer
         .get_mut("encoding")
         .and_then(|e| e.as_object_mut())
-        .ok_or_else(|| GgsqlError::WriterError("Layer has no encoding object".to_string()))?;
+        .ok_or_else(|| GgsqlError::writer("Layer has no encoding object"))?;
 
     encoding.remove("radius");
     encoding.remove("theta");
@@ -1140,7 +1140,7 @@ fn extract_polar_channel(
     channel: &str,
 ) -> Result<(String, String, Option<Value>, bool)> {
     let channel_enc = encoding.get(channel).ok_or_else(|| {
-        GgsqlError::WriterError(format!(
+        GgsqlError::writer(format!(
             "Polar projection requires '{}' encoding channel",
             channel
         ))
@@ -1149,7 +1149,7 @@ fn extract_polar_channel(
     let field = channel_enc
         .get("field")
         .and_then(|f| f.as_str())
-        .ok_or_else(|| GgsqlError::WriterError(format!("'{}' encoding missing 'field'", channel)))?
+        .ok_or_else(|| GgsqlError::writer(format!("'{}' encoding missing 'field'", channel)))?
         .to_string();
 
     let title = channel_enc.get("title").cloned();
@@ -1243,7 +1243,7 @@ fn apply_polar_angle_range(encoding: &mut Value, panel: &PolarContext) -> Result
 
     let enc_obj = encoding
         .as_object_mut()
-        .ok_or_else(|| GgsqlError::WriterError("Encoding is not an object".to_string()))?;
+        .ok_or_else(|| GgsqlError::writer("Encoding is not an object"))?;
 
     // Apply angle range to theta encoding
     if let Some(theta_enc) = enc_obj.get_mut("theta") {
@@ -1276,7 +1276,7 @@ fn apply_polar_angle_range(encoding: &mut Value, panel: &PolarContext) -> Result
 fn apply_polar_radius_range(encoding: &mut Value, panel: &PolarContext) -> Result<()> {
     let enc_obj = encoding
         .as_object_mut()
-        .ok_or_else(|| GgsqlError::WriterError("Encoding is not an object".to_string()))?;
+        .ok_or_else(|| GgsqlError::writer("Encoding is not an object"))?;
 
     let inner_s = format!("{}", panel.inner);
     let outer_s = format!("{}", panel.outer);

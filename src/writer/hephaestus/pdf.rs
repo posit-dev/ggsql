@@ -223,7 +223,7 @@ mod option_tests {
         assert!(!writer(&["compress=no"]).unwrap().compress);
         assert!(!writer(&["links=off"]).unwrap().links);
         assert!(writer(&["compress=1", "links=yes"]).unwrap().compress);
-        let err = writer(&["compress=maybe"]).unwrap_err().to_string();
+        let err = writer(&["compress=maybe"]).unwrap_err();
         assert!(err.contains("'compress' expects true or false"), "{err}");
     }
 

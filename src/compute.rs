@@ -33,9 +33,8 @@ pub fn sort_dataframe(df: &DataFrame, columns: &[&str]) -> Result<DataFrame> {
         })
         .collect::<Result<Vec<_>>>()?;
 
-    let indices = compute::lexsort_to_indices(&sort_columns, None).map_err(|e| {
-        GgsqlError::InternalError(format!("Failed to sort by {:?}: {}", columns, e))
-    })?;
+    let indices = compute::lexsort_to_indices(&sort_columns, None)
+        .map_err(|e| GgsqlError::internal(format!("Failed to sort by {:?}: {}", columns, e)))?;
 
     reorder_by_indices(df, &indices)
 }

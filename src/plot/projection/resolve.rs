@@ -222,17 +222,15 @@ pub fn resolve_projection_properties(
 
     match project.properties.get("radar") {
         Some(ParameterValue::Boolean(true)) if !theta_is_discrete => {
-            return Err(GgsqlError::ValidationError(
+            return Err(GgsqlError::validation(
                 "SETTING radar => true requires a discrete angle scale, \
-                 but the angle aesthetic is continuous"
-                    .to_string(),
+                 but the angle aesthetic is continuous",
             ));
         }
         Some(ParameterValue::Boolean(true)) if too_few_categories => {
-            return Err(GgsqlError::ValidationError(
+            return Err(GgsqlError::validation(
                 "SETTING radar => true requires more than 2 categories \
-                 on the angle aesthetic"
-                    .to_string(),
+                 on the angle aesthetic",
             ));
         }
         Some(ParameterValue::Boolean(_)) => {
@@ -659,7 +657,7 @@ mod tests {
         let scales = vec![discrete_scale_with_n("pos2", 2)];
         let result = resolve_projection_properties(&mut proj, &scales);
         assert!(result.is_err());
-        let err = result.unwrap_err().to_string();
+        let err = result.unwrap_err();
         assert!(
             err.contains("more than 2"),
             "error should mention 'more than 2': {err}"
@@ -673,7 +671,7 @@ mod tests {
         let scales = vec![scale_with_type("pos2", false)];
         let result = resolve_projection_properties(&mut proj, &scales);
         assert!(result.is_err());
-        let err = result.unwrap_err().to_string();
+        let err = result.unwrap_err();
         assert!(
             err.contains("discrete"),
             "error should mention discrete: {err}"

@@ -37,9 +37,9 @@ pub(super) fn dataframe_to_values(df: &DataFrame) -> Result<Vec<Value>> {
         let mut row_obj = Map::new();
 
         for (col_idx, col_name) in column_names.iter().enumerate() {
-            let column = columns.get(col_idx).ok_or_else(|| {
-                GgsqlError::WriterError(format!("Failed to get column {}", col_name))
-            })?;
+            let column = columns
+                .get(col_idx)
+                .ok_or_else(|| GgsqlError::writer(format!("Failed to get column {}", col_name)))?;
 
             // Get value from array and convert to JSON Value
             let value = series_value_at(column, row_idx)?;
@@ -165,9 +165,9 @@ pub(super) fn dataframe_to_values_with_bins(
         let mut row_obj = Map::new();
 
         for (col_idx, col_name) in column_names.iter().enumerate() {
-            let column = columns.get(col_idx).ok_or_else(|| {
-                GgsqlError::WriterError(format!("Failed to get column {}", col_name))
-            })?;
+            let column = columns
+                .get(col_idx)
+                .ok_or_else(|| GgsqlError::writer(format!("Failed to get column {}", col_name)))?;
 
             // Get value from array and convert to JSON Value
             let value = series_value_at(column, row_idx)?;

@@ -34,27 +34,41 @@ impl SourceTree {
         let mut parser = Parser::new();
         parser
             .set_language(&language)
-            .map_err(|e| GgsqlError::InternalError(format!("Failed to set language: {}", e)))?;
+            .map_err(|e| GgsqlError::internal(format!("Failed to set language: {}", e)))?;
 
         let tree = parser
             .parse(&source, None)
-            .ok_or_else(|| GgsqlError::ParseError("Failed to parse query".to_string()))?;
+            .ok_or_else(|| GgsqlError::parse("Failed to parse query".to_string()))?;
 
-        let source_tree = Self {
+        Ok(Self {
             tree,
             source,
             language,
-        };
-
-        // Reject ambiguous double-FROM: `FROM a VISUALISE FROM b …` has two
-        // data sources for one statement. Caught here (rather than at extract
-        // time) so extract_sql returns a plain Option and every consumer that
-        // already handles new()'s Result gets the check for free.
-        source_tree.check_no_double_from()?;
-
-        Ok(source_tree)
+        })
     }
 
+    // (row, column) of a byte offset, both 0-based, column in bytes —
+    // matching tree-sitter's Point.
+    pub(crate) fn position_at(&self, byte: usize) -> (usize, usize) {
+        let mut row = 0;
+        let mut row_start = 0;
+        for (i, b) in self.source.bytes().enumerate() {
+            if i >= byte {
+                break;
+            }
+            if b == b'\n' {
+                row += 1;
+                row_start = i + 1;
+            }
+        }
+        (row, byte - row_start)
+    }
+
+    // Reject ambiguous double-FROM: `FROM a VISUALISE FROM b …` has two
+    // data sources for one statement. Runs in validate() (not new()) so
+    // that all error-tree checks have a single entry point; a clean-parse
+    // double-FROM must therefore be checked before the has_error() early
+    // return.
     fn check_no_double_from(&self) -> Result<()> {
         let root = self.root();
         let has_sql_from = self
@@ -63,42 +77,102 @@ impl SourceTree {
         // single_source_from is shared by visualise_statement and
         // tabulate_statement, so this covers both `FROM a VISUALISE FROM b`
         // and `FROM a TABULATE FROM b` in one check.
-        let has_stmt_from = self.find_node(&root, "(single_source_from) @t").is_some();
-        if has_sql_from && has_stmt_from {
-            return Err(GgsqlError::ParseError(
+        let stmt_from = self.find_node(&root, "(single_source_from) @t");
+        if let (true, Some(node)) = (has_sql_from, stmt_from) {
+            return Err(node.error_at(
                 "Query has two FROM clauses (one before VISUALISE/TABULATE and one after). \
-                 Use only one."
-                    .to_string(),
+                 Use only one.",
             ));
         }
         Ok(())
     }
 
-    /// Validate that the parse tree has no errors
-    pub fn validate(&self) -> Result<()> {
+    /// Validate the parse tree, returning its parse errors in source
+    /// order — empty when valid. Capped at three: enough to show
+    /// independent mistakes without recovery noise. The check_* special
+    /// cases short-circuit with their single error.
+    pub fn validate(&self) -> Vec<GgsqlError> {
+        if let Err(e) = self.check_no_double_from() {
+            return vec![e];
+        }
+
         let root = self.tree.root_node();
         if !root.has_error() {
-            return Ok(());
+            return Vec::new();
         }
-        // `TABULATE FROM t`: the grammar lexes FROM as a column name (the
-        // column selection precedes the optional single_source_from), so the
-        // real source lands in an error node.
-        if self
-            .find_node(
-                &root,
-                "(tabulate_statement (column_selection (mapping_list . (mapping_element (implicit_mapping (identifier (bare_identifier) @col))))))",
-            )
-            .is_some_and(|n| self.get_text(&n).eq_ignore_ascii_case("from"))
+        if let Err(e) = self
+            .check_tabulate_from()
+            .and_then(|()| self.check_dead_clauses())
         {
-            return Err(GgsqlError::ParseError(
-                "TABULATE needs a column selection before FROM — did you mean `TABULATE * FROM ...`?"
-                    .to_string(),
-            ));
+            return vec![e];
         }
-        check_dead_clauses(self, &root)?;
-        Err(GgsqlError::ParseError(
-            "Parse tree contains errors".to_string(),
-        ))
+        // SQL-side errors yield no diagnostics; the reader reports them at
+        // execution.
+        crate::parser::diagnostics::collect(self)
+            .into_iter()
+            .take(3)
+            .collect()
+    }
+
+    // `TABULATE FROM t`: FROM can't open a column selection. Recovery
+    // either wraps FROM in an ERROR (the real source parsing as the
+    // selection) or lexes FROM as a column name, stranding the source in a
+    // top-level ERROR right after the statement.
+    fn check_tabulate_from(&self) -> Result<()> {
+        let root = self.root();
+        let node = self
+            .find_node(&root, "(tabulate_statement (ERROR (bare_identifier) @col))")
+            .or_else(|| {
+                self.find_nodes(
+                    &root,
+                    "(query (tabulate_statement (column_selection (mapping_list . (mapping_element (implicit_mapping (identifier (bare_identifier) @col)))))) . (ERROR))",
+                )
+                .into_iter()
+                .find(|node| {
+                    // `from` is a legitimate column name when the statement
+                    // has a FROM of its own.
+                    let mut stmt = *node;
+                    while stmt.kind() != "tabulate_statement" {
+                        stmt = match stmt.parent() {
+                            Some(parent) => parent,
+                            None => return false,
+                        };
+                    }
+                    let mut cursor = stmt.walk();
+                    let has_from = stmt
+                        .named_children(&mut cursor)
+                        .any(|c| c.kind() == "single_source_from");
+                    !has_from
+                })
+            })
+            .filter(|n| self.get_text(n).eq_ignore_ascii_case("from"));
+        if let Some(node) = node {
+            return Err(node.error_at("TABULATE needs a column selection before FROM. Did you mean `TABULATE * FROM ...`?"));
+        }
+        Ok(())
+    }
+
+    /// Recognise pre-rename spellings in an error tree and name their
+    /// replacements.
+    fn check_dead_clauses(&self) -> Result<()> {
+        let root = self.root();
+        // `LABEL ...` as a clause (now TITLE) and `RENAMING` as a
+        // SCALE/FORMAT subclause (now LABEL) each land in an ERROR node
+        // headed by the old keyword.
+        for node in self.find_nodes(&root, "(ERROR . (bare_identifier) @kw)") {
+            let text = self.get_text(&node);
+            if text.eq_ignore_ascii_case("label") {
+                return Err(
+                    node.error_at("The LABEL clause is now TITLE — use `TITLE main => '...'`")
+                );
+            }
+            if text.eq_ignore_ascii_case("renaming") {
+                return Err(node.error_at(
+                    "The RENAMING subclause is now LABEL — use `LABEL 'value' => 'display'`",
+                ));
+            }
+        }
+        Ok(())
     }
 
     /// Get the root node
@@ -202,8 +276,8 @@ impl SourceTree {
     ///
     /// Returns `None` if there's no SQL portion and no FROM (on either
     /// VISUALISE or TABULATE) to inject. The ambiguous double-FROM case
-    /// (`FROM a VISUALISE FROM b …`) is rejected in `SourceTree::new`, so any
-    /// tree reaching here has at most one of the two FROMs.
+    /// (`FROM a VISUALISE FROM b …`) is rejected by `validate()`, so any
+    /// validated tree reaching here has at most one of the two FROMs.
     pub fn extract_sql(&self) -> Option<String> {
         let root = self.root();
 
@@ -323,41 +397,20 @@ impl SourceTree {
     }
 }
 
-/// Recognise pre-rename spellings in an error tree and name their
-/// replacements. Called from `SourceTree::validate()`.
-fn check_dead_clauses(source: &SourceTree, root: &Node) -> Result<()> {
-    // `LABEL ...` as a clause (now TITLE) and `RENAMING` as a SCALE/FORMAT
-    // subclause (now LABEL) each land in an ERROR node headed by the old
-    // keyword.
-    for node in source.find_nodes(root, "(ERROR . (bare_identifier) @kw)") {
-        let text = source.get_text(&node);
-        if text.eq_ignore_ascii_case("label") {
-            return Err(GgsqlError::ParseError(
-                "The LABEL clause is now TITLE — use `TITLE main => '...'`".to_string(),
-            ));
-        }
-        if text.eq_ignore_ascii_case("renaming") {
-            return Err(GgsqlError::ParseError(
-                "The RENAMING subclause is now LABEL — use `LABEL 'value' => 'display'`"
-                    .to_string(),
-            ));
-        }
-    }
-    // `TITLE title => ...`: `title` lexes as a second TITLE keyword, so the
-    // assignment it heads has a missing name.
-    if source
-        .find_nodes(
-            root,
-            "(title_assignment name: (title_type (identifier (bare_identifier) @b)))",
+/// A parse error located at a node's span. A missing node has zero width,
+/// so it produces a point location.
+pub(crate) trait NodeErrorExt {
+    fn error_at(&self, message: impl Into<String>) -> GgsqlError;
+}
+
+impl NodeErrorExt for Node<'_> {
+    fn error_at(&self, message: impl Into<String>) -> GgsqlError {
+        GgsqlError::parse_location(
+            message,
+            self.start_position().row..self.end_position().row + 1,
+            self.start_position().column..self.end_position().column,
         )
-        .iter()
-        .any(|n| n.is_missing())
-    {
-        return Err(GgsqlError::ParseError(
-            "TITLE assignment is missing a name — the old `title` key is now `main`".to_string(),
-        ));
     }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -368,10 +421,36 @@ mod tests {
         use super::*;
 
         fn validate_error(query: &str) -> String {
-            match SourceTree::new(query).unwrap().validate() {
-                Err(GgsqlError::ParseError(msg)) => msg,
-                other => panic!("expected ParseError, got: {:?}", other.is_ok()),
+            match SourceTree::new(query)
+                .unwrap()
+                .validate()
+                .into_iter()
+                .next()
+            {
+                Some(GgsqlError::ParseError(msg, _)) => msg,
+                other => panic!("expected ParseError, got: {:?}", other.is_none()),
             }
+        }
+
+        #[test]
+        fn test_errors_carry_node_locations() {
+            let query = "SELECT a FROM t VISUALISE a AS x DRAW point LABEL main => 'hi'";
+            let Some(GgsqlError::ParseError(_, ctx)) = SourceTree::new(query)
+                .unwrap()
+                .validate()
+                .into_iter()
+                .next()
+            else {
+                panic!("expected ParseError");
+            };
+            let loc = ctx.location.expect("error should be located");
+            // The error spans the dead LABEL keyword.
+            assert_eq!(loc.line, 0..1);
+            assert_eq!(
+                loc.column.start,
+                query.find("LABEL").expect("LABEL in query")
+            );
+            assert_eq!(loc.column.end - loc.column.start, "LABEL".len());
         }
 
         #[test]
@@ -412,13 +491,63 @@ mod tests {
                 msg
             );
         }
+    }
 
-        #[test]
-        fn test_old_title_key() {
-            let msg =
-                validate_error("SELECT a FROM t VISUALISE a AS x DRAW point TITLE title => 'hi'");
-            assert!(msg.contains("`title` key is now `main`"), "got: {}", msg);
+    fn validate_error_with_location(query: &str) -> (String, Option<crate::Location>) {
+        match SourceTree::new(query)
+            .unwrap()
+            .validate()
+            .into_iter()
+            .next()
+        {
+            Some(GgsqlError::ParseError(msg, ctx)) => (msg, ctx.location),
+            other => panic!("expected ParseError, got: {:?}", other.is_none()),
         }
+    }
+
+    #[test]
+    fn test_visualise_expression_not_recognized() {
+        let (msg, loc) = validate_error_with_location(
+            "SELECT t, v FROM data VISUALISE date_trunc('day', t) AS x, v AS y DRAW line",
+        );
+        assert!(
+            msg.contains("VISUALISE mappings must be column names"),
+            "got: {}",
+            msg
+        );
+        assert!(loc.is_some(), "error should be located");
+    }
+
+    #[test]
+    fn test_tabulate_expression_not_recognized() {
+        let (msg, loc) = validate_error_with_location("SELECT a, b FROM t TABULATE a + b");
+        assert!(
+            msg.contains("TABULATE column selections must be column names"),
+            "got: {}",
+            msg
+        );
+        assert!(loc.is_some(), "error should be located");
+    }
+
+    #[test]
+    fn test_validate_reports_errors_in_source_order() {
+        let errors = SourceTree::new("SELECT a FROM t VISUALISE a + 1 AS x DRAW point SCALE")
+            .unwrap()
+            .validate();
+        assert_eq!(errors.len(), 2, "got: {errors:?}");
+        assert!(errors[0].contains("VISUALISE mappings"));
+    }
+
+    #[test]
+    fn test_sql_side_error_passes_validation() {
+        // Broken SQL with a recovered spec: the reader reports the error at
+        // execution.
+        assert!(
+            SourceTree::new("SELECT @@@ FROM t VISUALISE a AS x, b AS y DRAW point")
+                .unwrap()
+                .validate()
+                .is_empty()
+        );
     }
 
     #[test]
@@ -706,12 +835,12 @@ mod tests {
     }
 
     #[test]
-    fn test_double_from_rejected_at_parse() {
-        // Leading FROM + VISUALISE FROM is ambiguous and must error at parse
-        // time (before any extract_sql call).
+    fn test_double_from_rejected_at_validate() {
+        // Leading FROM + VISUALISE FROM is ambiguous and must fail
+        // validation (before any extract_sql call).
         let query = "FROM a VISUALISE FROM b DRAW point MAPPING x AS x, y AS y";
-        let err = SourceTree::new(query).unwrap_err();
-        let msg = format!("{}", err);
+        let tree = SourceTree::new(query).unwrap();
+        let msg = format!("{}", tree.validate().into_iter().next().unwrap());
         assert!(
             msg.contains("two FROM clauses"),
             "expected double-FROM rejection, got: {}",
@@ -721,24 +850,31 @@ mod tests {
 
     #[test]
     fn test_tabulate_from_without_column_selection_names_the_mistake() {
-        // FROM is lexed as a column name, stranding the source in an error
-        // node — validate() should point at the missing column selection.
+        // FROM can't open a column selection, so it lands in an ERROR node
+        // — validate() should point at the missing column selection.
         let tree = SourceTree::new("TABULATE FROM t").unwrap();
-        let msg = format!("{}", tree.validate().unwrap_err());
+        let msg = format!("{}", tree.validate().into_iter().next().unwrap());
         assert!(
             msg.contains("TABULATE * FROM"),
             "expected a TABULATE-specific hint, got: {msg}"
         );
 
         // A bare column named `from` is unusual but parses without errors,
-        // so it must not trip the hint.
+        // so it must not trip the hint — not even when a later clause has
+        // an error of its own.
         let tree = SourceTree::new("TABULATE from, x FROM t").unwrap();
-        assert!(tree.validate().is_ok());
+        assert!(tree.validate().is_empty());
+        let tree = SourceTree::new("TABULATE from, x FROM t TITLE").unwrap();
+        let msg = format!("{}", tree.validate().into_iter().next().unwrap());
+        assert!(
+            msg.contains("TITLE requires assignments"),
+            "expected the TITLE error, not the FROM hint, got: {msg}"
+        );
 
-        // Other malformed queries keep the generic message.
+        // Other malformed queries fall through to the parse diagnostics.
         let tree = SourceTree::new("TABULATE * DRAW").unwrap();
-        let msg = format!("{}", tree.validate().unwrap_err());
-        assert!(msg.contains("Parse tree contains errors"));
+        let msg = format!("{}", tree.validate().into_iter().next().unwrap());
+        assert!(msg.contains("DRAW"), "got: {}", msg);
     }
 
     #[test]
@@ -753,9 +889,12 @@ mod tests {
             "VISUALISE FROM tbl t DRAW point",
         ] {
             let tree = SourceTree::new(query).expect("tree should build even when invalid");
+            let errors = tree.validate();
+            assert!(!errors.is_empty(), "expected `{query}` to be rejected");
+            let msg = format!("{}", errors[0]);
             assert!(
-                tree.validate().is_err(),
-                "expected `{query}` to be rejected"
+                msg.contains("takes a single source name"),
+                "expected `{query}` to mention the single-source rule, got: {msg}"
             );
         }
 
@@ -767,7 +906,10 @@ mod tests {
             "VISUALISE FROM ggsql:penguins DRAW point",
         ] {
             let tree = SourceTree::new(query).expect("valid query should build a tree");
-            assert!(tree.validate().is_ok(), "expected `{query}` to be accepted");
+            assert!(
+                tree.validate().is_empty(),
+                "expected `{query}` to be accepted"
+            );
         }
     }
 

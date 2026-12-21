@@ -91,7 +91,7 @@ impl ConnUri {
     pub fn parse(uri: &str) -> Result<Self> {
         let (scheme, rest) = uri
             .split_once("://")
-            .ok_or_else(|| GgsqlError::ReaderError(format!("Invalid connection URI: {}", uri)))?;
+            .ok_or_else(|| GgsqlError::reader(format!("Invalid connection URI: {}", uri)))?;
         let (body, query) = rest.split_once('?').unwrap_or((rest, ""));
 
         let mut params = Vec::new();
@@ -202,7 +202,7 @@ fn cache_uri(scheme: &str) -> Result<&'static str> {
         "duckdb" => Ok("duckdb://memory"),
         "sqlite" => Ok("sqlite://:memory:"),
         "datafusion" => Ok("datafusion://"),
-        _ => Err(GgsqlError::ReaderError(format!(
+        _ => Err(GgsqlError::reader(format!(
             "Unsupported cache backend '{}'. Supported: duckdb, sqlite, datafusion",
             scheme
         ))),
@@ -236,8 +236,8 @@ fn build_reader_parsed(conn: &ConnUri, uri: &str) -> Result<Box<dyn Reader + Sen
         }
         #[cfg(not(feature = "odbc"))]
         {
-            return Err(GgsqlError::ReaderError(
-                "ODBC reader not compiled in. Rebuild with --features odbc".to_string(),
+            return Err(GgsqlError::reader(
+                "ODBC reader not compiled in. Rebuild with --features odbc",
             ));
         }
     }
@@ -247,7 +247,7 @@ fn build_reader_parsed(conn: &ConnUri, uri: &str) -> Result<Box<dyn Reader + Sen
     if let Some(entry) = crate::reader::registry::by_scheme(&conn.scheme) {
         return build_backend_reader(Some(entry), conn, uri);
     }
-    Err(GgsqlError::ReaderError(format!(
+    Err(GgsqlError::reader(format!(
         "Unsupported connection string: {}. Supported: {}",
         uri,
         crate::reader::registry::supported_schemes(),
@@ -279,7 +279,7 @@ fn build_backend_reader(
     match forced.as_deref() {
         None | Some("native") | Some("adbc") | Some("odbc") => {}
         Some(other) => {
-            return Err(GgsqlError::ReaderError(format!(
+            return Err(GgsqlError::reader(format!(
                 "Unknown reader '{other}' in connection URI. Supported: native, adbc, odbc."
             )))
         }
@@ -322,7 +322,7 @@ fn build_backend_reader(
             }
             None => "no native in-process reader exists for it (only duckdb and sqlite have one)",
         };
-        return Err(GgsqlError::ReaderError(format!(
+        return Err(GgsqlError::reader(format!(
             "reader=native was requested for '{scheme}://' but {note}."
         )));
     }
@@ -332,7 +332,7 @@ fn build_backend_reader(
         return crate::reader::adbc::AdbcReader::from_connection_string(uri)
             .map(|r| Box::new(r) as Box<dyn Reader + Send>)
             .map_err(|e| {
-                GgsqlError::ReaderError(format!(
+                GgsqlError::reader(format!(
                     "{}. The ADBC driver was found but connecting failed. \
                      To use ODBC instead, add ?reader=odbc to the URI.",
                     e
@@ -340,7 +340,7 @@ fn build_backend_reader(
             });
     }
     if forced.as_deref() == Some("adbc") {
-        return Err(GgsqlError::ReaderError(format!(
+        return Err(GgsqlError::reader(format!(
             "reader=adbc was requested but no loadable ADBC driver was found for '{scheme}://' \
              (searched ${}, ADBC driver paths, and system library paths).",
             crate::reader::registry::adbc_driver_env_var(scheme),
@@ -378,7 +378,7 @@ fn build_backend_reader(
         }
         _ => "",
     };
-    Err(GgsqlError::ReaderError(format!(
+    Err(GgsqlError::reader(format!(
         "Could not connect for scheme '{}://'.{} no loadable ADBC driver was found \
          (searched ${}, ADBC driver paths, and system library paths), and no ODBC \
          fallback was available: provide DSN= or Driver= in the URI query \
@@ -507,8 +507,8 @@ pub fn reader_from_uri(uri: &str) -> Result<Box<dyn Reader + Send>> {
         #[cfg(not(any(feature = "duckdb", feature = "sqlite")))]
         if cache_scheme != "datafusion" {
             let _ = &primary_uri;
-            return Err(GgsqlError::ReaderError(
-                "Caching layer requires the duckdb or sqlite feature".to_string(),
+            return Err(GgsqlError::reader(
+                "Caching layer requires the duckdb or sqlite feature",
             ));
         }
 
@@ -610,7 +610,7 @@ fn auto_cache_if_needed(
     #[cfg(not(any(feature = "duckdb", feature = "sqlite")))]
     {
         let _ = reader;
-        Err(GgsqlError::ReaderError(format!(
+        Err(GgsqlError::reader(format!(
             "Connection '{}' needs an in-memory cache to stage intermediate tables, \
              but this build has neither the duckdb nor the sqlite feature. \
              Add ?cache=off to the URI to proceed without one.",
@@ -872,9 +872,7 @@ mod tests {
     impl Reader for SingleOpenReader {
         fn execute_sql(&self, sql: &str) -> Result<DataFrame> {
             if sql.matches("__ggsql_probe_").count() > 1 {
-                return Err(GgsqlError::ReaderError(
-                    "error 1137: Can't reopen table".to_string(),
-                ));
+                return Err(GgsqlError::reader("error 1137: Can't reopen table"));
             }
             self.inner.execute_sql(sql)
         }
@@ -1228,10 +1226,7 @@ mod tests {
         let err = build_reader("postgres://u:p@localhost/db?reader=native")
             .err()
             .expect("reader=native without a native reader must fail");
-        assert!(
-            err.to_string().contains("reader=native"),
-            "unexpected error: {err}"
-        );
+        assert!(err.contains("reader=native"), "unexpected error: {err}");
     }
 
     #[cfg(all(feature = "duckdb", feature = "sqlite"))]

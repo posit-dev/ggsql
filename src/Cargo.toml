@@ -58,9 +58,6 @@ wuff = { version = "0.2", optional = true, default-features = false, features = 
 serde.workspace = true
 serde_json.workspace = true
 
-# Error handling
-thiserror.workspace = true
-
 # Utilities
 regex.workspace = true
 chrono.workspace = true

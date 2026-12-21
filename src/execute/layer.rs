@@ -168,7 +168,7 @@ pub fn apply_remappings_post_query(df: DataFrame, layer: &Layer) -> Result<DataF
                 // Check if this stat column exists in the DataFrame
                 if df.column(name).is_ok() {
                     df = df.rename(name, &target_col_name).map_err(|e| {
-                        GgsqlError::InternalError(format!(
+                        GgsqlError::internal(format!(
                             "Failed to rename stat column '{}' to '{}': {}",
                             name, target_aesthetic, e
                         ))
@@ -179,7 +179,7 @@ pub fn apply_remappings_post_query(df: DataFrame, layer: &Layer) -> Result<DataF
                 // Add constant column for literal values
                 let array = literal_to_array(lit, row_count);
                 df = df.with_column(&target_col_name, array).map_err(|e| {
-                    GgsqlError::InternalError(format!(
+                    GgsqlError::internal(format!(
                         "Failed to add literal column '{}': {}",
                         target_col_name, e
                     ))
@@ -963,7 +963,7 @@ pub fn resolve_orientations(
         // exactly (validate_mapping accepts either slot, since detection has
         // not run yet). Mappings are still in user orientation here.
         validate_required_positions(layer, aesthetic_ctx, is_transposed(layer))
-            .map_err(|e| GgsqlError::ValidationError(format!("Layer {}: {}", layer_idx + 1, e)))?;
+            .map_err(|e| GgsqlError::validation(format!("Layer {}: {}", layer_idx + 1, e)))?;
         if is_transposed(layer) {
             flip_position_aesthetics(&mut layer.mappings.aesthetics);
             // Also flip column names in type_info to match the flipped mappings

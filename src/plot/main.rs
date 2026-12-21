@@ -198,6 +198,16 @@ impl Plot {
             errors.extend(scale.validate(&aesthetic_ctx));
         }
 
+        // Global mappings a layer's geom doesn't support are silently dropped
+        // during inheritance, so an unknown name here would vanish without
+        // any layer ever reporting it.
+        errors.extend(
+            self.global_mappings
+                .aesthetics
+                .keys()
+                .filter_map(|name| aesthetic_ctx.check_aesthetic(name)),
+        );
+
         if let Some(project) = &self.project {
             errors.extend(
                 project

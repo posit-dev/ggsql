@@ -82,7 +82,7 @@ pub fn build_into_plot(plot: &mut HPlot, ctx: &Ctx) -> Result<()> {
         GeomType::Spatial => spatial::build(plot, ctx),
         GeomType::Boxplot => boxplot::build(plot, ctx),
         GeomType::Violin => violin::build(plot, ctx),
-        other => Err(GgsqlError::WriterError(format!(
+        other => Err(GgsqlError::writer(format!(
             "the plot renderer does not support the '{other}' geom yet"
         ))),
     }

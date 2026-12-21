@@ -87,7 +87,7 @@ impl TiffWriter {
             self.compression,
             self.canvas.dpi_hint(),
         )
-        .map_err(|e| GgsqlError::WriterError(format!("tiff encode failed: {e}")))
+        .map_err(|e| GgsqlError::writer(format!("tiff encode failed: {e}")))
     }
 
     /// [`Self::write_with`] from a resolved `Spec`.
@@ -175,7 +175,7 @@ mod option_tests {
             assert_eq!(w.compression, expected, "compression={value}");
         }
         // A png level is not a tiff compressor, and the error says which are.
-        let err = writer(&["compression=fast"]).unwrap_err().to_string();
+        let err = writer(&["compression=fast"]).unwrap_err();
         assert!(err.contains("'compression' expects"), "{err}");
         assert!(err.contains("packbits"), "{err}");
     }

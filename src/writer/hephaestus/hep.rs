@@ -113,7 +113,7 @@ impl HepWriter {
         // ggsql's own and names no renderer. The list is the same either way.
         let problems = unsupported_items_for(&view, &options);
         if !problems.is_empty() && !self.lossy {
-            return Err(GgsqlError::WriterError(format!(
+            return Err(GgsqlError::writer(format!(
                 "this plot cannot be captured as a document: {}. Pass lossy=true to write it \
                  anyway, dropping what cannot be carried",
                 describe(&problems).join("; ")
@@ -121,7 +121,7 @@ impl HepWriter {
         }
 
         let bytes = write_composition(&view, &options)
-            .map_err(|e| GgsqlError::WriterError(format!("hep write failed: {e}")))?;
+            .map_err(|e| GgsqlError::writer(format!("hep write failed: {e}")))?;
         Ok((bytes, describe(&problems)))
     }
 
@@ -319,7 +319,7 @@ mod option_tests {
         assert!(writer(&["lossy=yes"]).unwrap().lossy);
         assert!(writer(&["embed-fonts=1"]).unwrap().embed_fonts);
         assert!(writer(&["embed_fonts=on"]).unwrap().embed_fonts);
-        let err = writer(&["lossy=sometimes"]).unwrap_err().to_string();
+        let err = writer(&["lossy=sometimes"]).unwrap_err();
         assert!(err.contains("'lossy' expects true or false"), "{err}");
     }
 
@@ -327,7 +327,7 @@ mod option_tests {
     fn images_are_not_an_option_to_ask_for() {
         // Nothing ggsql builds registers an image, so the setting provably
         // cannot take effect and is not offered.
-        let err = writer(&["embed-images=true"]).unwrap_err().to_string();
+        let err = writer(&["embed-images=true"]).unwrap_err();
         assert!(err.contains("unknown writer option"), "{err}");
         assert!(!writer(&[]).unwrap().options().embed_images);
     }

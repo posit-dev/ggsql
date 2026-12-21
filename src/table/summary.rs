@@ -67,12 +67,13 @@ impl SummaryOperation {
     /// Validate against `SUMMARY_OPERATIONS`, case-insensitively: a `Stat`
     /// directly, a `Template`'s placeholders one by one.
     pub fn validate(&self) -> Result<(), String> {
-        let unknown = |name: &str| {
-            format!(
+        let unknown = |name: &str| match crate::error::suggest(name, SUMMARY_OPERATIONS) {
+            Some(near) => format!("Unknown operation '{name}'. Did you mean '{near}'?"),
+            None => format!(
                 "Unknown operation '{}'. Valid operations: {}",
                 name,
                 crate::or_list_quoted(SUMMARY_OPERATIONS, '\'')
-            )
+            ),
         };
         let known = |name: &str| {
             SUMMARY_OPERATIONS
@@ -543,6 +544,23 @@ mod tests {
         let settings = crate::params! { "colour" => "red" };
 
         assert!(summary_with_settings(settings).validate_settings().is_err());
+    }
+
+    #[test]
+    fn operation_validate_suggests_a_near_miss() {
+        let err = SummaryOperation::Stat("meen".to_string())
+            .validate()
+            .unwrap_err();
+        assert_eq!(err, "Unknown operation 'meen'. Did you mean 'mean'?");
+    }
+
+    #[test]
+    fn operation_validate_lists_operations_for_a_distant_name() {
+        let err = SummaryOperation::Stat("banana".to_string())
+            .validate()
+            .unwrap_err();
+        assert!(err.contains("Valid operations:"), "got: {err}");
+        assert!(!err.contains("Did you mean"), "got: {err}");
     }
 
     #[test]

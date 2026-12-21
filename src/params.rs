@@ -716,7 +716,7 @@ impl ParameterValue {
                     Ok(ParameterValue::Array(arr))
                 } else {
                     // Mismatched length - shouldn't happen if validation passed
-                    Err(crate::GgsqlError::InternalError(format!(
+                    Err(crate::GgsqlError::internal(format!(
                         "Attempted to recycle array of length {} to length {} (should have been caught earlier)",
                         arr.len(),
                         n

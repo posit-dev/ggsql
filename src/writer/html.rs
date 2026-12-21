@@ -74,15 +74,11 @@ impl Writer for HtmlWriter {
     }
 
     fn write_plot(&self, _spec: &Plot, _data: &HashMap<String, DataFrame>) -> Result<String> {
-        Err(GgsqlError::WriterError(
-            "HtmlWriter does not support plots".to_string(),
-        ))
+        Err(GgsqlError::writer("HtmlWriter does not support plots"))
     }
 
     fn validate_plot(&self, _spec: &Plot) -> Result<()> {
-        Err(GgsqlError::WriterError(
-            "HtmlWriter does not support plots".to_string(),
-        ))
+        Err(GgsqlError::writer("HtmlWriter does not support plots"))
     }
 
     fn write_table(&self, layout: &TableLayout) -> Result<String> {
@@ -723,8 +719,7 @@ mod render_tests {
     #[test]
     fn from_options_rejects_bad_values_and_unknown_keys() {
         let err = HtmlWriter::from_options(&WriterOptions::parse(["css_mode=banana"]).unwrap())
-            .unwrap_err()
-            .to_string();
+            .unwrap_err();
         assert!(err.contains("expects 'inline' or 'class'"), "{err}");
         assert!(HtmlWriter::from_options(&WriterOptions::parse(["widdth=3"]).unwrap()).is_err());
     }

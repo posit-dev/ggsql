@@ -90,7 +90,7 @@ impl PngWriter {
             self.compression,
             self.canvas.dpi_hint(),
         )
-        .map_err(|e| GgsqlError::WriterError(format!("png encode failed: {e}")))
+        .map_err(|e| GgsqlError::writer(format!("png encode failed: {e}")))
     }
 
     /// [`Self::write_with`] from a resolved `Spec`.
@@ -186,7 +186,7 @@ mod option_tests {
             let w = writer(&[&format!("compression={value}")]).unwrap();
             assert_eq!(w.compression, expected, "compression={value}");
         }
-        let err = writer(&["compression=furlongs"]).unwrap_err().to_string();
+        let err = writer(&["compression=furlongs"]).unwrap_err();
         assert!(err.contains("'compression' expects"), "{err}");
     }
 }
