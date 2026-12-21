@@ -8,6 +8,8 @@ Now that we understand some of the most important parts of the syntax let’s sp
 
 - **[CLI](../../get_started/tooling/cli.llms.md)** — Execute queries and validate syntax from the command line.
 
+- **[Database connections](../../get_started/tooling/database-connections.llms.md)** — Supported database backends, driver selection, and caching.
+
 - **[Python](../../get_started/tooling/python.llms.md)** — Use ggsql from Python.
 
 - **[R](../../get_started/tooling/r.llms.md)** — Use ggsql from R.

@@ -74,7 +74,7 @@ The generated code targets a duckdb session — the default, empty in-memory con
 
 By default, ggsql starts in the Positron console with an empty in-memory duckdb database connection. A “magic” comment can be used to initiate a different database connection after the session has launched, which can be either a comment in your source file or invoked directly in the console.
 
-The connection syntax is `-- @connect: [connection_uri]`, where `[connection_uri]` is a ggsql database connection string in the same format as accepted by the [ggsql CLI](cli.llms.md).
+The connection syntax is `-- @connect: [connection_uri]`, where `[connection_uri]` is a ggsql database connection string in the same format as accepted by the [ggsql CLI](cli.llms.md). See [Database connections](database-connections.llms.md) for the full list of [supported databases](database-connections.llms.md#supported-databases), driver selection, and automatic caching.
 
 [![](./screenshots/positron-console-connections.png)](./screenshots/positron-console-connections.png)
 

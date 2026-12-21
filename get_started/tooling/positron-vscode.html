@@ -390,6 +390,12 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 </li>
           <li class="sidebar-item">
   <div class="sidebar-item-container"> 
+  <a href="../../get_started/tooling/database-connections.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Database connections</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
   <a href="../../get_started/tooling/python.html" class="sidebar-item-text sidebar-link">
  <span class="menu-text">Python</span></a>
   </div>
@@ -497,7 +503,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <section id="database-connections" class="level2">
 <h2 class="anchored" data-anchor-id="database-connections">Database connections</h2>
 <p>By default, ggsql starts in the Positron console with an empty in-memory duckdb database connection. A “magic” comment can be used to initiate a different database connection after the session has launched, which can be either a comment in your source file or invoked directly in the console.</p>
-<p>The connection syntax is <code>-- @connect: [connection_uri]</code>, where <code>[connection_uri]</code> is a ggsql database connection string in the same format as accepted by the <a href="cli.html">ggsql CLI</a>.</p>
+<p>The connection syntax is <code>-- @connect: [connection_uri]</code>, where <code>[connection_uri]</code> is a ggsql database connection string in the same format as accepted by the <a href="cli.html">ggsql CLI</a>. See <a href="database-connections.html">Database connections</a> for the full list of <a href="database-connections.html#supported-databases">supported databases</a>, driver selection, and automatic caching.</p>
 <p><a href="./screenshots/positron-console-connections.png" class="lightbox" data-gallery="quarto-lightbox-gallery-7"><img src="./screenshots/positron-console-connections.png" class="img-fluid"></a></p>
 <p>The ggsql extension also integrates with Positron’s connections pane, allowing you to easily connect to databases that you have configured in Positron. Connections made in the console, as above, will be saved to the connections pane automatically, or a connections wizard can be launched to help connect to supported databases by selecting the “New Connection” button in the Positron Connections pane.</p>
 <p><a href="./screenshots/positron-connections.png" class="lightbox" data-gallery="quarto-lightbox-gallery-8"><img src="./screenshots/positron-connections.png" class="img-fluid"></a></p>
