@@ -123,3 +123,19 @@ pub fn pixels(
     let mut view = compose::prepare(spec, data)?;
     render_rgba8(&mut view, canvas, renderer)
 }
+
+/// The table-side counterpart to [`pixels`]: rasterise a prepared table
+/// composition at the canvas's size and resolution. The caller prepares and
+/// sizes first (see [`table::fit_canvas`](super::table::fit_canvas)), which
+/// is also where a fitted axis is checked against the raster ceiling.
+///
+/// # Errors
+///
+/// As [`pixels`].
+pub fn pixels_table(
+    view: &mut PlotComposition,
+    canvas: &Canvas,
+    renderer: &mut RasterRenderer,
+) -> Result<Vec<u8>> {
+    render_rgba8(view, canvas, renderer)
+}

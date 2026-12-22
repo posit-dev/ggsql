@@ -14,8 +14,8 @@ use crate::{DataFrame, GgsqlError, Plot, Result};
 /// Option keys [`HepWriter`] adds to the canvas set.
 const HEP_OPTIONS: &[&str] = &["lossy", "embed-fonts"];
 
-/// Writer that captures a ggsql plot as a self-contained **`.hep`** plot
-/// document.
+/// Writer that captures a ggsql plot or table as a self-contained **`.hep`**
+/// plot document.
 ///
 /// Unlike every other writer here, this one produces no picture. It records the
 /// resolved plot — scales, breaks, labels, theme, geometry and data channels —
@@ -137,6 +137,44 @@ impl HepWriter {
         self.write_reporting(spec.plot(), spec.data())
     }
 
+    /// Capture a resolved table layout as a document, reporting anything the
+    /// format could not carry. The table-side counterpart to
+    /// [`Self::write_reporting`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::write_reporting`].
+    pub fn write_table_reporting(
+        &self,
+        layout: &crate::TableLayout,
+    ) -> Result<(Vec<u8>, Vec<String>)> {
+        let view = super::table::prepare(layout)?;
+        let options = self.options();
+        let problems = unsupported_items_for(&view, &options);
+        if !problems.is_empty() && !self.lossy {
+            return Err(GgsqlError::WriterError(format!(
+                "this table cannot be captured as a document: {}. Pass lossy=true to write it \
+                 anyway, dropping what cannot be carried",
+                describe(&problems).join("; ")
+            )));
+        }
+        let bytes = write_composition(&view, &options)
+            .map_err(|e| GgsqlError::WriterError(format!("hep write failed: {e}")))?;
+        Ok((bytes, describe(&problems)))
+    }
+
+    /// [`Self::write_table_reporting`] from a resolved table.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::write_table_reporting`].
+    pub fn render_table_reporting(
+        &self,
+        table: &crate::reader::ResolvedTable,
+    ) -> Result<(Vec<u8>, Vec<String>)> {
+        self.write_table_reporting(table.layout())
+    }
+
     /// The write options this writer's settings amount to.
     ///
     /// The canvas becomes hints. `embed_images` is left off: nothing ggsql
@@ -183,6 +221,10 @@ impl Writer for HepWriter {
 
     fn write_plot(&self, spec: &Plot, data: &HashMap<String, DataFrame>) -> Result<Self::Output> {
         self.write_reporting(spec, data).map(|(bytes, _)| bytes)
+    }
+
+    fn write_table(&self, layout: &crate::TableLayout) -> Result<Self::Output> {
+        self.write_table_reporting(layout).map(|(bytes, _)| bytes)
     }
 }
 
