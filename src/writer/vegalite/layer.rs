@@ -682,6 +682,9 @@ impl GeomRenderer for RuleRenderer {
         layer: &Layer,
         context: &RenderContext,
     ) -> Result<()> {
+        // Not a Vega-Lite channel: modify_spec() turns the slope into transforms
+        encoding.remove("slope");
+
         // Check if this is a diagonal rule (slope is non-zero)
         let diagonal = ParameterValue::is_true(layer.parameters.get("diagonal"));
 
@@ -1372,12 +1375,13 @@ impl GeomRenderer for TextRenderer {
             encoding.remove(aesthetic);
         }
 
-        // Suppress legend and scale for text encoding
-        if let Some(text_encoding) = encoding.get_mut("text") {
-            if let Some(text_obj) = text_encoding.as_object_mut() {
-                text_obj.insert("legend".to_string(), Value::Null);
-                text_obj.insert("scale".to_string(), Value::Null);
-            }
+        // Vega-Lite has no text boxes, so no channel for their fill
+        encoding.remove("background");
+
+        // The text channel is unscaled, so it takes neither property
+        if let Some(text_obj) = encoding.get_mut("text").and_then(|v| v.as_object_mut()) {
+            text_obj.remove("legend");
+            text_obj.remove("scale");
         }
 
         Ok(())

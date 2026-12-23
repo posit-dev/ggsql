@@ -3461,4 +3461,62 @@ mod tests {
         let json_str = writer.render(&spec).unwrap();
         assert_valid_vegalite(&json_str);
     }
+
+    /// Render a query with a `VISUALISE` clause over a small built-in table.
+    #[cfg(feature = "duckdb")]
+    fn render_query(visual: &str) -> String {
+        use crate::reader::{DuckDBReader, Reader};
+
+        let reader = DuckDBReader::from_connection_string("duckdb://memory").unwrap();
+        let spec = reader
+            .execute(&format!(
+                "SELECT * FROM (VALUES (1, 4, 'a'), (2, 5, 'b'), (3, 6, 'a')) AS t(a, b, g) {visual}"
+            ))
+            .unwrap();
+        VegaLiteWriter::new().render(&spec).unwrap()
+    }
+
+    #[test]
+    #[cfg(feature = "duckdb")]
+    fn test_text_schema_validation() {
+        for visual in [
+            "VISUALISE a AS x, b AS y DRAW text MAPPING g AS label",
+            "VISUALISE a AS x, b AS y DRAW text MAPPING b AS label, g AS color",
+            "VISUALISE a AS x, b AS y DRAW text MAPPING g AS label SETTING background => 'white'",
+            "VISUALISE a AS x, b AS y DRAW text MAPPING g AS label, g AS background",
+            "VISUALISE a AS x, b AS y DRAW text MAPPING g AS label FACET g",
+            "VISUALISE a AS x, b AS y DRAW point PLACE text SETTING x => 1, y => 5, label => 'Hi'",
+        ] {
+            assert_valid_vegalite(&render_query(visual));
+        }
+    }
+
+    #[test]
+    #[cfg(feature = "duckdb")]
+    fn test_rule_schema_validation() {
+        for visual in [
+            "VISUALISE a AS x, b AS y DRAW point PLACE rule SETTING y => 5",
+            "VISUALISE a AS x, b AS y DRAW point PLACE rule SETTING y => 1, slope => 0.4",
+            "VISUALISE a AS x, b AS y DRAW point PLACE rule SETTING y => 1, slope => (0.4, 2)",
+            "VISUALISE DRAW point MAPPING a AS x, b AS y DRAW rule MAPPING b AS y, a AS slope",
+        ] {
+            assert_valid_vegalite(&render_query(visual));
+        }
+    }
+
+    #[test]
+    #[cfg(feature = "duckdb")]
+    fn test_polar_schema_validation() {
+        for visual in [
+            "VISUALISE g AS fill DRAW bar PROJECT TO polar",
+            "VISUALISE g AS fill DRAW bar PROJECT TO polar SETTING inner => 0.5",
+            "VISUALISE g AS fill DRAW bar PROJECT TO polar SETTING start => -90, end => 90",
+            "VISUALISE g AS angle DRAW bar PROJECT TO polar",
+            "VISUALISE g AS angle DRAW bar PROJECT TO polar SETTING start => -90, end => 90",
+            "VISUALISE g AS angle DRAW bar PROJECT TO polar FACET g",
+            "VISUALISE a AS angle, b AS radius DRAW point PROJECT TO polar",
+        ] {
+            assert_valid_vegalite(&render_query(visual));
+        }
+    }
 }

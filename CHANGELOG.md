@@ -104,6 +104,11 @@
   executor now captures the pre-sort row sequence and appends it as an
   `ORDER BY` tiebreaker.
 
+- The Vega-Lite writer no longer produces specs that fail Vega-Lite's schema for
+  text and rule layers, and for bars under `PROJECT TO polar`. Browsers already
+  drew these charts correctly, but stricter tools rejected them. In Python, the
+  resulting Altair charts raised an error when displayed or saved (#660).
+
 ## 0.6.0 - 2026-12-07
 
 ### Added
