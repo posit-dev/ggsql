@@ -270,8 +270,8 @@ impl PolarProjection {
                 "fill": null,
                 "stroke": color,
                 "strokeWidth": width,
-                "theta": p.start,
-                "theta2": p.end,
+                "theta": arc_angle(p.start),
+                "theta2": arc_angle(p.end),
             },
             "encoding": {
                 "radius": {
@@ -683,6 +683,18 @@ impl PolarProjection {
     }
 }
 
+/// An angle for an arc mark's `theta` or `theta2` property.
+///
+/// Vega-Lite's schema only allows numbers from 0 to 2π here, although Vega
+/// renders any angle. An expression has no such limit.
+fn arc_angle(radians: f64) -> Value {
+    if (0.0..=2.0 * std::f64::consts::PI).contains(&radians) {
+        json!(radians)
+    } else {
+        json!({"expr": radians.to_string()})
+    }
+}
+
 /// Circular arc layer at a given radius.
 ///
 /// When `inner_radius` is provided, produces a donut arc with both inner
@@ -699,8 +711,8 @@ fn arc_ring(
         "type": "arc",
         "fill": fill,
         "stroke": stroke,
-        "theta": panel.start,
-        "theta2": panel.end,
+        "theta": arc_angle(panel.start),
+        "theta2": arc_angle(panel.end),
     });
     mark["outerRadius"] = json!({"expr": outer_expr});
     if let Some(inner) = inner_radius {
@@ -849,6 +861,7 @@ fn convert_geoms_to_polar(panel: &PolarContext, spec: &Plot, vl_spec: &mut Value
                     if let Some(encoding) = layer.get_mut("encoding") {
                         apply_polar_angle_range(encoding, panel)?;
                         apply_polar_radius_range(encoding, panel)?;
+                        remove_polar_axes(encoding);
                     }
                 } else {
                     // Non-arc marks (point, line): convert polar to cartesian
@@ -1290,28 +1303,25 @@ fn apply_polar_radius_range(encoding: &mut Value, panel: &PolarContext) -> Resul
         if let Some(radius_obj) = radius_enc.as_object_mut() {
             if let Some(scale_val) = radius_obj.get_mut("scale") {
                 if let Some(scale_obj) = scale_val.as_object_mut() {
-                    scale_obj.insert("range".to_string(), range_value.clone());
+                    scale_obj.insert("range".to_string(), range_value);
                 }
             } else {
-                radius_obj.insert("scale".to_string(), json!({ "range": range_value.clone() }));
-            }
-        }
-    }
-
-    // Also apply to radius2 if present (for arc marks)
-    if let Some(radius2_enc) = enc_obj.get_mut("radius2") {
-        if let Some(radius2_obj) = radius2_enc.as_object_mut() {
-            if let Some(scale_val) = radius2_obj.get_mut("scale") {
-                if let Some(scale_obj) = scale_val.as_object_mut() {
-                    scale_obj.insert("range".to_string(), range_value.clone());
-                }
-            } else {
-                radius2_obj.insert("scale".to_string(), json!({ "range": range_value }));
+                radius_obj.insert("scale".to_string(), json!({ "range": range_value }));
             }
         }
     }
 
     Ok(())
+}
+
+/// Remove axis settings from the polar channels. Vega-Lite has no polar axes;
+/// the projection draws its own as foreground layers.
+fn remove_polar_axes(encoding: &mut Value) {
+    for channel in ["theta", "radius"] {
+        if let Some(obj) = encoding.get_mut(channel).and_then(|v| v.as_object_mut()) {
+            obj.remove("axis");
+        }
+    }
 }
 
 #[cfg(test)]
