@@ -2,7 +2,7 @@
 
 Standalone Rust binary that speaks the Jupyter messaging protocol over ZeroMQ. Embeds the `ggsql` library and renders results as images (visual queries) or HTML tables (pure SQL). Workspace member; published to crates.io and to PyPI (as a binary wheel via maturin).
 
-End-user installation and usage live in [`README.md`](README.md). End-user notebook docs live in [`/doc/get_started/tooling.qmd`](../doc/get_started/tooling.qmd). This file describes the *implementation*.
+End-user installation and usage live in [`README.md`](README.md). End-user notebook docs live in [`/doc/get_started/tooling/jupyter-quarto.qmd`](../doc/get_started/tooling/jupyter-quarto.qmd). This file describes the *implementation*.
 
 ## Layout
 
@@ -249,4 +249,4 @@ pytest
 - [`/AGENTS.md`](../AGENTS.md) — workspace overview.
 - [posit-dev/ggsql-vscode](https://github.com/posit-dev/ggsql-vscode) — the VS Code / Positron extension that drives this kernel (own repo).
 - [`/src/AGENTS.md`](../src/AGENTS.md) — the underlying `ggsql` library.
-- [`/doc/get_started/tooling.qmd`](../doc/get_started/tooling.qmd) — user-facing notebook docs.
+- [`/doc/get_started/tooling/jupyter-quarto.qmd`](../doc/get_started/tooling/jupyter-quarto.qmd) — user-facing notebook docs.

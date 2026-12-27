@@ -2,7 +2,7 @@
 
 Standalone Rust binary that wraps the `ggsql` library. Workspace member; published to crates.io as `ggsql-cli` and shipped as the `ggsql` executable in the cross-platform installers.
 
-End-user installation lives in [`/doc/get_started/installation.qmd`](../doc/get_started/installation.qmd); CLI usage in [`/doc/get_started/tooling.qmd`](../doc/get_started/tooling.qmd). This file describes the *implementation*.
+End-user installation lives in [`/doc/get_started/installation.qmd`](../doc/get_started/installation.qmd); CLI usage in [`/doc/get_started/tooling/cli.qmd`](../doc/get_started/tooling/cli.qmd). This file describes the *implementation*.
 
 ## Layout
 
@@ -137,4 +137,4 @@ The report itself is plain HTML with a client-side filter and an *only problems*
 - [`/src/writer/hephaestus/AGENTS.md`](../src/writer/hephaestus/AGENTS.md) — the PNG writer this harness is mostly used to check.
 - [`/src/AGENTS.md`](../src/AGENTS.md) — the underlying `ggsql` library.
 - [`/INSTALLERS.md`](../INSTALLERS.md) — cross-platform installer build (Windows/Linux from this crate's packager metadata; macOS via `pkgbuild`).
-- [`/doc/get_started/tooling.qmd`](../doc/get_started/tooling.qmd) — user-facing CLI docs.
+- [`/doc/get_started/tooling/cli.qmd`](../doc/get_started/tooling/cli.qmd) — user-facing CLI docs.
